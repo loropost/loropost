@@ -49,6 +49,11 @@ test("two-step enrollment requires proof, serializes parallel use and consumes r
   assert.ok(!JSON.stringify(stored).includes(secret!));
   assert.ok(!JSON.stringify(stored).includes(enabled.data.codes[0]));
   await assert.rejects(authenticate(context.token, "web"), /unauthorized/);
+  await assert.rejects(manageFactor(actor, { action: "status" }), /unauthorized/);
+  await assert.rejects(
+    changePassword(actor, { currentPassword: password, newPassword: nonce(), factor: current }),
+    /unauthorized/,
+  );
   await assert.rejects(signIn({ email, password }, false), /factor_required/);
   await assert.rejects(signIn({ email, password, factor: previous }, false), /invalid_factor/);
   const attempts = await Promise.allSettled(

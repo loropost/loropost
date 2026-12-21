@@ -52,6 +52,7 @@ pnpm test
 pnpm test:integration
 pnpm bench
 pnpm build
+pnpm bench:http
 pnpm test:browser
 ```
 

@@ -15,6 +15,7 @@ import {
   audit,
   limit,
   replaceSessions,
+  lockGrant,
 } from "./security";
 
 const label = "LoroPost";
@@ -94,6 +95,7 @@ export async function manageFactor(actor: Actor, input: unknown) {
         [actor.userId],
       );
     if (action.action === "status") {
+      await lockGrant(db, actor);
       const settings = await factor();
       return {
         data: {
@@ -103,19 +105,13 @@ export async function manageFactor(actor: Actor, input: unknown) {
         },
       };
     }
-    const user = await first(db, "SELECT email,password_hash FROM users WHERE id=$1 FOR UPDATE", [
-      actor.userId,
-    ]);
-    ensure(
-      user &&
-        (await first(
-          db,
-          "SELECT 1 FROM access_grants WHERE id=$1 AND user_id=$2 AND kind='session' AND revoked_at IS NULL AND expires_at>now()",
-          [actor.grantId, actor.userId],
-        )),
-      "unauthorized",
-      401,
+    const user = await first(
+      db,
+      "SELECT email,password_hash FROM users WHERE id=$1 FOR NO KEY UPDATE",
+      [actor.userId],
     );
+    ensure(user, "unauthorized", 401);
+    await lockGrant(db, actor);
     const existing = await factor();
     if (action.action !== "confirm")
       ensure(await verifyPassword(action.password, user.password_hash), "invalid_credentials", 401);

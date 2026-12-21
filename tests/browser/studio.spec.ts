@@ -226,7 +226,7 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
       data: { query: params.toString(), brandId, allow: true },
     });
     const callback = new URL((await flow.json()).url);
-    const exchange = () =>
+    const exchange = (target = callback) =>
       page.request.post(root + "/oauth/token", {
         form: {
           resource: root + "/mcp",
@@ -234,7 +234,7 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
           redirect_uri: "http://127.0.0.1:4137/callback",
           code_verifier: verifier,
           grant_type: "authorization_code",
-          code: callback.searchParams.get("code")!,
+          code: target.searchParams.get("code")!,
         },
       });
     const issued = await exchange();
@@ -252,6 +252,21 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
     const readTools = (await limited.json()).result.tools.map((item: { name: string }) => item.name);
     expect(readTools).toContain("get_calendar");
     expect(readTools).not.toContain("publish_now");
+    const revoked = await page.request.post(root + "/oauth/authorize", {
+      headers: { Origin: root },
+      data: { query: params.toString(), brandId, allow: true },
+    });
+    expect(revoked.status()).toBe(200);
+    const pending = new URL((await revoked.json()).url);
+    expect(
+      (
+        await page.request.post(root + "/api/session", {
+          headers: { Origin: root },
+          data: { action: "logout" },
+        })
+      ).status(),
+    ).toBe(200);
+    expect((await exchange(pending)).status()).toBe(400);
     expect(pageErrors).toEqual([]);
   } catch (error) {
     await capture("failure");

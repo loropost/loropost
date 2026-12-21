@@ -32,7 +32,8 @@
     "test:images": "TEST_DOCKER=1 pnpm test:browser",
     "test:browser": "node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test",
     "bench": "node --env-file-if-exists=.env --import tsx tests/isolated.ts bench",
-    "openapi": "node --import tsx scripts/openapi.ts"
+    "openapi": "node --import tsx scripts/openapi.ts",
+    "bench:http": "node --env-file-if-exists=.env --import tsx tests/http-benchmark.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1194.0",

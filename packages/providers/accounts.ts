@@ -17,6 +17,7 @@ import {
   audit,
   ensure,
   brandFor,
+  lockGrant,
   requireScope,
   liveNetworks,
 } from "../core/security";
@@ -73,10 +74,13 @@ export function providerScopes(network: Network) {
 const redirect = (provider: Network) => origin() + "/api/connect/callback/" + provider;
 async function storeFlow(actor: Actor, purpose: string, key: string, data: Pending) {
   const id = digest(key);
-  await pool().query(
-    "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes')",
-    [id, actor.workspaceId, actor.userId, purpose, { sealed: seal(data, "flow:" + id) }],
-  );
+  await transaction(async (db) => {
+    await lockGrant(db, actor, data.brandId);
+    await db.query(
+      "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes')",
+      [id, actor.workspaceId, actor.userId, purpose, { sealed: seal(data, "flow:" + id) }],
+    );
+  });
 }
 async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, consume: boolean) {
   requireScope(actor, "admin");
@@ -275,7 +279,10 @@ export async function redeem(provider: Network, code: string, verifier: string):
 }
 export async function callback(actor: Actor, provider: Network, params: URLSearchParams) {
   const state = z.string().min(20).max(256).parse(params.get("state"));
-  const pending = await loadFlow(pool(), actor, state, "provider", true);
+  const pending = await transaction(async (db) => {
+    await lockGrant(db, actor);
+    return loadFlow(db, actor, state, "provider", true);
+  });
   ensure(pending.network === provider, "invalid_state", 400);
   const code = z.string().min(1).max(8192).parse(params.get("code"));
   const candidates = await redeem(provider, code, pending.verifier!);
@@ -293,9 +300,10 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     })
     .parse(input);
   return transaction(async (db) => {
+    const brand = await lockGrant(db, actor, brandId);
+    ensure(brand);
     const context = await loadFlow(db, actor, pending, "selection", confirm);
     ensure(context.brandId === brandId && context.candidates, "invalid_state", 400);
-    const brand = await brandFor(db, actor, brandId);
     ensure(!brand.simulated, "invalid_brand", 400);
     if (!confirm)
       return { items: context.candidates.map((item) => ({ id: item.id, name: item.name })) };

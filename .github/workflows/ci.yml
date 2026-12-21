@@ -55,6 +55,7 @@ jobs:
       - name: Verify the production build in Chromium
         run: |
           pnpm build
+          pnpm bench:http
           pnpm test:browser
       - name: Build and verify both images
         run: |

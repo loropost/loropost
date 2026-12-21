@@ -157,6 +157,46 @@ test("scoped agents cannot cross brand, workspace, audience or account boundarie
   await assert.rejects(execute(reader, "publish_now", {}), /forbidden/);
   await execute(actor, "revoke_access", { requestId: randomUUID(), grantId: issued.id });
   await assert.rejects(authenticate(issued.token, "mcp"), /unauthorized/);
+  await assert.rejects(execute(reader, "list_accounts", { brandId }), /unauthorized/);
+});
+test("a revocation racing an authenticated request also blocks cached and fresh writes", async (t) => {
+  const context = await fixture();
+  t.after(context.dispose);
+  const { actor, brandId } = context;
+  const accountId = await context.addAccount();
+  const issued = await grant(pool(), actor, {
+    kind: "token",
+    brandId,
+    label: "Draft client",
+    audience: "api",
+    scopes: ["draft"],
+    seconds: 600,
+  });
+  const agent = await authenticate(issued.token, "api");
+  const input = {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "One copy", targets: [{ accountId }] },
+  };
+  await execute(agent, "create_draft", input);
+  const db = await pool().connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [issued.id]);
+    // The pending update is invisible to the initial authentication read.
+    const pending = await authenticate(issued.token, "api");
+    const result = assert.rejects(
+      execute(pending, "create_draft", { ...input, requestId: randomUUID() }),
+      /unauthorized/,
+    );
+    await db.query("COMMIT");
+    await result;
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+  await assert.rejects(execute(agent, "create_draft", input), /unauthorized/);
+  assert.equal((await execute(actor, "get_calendar", { brandId })).items.length, 1);
 });
 test("a lease lost after remote acceptance is reconciled, paused work waits, stale work is quarantined", async (t) => {
   const context = await fixture();

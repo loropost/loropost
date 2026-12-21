@@ -10,7 +10,7 @@ import {
   same,
   audit,
   requireScope,
-  brandFor,
+  lockGrant,
   type Actor,
 } from "@loro/core/security";
 import { transaction, first, pool } from "@loro/db/index";
@@ -67,10 +67,15 @@ export async function approve(actor: Actor, input: unknown) {
   else {
     const code = nonce();
     await transaction(async (db) => {
-      await brandFor(db, actor, brandId);
+      await lockGrant(db, actor, brandId);
       await db.query(
         "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES ($1,$2,$3,'mcp',$4,now()+interval '90 seconds')",
-        [digest(code), actor.workspaceId, actor.userId, { ...details, brandId }],
+        [
+          digest(code),
+          actor.workspaceId,
+          actor.userId,
+          { ...details, brandId, sessionId: actor.grantId },
+        ],
       );
       await audit(db, actor, "authorize_mcp", brandId);
     });
@@ -101,13 +106,21 @@ export async function exchange(params: URLSearchParams) {
     "invalid_grant",
     400,
   );
-  const result = await transaction((db) =>
-    grant(
+  const result = await transaction(async (db) => {
+    const active = await first(
+      db,
+      `SELECT 1 FROM access_grants g JOIN memberships m USING(user_id,workspace_id)
+      WHERE g.id=$1 AND g.workspace_id=$2 AND g.user_id=$3 AND g.kind='session' AND g.audience='web'
+      AND m.role='owner' AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() FOR SHARE OF g,m`,
+      [row.data.sessionId, row.workspace_id, row.user_id],
+    );
+    ensure(active, "invalid_grant", 400);
+    return grant(
       db,
       { workspaceId: row.workspace_id, userId: row.user_id },
       { kind: "oauth", label: clientId, audience: "mcp", brandId, scopes: requested, seconds: 3600 },
-    ),
-  );
+    );
+  });
   return {
     access_token: result.token,
     token_type: "Bearer",

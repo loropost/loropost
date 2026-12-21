@@ -186,7 +186,7 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     expect((await page.request.get(root + "/api/session")).status()).toBe(200);
     expect(errors).toEqual([]);
   } catch (error) {
-    await capture("tour-failure");
+    if (!page.isClosed()) await capture("tour-failure").catch(() => {});
     throw error;
   } finally {
     await app.close();

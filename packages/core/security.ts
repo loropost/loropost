@@ -138,6 +138,38 @@ export function checkAccounts(actor: Actor, ids: string[]) {
     403,
   );
 }
+// Recheck at the point of use, including idempotency replays. A revocation racing
+// this operation either finishes first or waits until its transaction commits.
+export async function lockGrant(db: Db, actor: Actor, brandId?: string) {
+  ensure(!brandId || !actor.brandId || actor.brandId === brandId, "forbidden", 403);
+  const row = await first<{ id: string | null; name: string; timezone: string; simulated: boolean }>(
+    db,
+    `SELECT b.id,b.name,b.timezone,b.simulated
+     FROM access_grants g JOIN memberships m USING(user_id,workspace_id)
+     LEFT JOIN brands b ON b.workspace_id=g.workspace_id AND b.id=$9
+     WHERE g.id=$1 AND g.user_id=$2 AND g.workspace_id=$3 AND g.kind=$4
+       AND m.role=$5 AND g.scopes=$6::text[]
+       AND g.brand_id IS NOT DISTINCT FROM $7::uuid
+       AND g.account_ids IS NOT DISTINCT FROM $8::uuid[]
+       AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+     FOR SHARE OF g,m`,
+    [
+      actor.grantId,
+      actor.userId,
+      actor.workspaceId,
+      actor.kind,
+      actor.role,
+      actor.scopes,
+      actor.brandId,
+      actor.accountIds,
+      brandId,
+    ],
+  );
+  ensure(row, "unauthorized", 401);
+  if (!brandId) return;
+  ensure(row.id);
+  return { ...row, id: row.id };
+}
 export async function brandFor(db: Db, actor: Actor, brandId: string) {
   ensure(!actor.brandId || actor.brandId === brandId, "forbidden", 403);
   const brand = await first<{ id: string; name: string; timezone: string; simulated: boolean }>(
@@ -278,9 +310,10 @@ export async function changePassword(actor: Actor, input: unknown) {
   await limit("password:" + actor.userId, 6, 300);
   ensure(!same(currentPassword, newPassword), "password_unchanged", 422);
   return transaction(async (db) => {
-    const user = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [
+    const user = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR NO KEY UPDATE", [
       actor.userId,
     ]);
+    await lockGrant(db, actor);
     ensure(await verifyPassword(currentPassword, user?.password_hash), "invalid_credentials", 401);
     const { consumeFactor } = await import("./factors");
     await consumeFactor(db, actor.userId, factor);

@@ -7,7 +7,7 @@ import { schemas, permissions, type Operation, type Input, type Brand } from "..
 import {
   type Actor,
   requireScope,
-  brandFor,
+  lockGrant,
   grant,
   ensure,
   audit,
@@ -303,7 +303,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       mediaId?: string;
     };
     const result = await transaction(async (db) => {
-      const brand = data.brandId ? await brandFor(db, actor, data.brandId) : undefined;
+      const brand = await lockGrant(db, actor, data.brandId);
       const key = data.requestId;
       if (key) {
         const fingerprint = digest(JSON.stringify([operation, input]));
