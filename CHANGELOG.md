@@ -28,7 +28,7 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - [Interactive server reset](docs/operations.md#reset-a-forgotten-owner-password) for the installation owner's forgotten password. Previous browser sessions close and two-step verification and approved deliveries remain in place.
 
 - Recheck the approved time before continuing an upload or publishing a prepared container. A late restart can still collect a receipt.
-- Keep sign-in and setup disabled until the page can handle the credentials. Require the exact policy selection before enabling submission and use POST for all HTML forms.
+- Keep sign-in, setup, theme and language controls disabled until their handlers are ready. Require the exact policy selection before enabling submission and use POST for all HTML forms.
 
 ### Installation fixes
 

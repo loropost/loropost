@@ -143,14 +143,17 @@ export function Logo() {
 export function LanguageSwitch({
   language,
   change,
+  disabled = false,
 }: {
   language: Language;
   change: (locale: Language) => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       className="quiet language"
       type="button"
+      disabled={disabled}
       onClick={() => change(language === "en" ? "es" : "en")}
     >
       <Globe2 size={16} />

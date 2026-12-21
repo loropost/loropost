@@ -24,6 +24,8 @@ test("the configured operator pages require an explicit acceptance of the curren
     const staticPage = await browser.newPage({ javaScriptEnabled: false, locale: "en-GB" });
     try {
       await staticPage.goto(root);
+      await expect(staticPage.getByRole("switch", { name: "Dark mode" })).toBeDisabled();
+      await expect(staticPage.getByRole("button", { name: "Español" })).toBeDisabled();
       const form = staticPage.locator("form");
       await expect(form).toHaveAttribute("method", "post");
       await expect(form).toHaveAttribute("action", "/api/session");

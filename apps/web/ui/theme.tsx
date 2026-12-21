@@ -46,7 +46,7 @@ export function ThemeProvider({ initial, children }: { initial: Theme; children:
   return <Appearance.Provider value={{ theme, toggle }}>{children}</Appearance.Provider>;
 }
 
-export function ThemeSwitch({ t }: { t: Translator }) {
+export function ThemeSwitch({ t, disabled = false }: { t: Translator; disabled?: boolean }) {
   const { theme, toggle } = useContext(Appearance)!;
   const dark = theme === "dark";
   return (
@@ -54,6 +54,7 @@ export function ThemeSwitch({ t }: { t: Translator }) {
       type="button"
       className="icon-btn theme-switch"
       role="switch"
+      disabled={disabled}
       aria-checked={dark}
       aria-label={t("darkMode")}
       title={t(dark ? "useLightMode" : "useDarkMode")}

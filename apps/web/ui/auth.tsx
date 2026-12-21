@@ -64,8 +64,8 @@ export function SignIn({
         <header>
           <Logo />
           <div className="display-controls">
-            <ThemeSwitch t={t} />
-            <LanguageSwitch language={language} change={change} />
+            <ThemeSwitch t={t} disabled={!ready} />
+            <LanguageSwitch language={language} change={change} disabled={!ready} />
           </div>
         </header>
         <form method="post" action="/api/session" onSubmit={submit}>

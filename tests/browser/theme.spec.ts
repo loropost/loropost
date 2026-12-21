@@ -35,7 +35,8 @@ test("light is the default, the accessible theme switch persists from login thro
     await page.goto("/");
     await check("light");
     await expect(toggle).toHaveAttribute("title", "Switch to dark mode");
-    await expect(page.locator("fieldset")).toBeEnabled();
+    await expect(toggle).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Español" })).toBeEnabled();
     await toggle.focus();
     await page.keyboard.press("Space");
     await check("dark");
