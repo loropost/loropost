@@ -1,0 +1,54 @@
+# Operating LoroPost
+
+## Host and runtime
+
+Keep the database and bucket private. The packaged web and worker run as the Node user with a read-only root filesystem in Compose. Only the worker image contains FFmpeg. Use the same release, database, storage configuration, flags and token keyring on both. Avoid exposing the local Compose ports through a public proxy. A production installation needs a public HTTPS origin with the exact provider callback URLs, a private database and a bucket with browser access limited to signed requests.
+
+- `GET /api/health` tests the application schema and database connection. An HTTP 200 response does not imply worker or provider health.
+- In **Settings**, check the worker heartbeat, late queue age, workspace pause and credential history. A heartbeat expires after 45 seconds. Each packaged worker also maintains a process-local health file. Alert on missed heartbeats, rising queue delay, errors per provider, pending revocations and failed syncs.
+- Reserve a database connection budget for all replicas. `DB_POOL_SIZE` defaults to eight connections per process. Keep worker concurrency below the available connections for claim, heartbeat and media work.
+- `MAX_LATE_SECONDS` defaults to 3600. Late initial sends require review. Keep clocks synchronized. Set `DISABLE_DELIVERIES=true` on every worker for an emergency stop. This stops local claims. In-flight requests, already transferred inbox items and remote schedules require independent checks.
+- Uploads go to a private `incoming/` prefix. A signed PUT expires in ten minutes. The worker verifies bytes, hashes the original and writes separate immutable `verified/` objects. Pending reservations default to 24 per workspace. `MAX_UPLOAD_MB` controls the individual file limit. `MAX_STORAGE_MB` optionally caps reserved original bytes per workspace, excluding transient copies and previews. Set a bucket budget and keep room for temporary files, backups and egress. The Compose worker has 1152 MiB of temporary space and 1536 MiB of memory. Adjust both before raising upload limits.
+- Abandoned uploads expire after one hour. Replayed incoming objects are cleaned after the signing window. Invalid metadata expires after one day. Add a bucket rule for `incoming/` older than two days when supported. Never apply that rule to verified media.
+- Change the owner password in **Settings**. Other browser sessions and outstanding OAuth flows are invalidated. Review and revoke API and MCP keys separately. Review pending native YouTube schedules at the provider before changing credentials.
+
+## Rotate social token encryption keys
+
+Keep `TOKEN_KEYS` in a secret manager outside the database. Use independent 32-byte random values encoded as base64url and a unique numeric version for every key.
+
+1. Add the new version to the end of the current list on every instance. Reload all instances so they can decrypt both versions.
+2. On every instance, move the new version to the front, for example `2:<new>,1:<old>`. Wait until all old processes have drained.
+3. Run `pnpm run rotate` with the same environment, or `node --import tsx scripts/rotate.ts` in a maintenance worker. It rewrites social grants, recovery checkpoints and pending revocations in batches. Exit status 2 means old keys are still needed by open flows or locked rows. Repeat after outstanding work finishes.
+4. Only retire active access to a previous key when counts are zero and the new deployment is stable. Follow the retention policy for offline backups. Changing an encryption key by itself does not revoke a provider grant.
+
+## Back up a local Compose installation
+
+Install the locked Node dependencies first. Use a protected host and encrypted storage. The following tools are intentionally restricted to the bundled Compose PostgreSQL and S3 endpoints. A managed database or a different bucket needs its own backup procedure. No scheduler is installed.
+
+```sh
+pnpm run backup
+pnpm run restore:verify .local/backups/snapshot-EXAMPLE
+```
+
+Use the directory printed by the first command. The first run creates a private binary recovery key at `.local/recovery.key` unless `BACKUP_KEY_FILE` specifies another location. Keep a separate protected copy of the key off the machine. Keep service secrets and the recovery key separate from the backup. Losing the key means losing access to the snapshot.
+
+The backup exports a repeatable-read [PostgreSQL snapshot](https://www.postgresql.org/docs/18/app-pgdump.html) in custom format. The same snapshot provides the manifest of verified originals and previews. Each archive member is streamed through authenticated encryption with its own nonce. A final authenticated index marks completion. A missing object, byte-count discrepancy or hash mismatch fails the run. Only keep completed snapshots. Protect them as sensitive data, enforce deletion deadlines and expire old backups.
+
+## Restore and rehearse
+
+Only restore archives from your own trusted system. [PostgreSQL restore](https://www.postgresql.org/docs/18/app-pgrestore.html) processes executable database statements. Verify provenance and use an isolated host. Allow disk space for the database archive, one decrypted object, the restored database and its media. Run `restore:verify` regularly. It creates a new database, validates media by reading back new object keys, checks the quarantine state and disposes of the rehearsal copy.
+
+For an actual restoration, use an isolated Compose installation with `LIVE_PROVIDERS` empty, `DISABLE_DELIVERIES=true` and no web or worker processes. Start the private services with `pnpm services`. Supply a JSON array of media UUIDs deleted after the backup, including requests recorded outside the failed installation. The tool also excludes locally recorded deleted and pending-deletion media.
+
+```sh
+pnpm run restore .local/backups/snapshot-EXAMPLE .local/erased-media.json
+```
+
+The command creates a new `loropost_recovery_*` database. It never switches or replaces the active one. It pauses workspaces, invalidates approvals, cancels queued deliveries, flags in-flight items as uncertain, revokes sessions and machine keys, removes provider credentials and live network observations, clears remote identities and generates a new password file for the existing owner. Original authored posts and simulated examples remain. Verify later takedowns and workspace-level erasure requests independently before allowing access. Native schedules and remote grants survive outside this installation.
+
+1. Check the printed counts. Record the previous connection settings. Point `POSTGRES_DATABASE` and the database name in `DATABASE_URL` at the new database. Keep a fresh token keyring and independent service credentials.
+2. Start the local stack with `pnpm run up`. Use the recovery password file to sign in and immediately change the password. Recheck account deletions, restored content and the activity log. Remove the temporary password file securely.
+3. Reconcile all remote and uncertain deliveries before reauthorizing accounts. Recreate required machine keys with minimal scopes. Only approve reviewed drafts again, one destination at a time. Enable delivery and resume the workspace after a supervised rehearsal.
+4. A rollback must also start paused. Do not start a previous database against live credentials while another installation can own the same queue.
+
+For updates, make a verified backup before applying migrations. A migration digest mismatch blocks startup. Never edit an applied migration. Add a forward migration and rehearse recovery from the previous release.

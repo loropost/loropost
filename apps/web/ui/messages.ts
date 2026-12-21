@@ -579,5 +579,24 @@ export const messages = {
     "Examples can only be added to a simulated brand.",
     "Los ejemplos solo se pueden añadir a una marca simulada.",
   ],
+  currentPassword: ["Current password", "Contraseña actual"],
+  newPassword: ["New password", "Nueva contraseña"],
+  changePassword: ["Change password", "Cambiar contraseña"],
+  changePasswordHelp: [
+    "Changing your password signs out other browser sessions. You can revoke API and MCP keys separately.",
+    "Al cambiar la contraseña se cerrarán las otras sesiones del navegador. Puedes revocar las claves de API y MCP por separado.",
+  ],
+  passwordChanged: [
+    "Password changed. Other browser sessions are signed out.",
+    "Contraseña cambiada. Se han cerrado las otras sesiones del navegador.",
+  ],
+  password_unchanged: ["Choose a different password.", "Elige una contraseña diferente."],
+  passwordMismatch: ["The passwords do not match.", "Las contraseñas no coinciden."],
+  repeatPassword: ["Repeat new password", "Repite la nueva contraseña"],
+  selectScope: ["Select at least one permission.", "Selecciona al menos un permiso."],
+  restored: [
+    "Recovered from a backup. Check the original destination before scheduling again.",
+    "Recuperado desde una copia. Comprueba el destino original antes de volver a programar.",
+  ],
 } as const;
 export type Message = keyof typeof messages;

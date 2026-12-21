@@ -251,7 +251,39 @@ export async function signIn(input: unknown, setup: boolean) {
     [email],
   );
   ensure((await verifyPassword(password, row?.password_hash)) && row, "invalid_credentials", 401);
-  return session(pool(), row.workspace_id, row.id);
+  return transaction(async (db) => {
+    const current = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR SHARE", [row.id]);
+    ensure(current?.password_hash === row.password_hash, "invalid_credentials", 401);
+    return session(db, row.workspace_id, row.id);
+  });
+}
+export async function changePassword(actor: Actor, input: unknown) {
+  requireScope(actor, "admin");
+  const { currentPassword, newPassword } = z
+    .strictObject({
+      currentPassword: z.string().min(12).max(256),
+      newPassword: z.string().min(12).max(256),
+    })
+    .parse(input);
+  await limit("password:" + actor.userId, 6, 300);
+  ensure(!same(currentPassword, newPassword), "password_unchanged", 422);
+  return transaction(async (db) => {
+    const user = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [
+      actor.userId,
+    ]);
+    ensure(await verifyPassword(currentPassword, user?.password_hash), "invalid_credentials", 401);
+    await db.query("UPDATE users SET password_hash=$1 WHERE id=$2", [
+      await hashPassword(newPassword),
+      actor.userId,
+    ]);
+    await db.query(
+      "UPDATE access_grants SET revoked_at=now() WHERE kind='session' AND user_id=$1 AND revoked_at IS NULL",
+      [actor.userId],
+    );
+    await db.query("DELETE FROM auth_flows WHERE user_id=$1", [actor.userId]);
+    await audit(db, actor, "change_password", actor.userId);
+    return session(db, actor.workspaceId, actor.userId);
+  });
 }
 function session(db: Db, workspaceId: string, userId: string) {
   return grant(

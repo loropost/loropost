@@ -6,6 +6,7 @@ import {
   useAction,
   useQuery,
   api,
+  send,
   requestId,
   Modal,
   Group,
@@ -112,6 +113,7 @@ export function Settings() {
               {t(overview.paused ? "resumeAll" : "pauseAll")}
             </button>
           </section>
+          <PasswordForm />
         </div>
       ) : tab === "access" ? (
         <section className="card padded flow">
@@ -220,6 +222,7 @@ export function Settings() {
                 event.preventDefault();
                 const values = new FormData(event.currentTarget);
                 void run(async () => {
+                  if (!values.getAll("scopes").length) throw new Error("selectScope");
                   if (limited && !values.getAll("accountIds").length) throw new Error("chooseAccount");
                   const result = await api<{ token: string }>("create_access", {
                     brandId: brand.id,
@@ -295,5 +298,48 @@ export function Settings() {
         </Modal>
       )}
     </div>
+  );
+}
+function PasswordForm() {
+  const { t, notify } = useStudio();
+  const { run, busy } = useAction();
+  return (
+    <form
+      className="card padded flow"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        void run(async () => {
+          if (values.get("newPassword") !== values.get("repeatPassword"))
+            throw new Error("passwordMismatch");
+          await send("/api/session", {
+            action: "change_password",
+            currentPassword: values.get("currentPassword"),
+            newPassword: values.get("newPassword"),
+          });
+          form.reset();
+          notify(t("passwordChanged"));
+        });
+      }}
+    >
+      <h2>{t("changePassword")}</h2>
+      <p>{t("changePasswordHelp")}</p>
+      {(["currentPassword", "newPassword", "repeatPassword"] as const).map((field) => (
+        <Group key={field} label={t(field)}>
+          <input
+            required
+            name={field}
+            type="password"
+            autoComplete={field === "currentPassword" ? "current-password" : "new-password"}
+            minLength={12}
+            maxLength={256}
+          />
+        </Group>
+      ))}
+      <button className="secondary" disabled={busy}>
+        {t("changePassword")}
+      </button>
+    </form>
   );
 }

@@ -22,7 +22,8 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
   try {
     await page.goto("/");
     await page.getByLabel("Email address").fill("lea@example.invalid");
-    await page.locator("input[name=password]").fill(secret());
+    const password = secret();
+    await page.locator("input[name=password]").fill(password);
     await page.locator("input[name=code]").fill(app.setupCode);
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByPlaceholder("Senda Studio").fill("Palm Atlas");
@@ -103,6 +104,21 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     await expect(page.locator(".brand-button")).toContainText("Empty Studio");
     await expect(page.locator(".account-line")).toHaveCount(0);
     await expect(page.locator(".post-row")).toHaveCount(0);
+    const previous = (await page.context().cookies()).find(
+      (cookie) => cookie.name === "loropost",
+    )!.value;
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByLabel("Current password").fill(password);
+    const nextPassword = secret();
+    await page.getByLabel("New password", { exact: true }).fill(nextPassword);
+    await page.getByLabel("Repeat new password").fill(nextPassword);
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByText(/Password changed/)).toBeVisible();
+    const previousSession = await fetch(root + "/api/session", {
+      headers: { cookie: "loropost=" + previous },
+    });
+    expect(previousSession.status).toBe(401);
+    expect((await page.request.get(root + "/api/session")).status()).toBe(200);
     expect(errors).toEqual([]);
   } catch (error) {
     await capture("tour-failure");

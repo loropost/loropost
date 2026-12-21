@@ -2,7 +2,7 @@ x-service: &service
   profiles: [app]
   env_file: .env
   environment:
-    DATABASE_URL: postgres://loropost:${POSTGRES_PASSWORD}@db:5432/loropost
+    DATABASE_URL: postgres://loropost:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DATABASE:-loropost}
     S3_ENDPOINT: http://s3:8333
     S3_PUBLIC_ENDPOINT: http://127.0.0.1:18333
   restart: unless-stopped
