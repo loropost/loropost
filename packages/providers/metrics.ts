@@ -111,6 +111,54 @@ async function instagramStats(account: SyncAccount, token: string) {
   }
   return output;
 }
+const facebookInsights = z.object({
+  data: z.array(
+    z.object({
+      name: z.string(),
+      values: z.array(z.object({ value: z.union([count, z.record(z.string(), count)]) })).optional(),
+    }),
+  ),
+});
+const pagePosts = z.object({
+  data: z.array(
+    z.object({
+      id: identifier,
+      message: z.string().optional(),
+      shares: z.object({ count }).optional(),
+      full_picture: z.string().optional(),
+      insights: facebookInsights.nullish(),
+    }),
+  ),
+});
+const pagePostFields = "id,message,shares,full_picture";
+const pagePostInsights =
+  "insights.metric(post_media_view,post_activity_by_action_type,post_reactions_by_type_total)";
+
+function facebookPostCounts(item: z.infer<typeof pagePosts>["data"][number]) {
+  const metric = (name: string) =>
+    item.insights?.data.find((stat) => stat.name === name)?.values?.[0]?.value;
+  const actions = metric("post_activity_by_action_type");
+  const totals = actions && typeof actions === "object" ? actions : undefined;
+  const breakdown = metric("post_reactions_by_type_total");
+  const values = breakdown && typeof breakdown === "object" ? Object.values(breakdown) : [];
+  // Missing reactions must not turn into zero, and action types overlap with reactions.
+  const reactions =
+    values.length &&
+    values.every((value) =>
+      typeof value === "number"
+        ? Number.isSafeInteger(value) && value >= 0
+        : typeof value === "string" && /^\d+$/.test(value),
+    )
+      ? values.reduce<number>((sum, value) => sum + Number(value), 0)
+      : undefined;
+  return {
+    views: metric("post_media_view"),
+    reactions,
+    comments: totals?.comment,
+    shares: item.shares?.count ?? totals?.share,
+  };
+}
+
 async function facebookStats(account: SyncAccount, token: string) {
   const { options, add, optional, output } = collector(token);
   const path = graph("facebook", identifier.parse(account.remoteId));
@@ -131,46 +179,28 @@ async function facebookStats(account: SyncAccount, token: string) {
     profile.picture?.data.is_silhouette ? null : profile.picture?.data.url,
   );
   add({}, { followers: profile.followers_count });
-  const summary = z.object({ summary: z.object({ total_count: count }).optional() }).optional();
-  const feed = await request(
-    z.object({
-      data: z.array(
-        z.object({
-          id: identifier,
-          message: z.string().optional(),
-          reactions: summary,
-          comments: summary,
-          shares: z.object({ count }).optional(),
-          full_picture: z.string().optional(),
-        }),
-      ),
-    }),
-    query(path + "/published_posts", {
-      fields:
-        "id,message,reactions.limit(0).summary(true),comments.limit(0).summary(true),shares,full_picture",
-      limit: "25",
-    }),
-    options,
-  );
-  for (const [index, item] of feed.data.entries()) {
-    const entry = { id: item.id, title: item.message, format: item.full_picture ? "image" : "text" };
-    add(entry, {
-      reactions: item.reactions?.summary?.total_count,
-      comments: item.comments?.summary?.total_count,
-      shares: item.shares?.count,
+  // Aggregate Insights avoid requesting individual users' comments or reactions.
+  // Read every post's counters in one Graph request with field expansion.
+  const posts = (fields: string) =>
+    request(pagePosts, query(path + "/published_posts", { fields, limit: "25" }), options);
+  await optional(async () => {
+    const feed = await posts(pagePostFields + "," + pagePostInsights).catch((error) => {
+      if (
+        !(error instanceof ProviderError) ||
+        !["permission_denied", "provider_rejected", "invalid_response"].includes(error.kind)
+      )
+        throw error;
+      output.warning = "partial_metrics";
+      return posts(pagePostFields);
     });
-    if (index < 10)
-      await optional(async () => {
-        const result = await request(
-          insights,
-          query(graph("facebook", item.id + "/insights"), { metric: "post_media_view" }),
-          options,
-        );
-        add(entry, {
-          views: result.data.find((stat) => stat.name === "post_media_view")?.values?.[0]?.value,
-        });
-      });
-  }
+    for (const item of feed.data) {
+      if (!item.insights?.data.length) output.warning = "partial_metrics";
+      add(
+        { id: item.id, title: item.message, format: item.full_picture ? "image" : "text" },
+        facebookPostCounts(item),
+      );
+    }
+  });
   await optional(async () => {
     const reels = await request(
       z.object({

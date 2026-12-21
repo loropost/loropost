@@ -864,8 +864,8 @@ export const messages = {
     "Si programas un vídeo público con más de 30 minutos de antelación, LoroPost lo enviará a YouTube 15 minutos antes. YouTube podrá publicarlo por su cuenta. Comprueba la reserva si cancelas.",
   ],
   permissionHint: [
-    "Unverified means the network did not return a list of granted permissions. Some metrics may still be available with partial access.",
-    "Sin verificar significa que la red no devolvió la lista de permisos concedidos. Algunas cifras pueden estar disponibles con acceso parcial.",
+    "Unverified means the network did not confirm all the required permissions. Some metrics may still be available with partial access.",
+    "Sin verificar significa que la red no confirmó todos los permisos necesarios. Algunas cifras pueden estar disponibles con acceso parcial.",
   ],
   publish_permission: [
     "Reconnect this account and grant publishing access.",

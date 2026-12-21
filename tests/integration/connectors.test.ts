@@ -637,6 +637,7 @@ test("Facebook Login for Business uses its own configuration and saves only the 
   );
   const pages = [{ ...page, id: restrictedId, tasks: ["ANALYZE"] }];
   let directToken: string | undefined,
+    canPost = false,
     tokenSubject = "other",
     secondPage = false;
   const targetToken = nonce();
@@ -654,7 +655,13 @@ test("Facebook Login for Business uses its own configuration and saves only the 
     const token = new Headers(init?.headers).get("authorization");
     if (token === "Bearer " + targetToken) {
       assert(u.pathname.endsWith("/me"));
-      return Response.json({ id: tokenSubject, name: "Directory", username: "directory" });
+      assert(u.searchParams.get("fields")?.includes("can_post"));
+      return Response.json({
+        id: tokenSubject,
+        name: "Directory",
+        username: "directory",
+        can_post: canPost,
+      });
     }
     assert.equal(token, "Bearer " + userToken);
     if (u.pathname.endsWith("/" + directId))
@@ -688,6 +695,8 @@ test("Facebook Login for Business uses its own configuration and saves only the 
   directToken = targetToken;
   await assert.rejects(callback(actor, "facebook", await start(directId)), /facebook_page_access/);
   tokenSubject = directId;
+  await assert.rejects(callback(actor, "facebook", await start(directId)), /facebook_tasks/);
+  canPost = true;
   const directPending = await callback(actor, "facebook", await start(directId));
   assert.deepEqual((await selectConnection(actor, { brandId, pending: directPending }, false)).items, [
     { id: directId, name: "Directory", handle: "@directory" },
@@ -714,6 +723,16 @@ test("Facebook Login for Business uses its own configuration and saves only the 
   const saved = unseal<Credentials>(row.credentials, "grant:" + row.id);
   assert.equal(saved.token, pageToken);
   assert(!JSON.stringify(saved).includes(userToken));
+  const { accountId: directAccount } = await selectConnection(
+    actor,
+    { brandId, pending: directPending, identity: directId },
+    true,
+  );
+  const {
+    items: [access],
+  } = await execute(actor, "get_capabilities", { brandId, accountId: directAccount });
+  assert.equal(access.publishPermission, "granted");
+  assert.equal(access.analyticsPermission, "granted");
   const payload = Buffer.from(
     JSON.stringify({
       user_id: "operator",

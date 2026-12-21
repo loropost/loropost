@@ -376,6 +376,90 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
   assert(!ig.samples.some((row) => row.metric === "reach"));
 });
 
+test("Facebook reads aggregate post insights in one call and keeps available counters without Insights", async () => {
+  const account = {
+    id: randomUUID(),
+    network: "facebook" as const,
+    remoteId: "page",
+    name: "Page",
+    workspaceId: randomUUID(),
+    brandId: randomUUID(),
+    grantId: randomUUID(),
+    simulated: false,
+    state: "active",
+  };
+  const profile = { followers_count: 51 };
+  const reels = { data: [{ id: "reel", views: 70 }] };
+  const metric = (name: string, value: unknown) => ({ name, values: [{ value }] });
+  const calls = mock([
+    profile,
+    {
+      data: [
+        {
+          id: "post",
+          shares: { count: 0 },
+          insights: {
+            data: [
+              metric("post_media_view", 524),
+              metric("post_activity_by_action_type", { comment: 0, like: 3, share: 2 }),
+              metric("post_reactions_by_type_total", { love: "2", like: 3 }),
+            ],
+          },
+        },
+        {
+          id: "second",
+          insights: {
+            data: [
+              metric("post_activity_by_action_type", { share: 4 }),
+              metric("post_reactions_by_type_total", {}),
+            ],
+          },
+        },
+      ],
+    },
+    reels,
+  ]);
+  const result = await collectNetwork(account, token, []);
+  assert.equal(result.warning, undefined);
+  assert.equal(calls.length, 3);
+  const fields = calls[1].url.searchParams.get("fields")!;
+  assert.match(
+    fields,
+    /insights.metric\(post_media_view,post_activity_by_action_type,post_reactions_by_type_total\)/,
+  );
+  assert.doesNotMatch(fields, /(comments|reactions)\.limit/);
+  assert.deepEqual(
+    result.samples.map((row) => [row.remoteId, row.metric, row.value]),
+    [
+      [undefined, "followers", 51],
+      ["post", "views", 524],
+      ["post", "reactions", 5],
+      ["post", "comments", 0],
+      ["post", "shares", 0],
+      ["second", "shares", 4],
+      ["reel", "views", 70],
+    ],
+  );
+  const denied = () => Response.json({ error: { code: 10 } }, { status: 400 });
+  const fallback = mock([profile, denied(), { data: [{ id: "basic", shares: { count: 8 } }] }, reels]);
+  const partial = await collectNetwork(account, token, []);
+  assert.equal(partial.warning, "partial_metrics");
+  assert.deepEqual(
+    partial.samples.map((row) => row.value),
+    [51, 8, 70],
+  );
+  assert(!fallback[2].url.searchParams.get("fields")?.includes("insights"));
+  mock([profile, denied(), denied(), reels]);
+  const restricted = await collectNetwork(account, token, []);
+  assert.equal(restricted.warning, "permission_denied");
+  assert.deepEqual(
+    restricted.samples.map((row) => row.value),
+    [51, 70],
+  );
+  mock([profile, new Response("{}", { status: 429 })]);
+  await assert.rejects(collectNetwork(account, token, []), /rate_limited/);
+});
+
 test("TikTok thumbnails strip refresh parameters and try the smaller official image when needed", async () => {
   const { thumbnail, photoUrl } = await import("../packages/providers/profile");
   const { default: sharp } = await import("sharp");

@@ -73,7 +73,9 @@ The [Unified Login flow](https://developers.facebook.com/documentation/instagram
 
 If a Page is missing from the picker, use **Missing a Facebook Page?** in Connections. Copy the Page ID under About → Page transparency. The profile URL can contain a different number. Sign in with the same Facebook profile, keep the intended selection and check the returned Page and brand before confirming.
 
-LoroPost checks the managed Pages list and respects any explicit task restrictions. For a missing ID it requests a [specific Page token](https://www.postman.com/meta/facebook/http-request/23987686-3140b0f8-248a-4107-87ae-f321759ac3c7) and checks the Page identity again using that token. Tasks remain unverified when absent. An ID alone never authorizes a connection. Meta can [omit Pages linked to a business](https://developers.facebook.com/docs/graph-api/changelog/non-versioned-changes/nvc-2023) depending on the portfolio role and permissions. This lookup requests no additional permissions.
+LoroPost checks the managed Pages list and respects any explicit task restrictions. For a missing ID it requests a [specific Page token](https://www.postman.com/meta/facebook/http-request/23987686-3140b0f8-248a-4107-87ae-f321759ac3c7) and checks the Page identity again using that token. The [Page field](https://developers.facebook.com/docs/graph-api/reference/page/) `can_post` checks publishing access when the list omits the Page. An explicit denial blocks the connection. Missing confirmation is shown as unverified. An ID alone never authorizes a connection. Meta can [omit Pages linked to a business](https://developers.facebook.com/docs/graph-api/changelog/non-versioned-changes/nvc-2023) depending on the portfolio role and permissions. This lookup requests no additional permissions.
+
+For the latest 25 Page posts, LoroPost uses [aggregate Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) for views, reactions and comment activity. It reads no individual reactions or comment text. If Insights is unavailable, the dashboard can still show available Page counters, shares and Reels.
 
 ### Legacy Instagram Login and Facebook Pages
 

@@ -326,12 +326,13 @@ async function facebookChoices(
   ).catch(pageDenied);
   if (direct.access_token === userToken) return pageDenied();
   const profile = await request(
-    pageProfile.extend({ id: z.literal(target) }),
-    query(graph("facebook", "me"), { fields: "id,name,username,picture.type(large)" }),
+    pageProfile.extend({ id: z.literal(target), can_post: z.boolean().optional() }),
+    query(graph("facebook", "me"), { fields: "id,name,username,picture.type(large),can_post" }),
     { headers: bearer(direct.access_token) },
   ).catch(pageDenied);
-  // A direct Page token confirms identity, but the list did not attest Page tasks.
-  return [candidate(profile, direct.access_token, false)];
+  // Check Page-level publishing access in addition to the user's granted scopes.
+  if (profile.can_post === false) throw new FacebookLoginError("tasks");
+  return [candidate(profile, direct.access_token, profile.can_post === true)];
 }
 
 export async function redeem(
