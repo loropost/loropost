@@ -918,5 +918,24 @@ export const messages = {
     "Al cerrar una sesión se interrumpe el acceso desde ese navegador. Las aprobaciones y las claves de API o MCP siguen activas.",
   ],
   revokedAccess: ["Access revoked", "Acceso revocado"],
+  discardChanges: ["Discard your unsaved changes?", "¿Descartar los cambios sin guardar?"],
+  discardUpload: [
+    "An upload is in progress. Stop the upload and discard unsaved changes?",
+    "Estás subiendo archivos. ¿Detener la subida y descartar los cambios sin guardar?",
+  ],
+  mediaLimit: [
+    "Choose up to 10 files per post. Remove a file before adding more.",
+    "Puedes elegir hasta 10 archivos por publicación. Quita uno antes de añadir más.",
+  ],
+  verificationPending: [
+    "Verification is still in progress. Check the media library and add the file when it is ready.",
+    "El archivo aún se está verificando. Comprueba la biblioteca y añádelo cuando esté listo.",
+  ],
+  waitingMedia: [
+    "Wait for all files to be verified before reviewing the draft.",
+    "Espera a que se verifiquen todos los archivos antes de revisar el borrador.",
+  ],
+  timeEquivalent: ["Scheduled time in UTC", "Hora programada en UTC"],
+  otherMedia: ["Files for this account", "Archivos de esta cuenta"],
 } as const;
 export type Message = keyof typeof messages;

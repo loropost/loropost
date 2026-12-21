@@ -624,6 +624,15 @@
   align-items: center;
   gap: 7px;
 }
+.composer-controls {
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+}
+.time-picker .instant {
+  flex-basis: 100%;
+  font-variant-numeric: tabular-nums;
+}
 .time-picker {
   display: flex;
   align-items: end;
@@ -645,6 +654,10 @@
   max-height: 420px;
   overflow: auto;
   padding: 17px;
+}
+.preview {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .preview p {
   white-space: pre-wrap;

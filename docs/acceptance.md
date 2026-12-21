@@ -11,5 +11,6 @@ All ordinary tests use a local, simulated workspace. A successful response to an
 7. Revoke a machine key between initial authentication and transaction execution. Both new writes and replayed responses must be blocked. Changing a password or authenticator must invalidate the previous browser session.
 8. Check that malformed worker switches and lateness settings leave the queue untouched. Verify diagnostics never print secret values. Reject invalid callback registrations, including fragments and non-loopback HTTP.
 9. Discover input and output schemas for all 27 public tools. Check serialized and structured results against each other. A read-only client can inspect a draft with misleading instructions in its title but cannot publish it. A stale revision must ask the caller to refresh its preview.
+10. At mobile width, hold a media upload and a draft save in progress. Review waits for verified files and shows the saved account variants. Choose the second occurrence of a repeated local time, reopen it, reschedule, cancel and publish a new revision. Check exactly one receipt per destination.
 
 Production verification requires explicitly authorized accounts, provider approvals and a separate pilot.

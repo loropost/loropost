@@ -15,7 +15,15 @@ import {
   useAction,
 } from "./common";
 type MediaList = { items: Asset[]; hasMore: boolean };
-export function FileUpload({ onReady }: { onReady?: (asset: Asset) => void }) {
+export function FileUpload({
+  onReady,
+  onPending,
+  remaining,
+}: {
+  onReady?: (asset: Asset) => void;
+  onPending?: (pending: boolean) => void;
+  remaining?: number;
+}) {
   const { brand, t, notify, refresh } = useStudio();
   const picker = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState("");
@@ -23,6 +31,11 @@ export function FileUpload({ onReady }: { onReady?: (asset: Asset) => void }) {
   useEffect(() => () => controller.current?.abort(), []);
   async function upload(files: File[]) {
     if (!files.length || controller.current) return;
+    if (remaining !== undefined && files.length > remaining) {
+      notify(t("mediaLimit"), true);
+      return;
+    }
+    onPending?.(true);
     controller.current = new AbortController();
     const signal = controller.current.signal,
       brandId = brand.id;
@@ -51,9 +64,10 @@ export function FileUpload({ onReady }: { onReady?: (asset: Asset) => void }) {
           { brandId, requestId: requestId(), mediaId: data.mediaId },
           signal,
         );
-        refresh();
+        if (!onReady && index === 0) refresh();
         if (onReady) {
           status("verifying");
+          let verified = false;
           for (let attempt = 0; attempt < 120 && !signal.aborted; attempt++) {
             await new Promise((resolve) => setTimeout(resolve, 1250));
             const result = await api<MediaList>(
@@ -64,10 +78,12 @@ export function FileUpload({ onReady }: { onReady?: (asset: Asset) => void }) {
             const asset = result.items[0];
             if (asset?.status === "invalid") throw new Error(asset.errorCode || "invalid_media");
             if (asset?.status === "ready") {
+              verified = true;
               onReady(asset);
               break;
             }
           }
+          if (!verified && !signal.aborted) throw new Error("verificationPending");
         }
       }
     } catch (error) {
@@ -78,6 +94,7 @@ export function FileUpload({ onReady }: { onReady?: (asset: Asset) => void }) {
         );
     } finally {
       controller.current = null;
+      if (!signal.aborted) onPending?.(false);
       setProgress("");
       refresh();
     }
@@ -118,15 +135,18 @@ export function MediaGrid({
   const { brand, t, refresh, edit } = useStudio();
   const [offset, setOffset] = useState(0),
     [detail, setDetail] = useState<Asset>();
-  const { data, error } = useQuery<MediaList>("list_media", { brandId: brand.id, limit: 24, offset });
-  const pending = data?.items.some(
-    (item) => item.status === "verifying" || item.status === "uploading",
-  );
+  const { data, error, refetch } = useQuery<MediaList>("list_media", {
+    brandId: brand.id,
+    limit: 24,
+    offset,
+  });
   useEffect(() => {
-    if (!pending) return;
-    const timer = setTimeout(refresh, 2200);
+    if (!data?.items.some((item) => item.status === "verifying")) return;
+    const timer = setTimeout(() => {
+      if (!document.hidden) refetch();
+    }, 2200);
     return () => clearTimeout(timer);
-  }, [pending, refresh, data]);
+  }, [refetch, data]);
   const { run, busy } = useAction();
   if (error) return <p className="error">{error}</p>;
   if (!data) return <Spinner />;

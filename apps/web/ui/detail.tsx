@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Trash2,
   Copy,
@@ -26,29 +26,44 @@ import {
   Group,
 } from "./common";
 import { UploadNotice } from "./policy";
-import { initialTime, instant, TimePicker } from "./composer";
+import { VariantSummary } from "./variant-summary";
+import { initialTime, instant, storedTiming, TimePicker } from "./composer";
 export function Detail({ id, close }: { id: string; close: () => void }) {
   const { brand, edit, inspect, t, language, refresh, notify } = useStudio();
   const query = { brandId: brand.id, postId: id };
-  const { data: post, error } = useQuery<Post>("get_post_results", query);
+  const { data: post, error, refetch } = useQuery<Post>("get_post_results", query);
+  const waitingFor = useRef("");
   const { busy, run } = useAction();
   const [moving, setMoving] = useState(false),
-    [timing, setTiming] = useState(initialTime(brand.timezone));
+    [timing, setTiming] = useState(() => initialTime(brand.timezone));
   const [resolve, setResolve] = useState<Target>(),
     [remoteId, setRemoteId] = useState("");
   const [issue, setIssue] = useState("");
   useEffect(() => {
-    if (
-      !post ||
-      !post.targets.some((target) => ["queued", "processing", "sending"].includes(target.state))
-    )
+    if (!post) return;
+    const pending = post.targets.filter(({ state }) =>
+      ["queued", "processing", "sending"].includes(state),
+    );
+    if (!pending.length) {
+      if (waitingFor.current === post.id) refresh();
+      waitingFor.current = "";
       return;
+    }
+    waitingFor.current = post.id;
+    // The dashboard refreshes on visibility changes and every 30 seconds. Only poll this
+    // post near its deadline. Refresh the rest of the dashboard once deliveries settle.
+    const queued = pending.every((target) => target.state === "queued");
+    const until = queued && post.scheduledAt ? Date.parse(post.scheduledAt) - Date.now() : 0;
+    if (until > 30000) return;
+    const delay = pending.every((target) => target.state === "processing") ? 5000 : 1800;
     const timer = setTimeout(
-      refresh,
-      post.scheduledAt && new Date(post.scheduledAt).getTime() - Date.now() > 60000 ? 30000 : 1800,
+      () => {
+        if (!document.hidden) refetch();
+      },
+      Math.max(delay, until + 250),
     );
     return () => clearTimeout(timer);
-  }, [post, refresh]);
+  }, [post, refresh, refetch]);
   function perform(work: () => Promise<unknown>) {
     void run(async () => {
       setIssue("");
@@ -149,9 +164,17 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
               </div>
             )}
             {post.scheduledAt && (
-              <div className="row">
-                <CalendarDays size={16} />
-                {dateLabel(post.scheduledAt, language, post.timezone)} · {post.timezone}
+              <div>
+                <div className="row wrap">
+                  <CalendarDays size={16} />
+                  {dateLabel(post.scheduledAt, language, post.timezone)} · {post.timezone}
+                </div>
+                {post.timezone !== "UTC" && (
+                  <small>
+                    {t("timeEquivalent")} ·{" "}
+                    {new Date(post.scheduledAt).toISOString().slice(0, 16).replace("T", " ")}
+                  </small>
+                )}
               </div>
             )}
             {(moving || post.targets.some((target) => target.state === "failed")) && (
@@ -172,7 +195,42 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                       </div>
                       <State value={target.state} />
                     </div>
-                    {variant.text !== post.content.text && <p>{variant.text}</p>}
+                    {variant.title !== post.content.title && (
+                      <strong dir="auto">{variant.title}</strong>
+                    )}
+                    {variant.text !== post.content.text && (
+                      <p className="multiline" dir="auto">
+                        {variant.text}
+                      </p>
+                    )}
+                    {variant.mediaIds !== post.content.mediaIds && (
+                      <div className="row wrap">
+                        <small>
+                          {t("otherMedia")} · {variant.mediaIds.length}
+                        </small>
+                        {variant.mediaIds.map((id) => (
+                          <a
+                            key={id}
+                            href={"/api/media/" + id + "?original"}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <MediaThumb id={id} />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {variant.coverId && (
+                      <div className="row">
+                        <MediaThumb id={variant.coverId} />
+                        <small>{t("cover")}</small>
+                      </div>
+                    )}
+                    <VariantSummary
+                      network={target.network}
+                      variant={variant}
+                      direct={!!variant.privacy}
+                    />
                     {target.errorCode && <small>{t(target.errorCode)}</small>}
                     {target.nativeAt && target.state !== "published" && (
                       <p className="notice">{t("nativeSchedule")}</p>
@@ -342,12 +400,16 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                       {editable && (
                         <button
                           className="secondary"
-                          onClick={() =>
-                            !brand.simulated &&
-                            post.targets.some((target) => target.network === "tiktok")
-                              ? edit({ post })
-                              : setMoving(true)
-                          }
+                          onClick={() => {
+                            if (
+                              !brand.simulated &&
+                              post.targets.some((target) => target.network === "tiktok")
+                            )
+                              return edit({ post });
+                            if (post.scheduledAt)
+                              setTiming(storedTiming(post.scheduledAt, post.timezone));
+                            setMoving(true);
+                          }}
                         >
                           {t("reschedule")}
                         </button>

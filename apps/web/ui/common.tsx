@@ -1,5 +1,13 @@
 "use client";
-import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+  type ReactNode,
+} from "react";
 import { X, LoaderCircle, Globe2, Image as ImageIcon } from "lucide-react";
 import type { Brand, Account, Operation, Network, Post, Asset } from "@loro/contracts/index";
 import { messages } from "./messages";
@@ -80,6 +88,8 @@ export function api<T = Record<string, unknown>>(
 export const requestId = () => crypto.randomUUID();
 export function useQuery<T>(operation: Operation, input: unknown, enabled = true) {
   const { version, t } = useStudio();
+  const [iteration, setIteration] = useState(0);
+  const refetch = useCallback(() => setIteration((value) => value + 1), []);
   const serialized = JSON.stringify(input);
   const [state, setState] = useState<{ data?: T; key: string; error?: string }>({ key: "" });
   const key = operation + serialized;
@@ -95,8 +105,9 @@ export function useQuery<T>(operation: Operation, input: unknown, enabled = true
           setState({ error: error instanceof ApiError ? error.code : "network_error", key });
       });
     return () => controller.abort();
-  }, [version, operation, serialized, key, enabled]);
+  }, [version, operation, serialized, key, enabled, iteration]);
   return {
+    refetch,
     data: enabled && state.key === key ? state.data : undefined,
     error: enabled && state.key === key && state.error ? t(state.error) : undefined,
   };
@@ -266,6 +277,7 @@ export function NetworkIcon({ network, size = 24 }: { network: Network; size?: n
     </span>
   );
 }
+const formats = new Map<string, Intl.DateTimeFormat>();
 export function dateLabel(
   instant: string | Date,
   language: Language,
@@ -277,10 +289,17 @@ export function dateLabel(
     minute: "2-digit",
   },
 ) {
-  return new Intl.DateTimeFormat(language === "es" ? "es-ES" : "en-GB", {
-    timeZone: timezone,
-    ...options,
-  }).format(new Date(instant));
+  const key = JSON.stringify([language, timezone, options]);
+  let format = formats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(language === "es" ? "es-ES" : "en-GB", {
+      timeZone: timezone,
+      ...options,
+    });
+    if (formats.size >= 32) formats.delete(formats.keys().next().value!);
+    formats.set(key, format);
+  }
+  return format.format(new Date(instant));
 }
 export function MediaThumb({ id, large = false }: { id?: string; large?: boolean }) {
   return id ? (
@@ -299,6 +318,7 @@ export function Group({ label, children }: { label: string; children: ReactNode 
     </label>
   );
 }
+const supportedZones = Intl.supportedValuesOf("timeZone");
 export function ZoneSelect({
   value,
   change,
@@ -308,7 +328,7 @@ export function ZoneSelect({
   change: (zone: string) => void;
   t: Translator;
 }) {
-  const zones = Array.from(new Set([value, "UTC", ...Intl.supportedValuesOf("timeZone")]));
+  const zones = Array.from(new Set([value, "UTC", ...supportedZones]));
   return (
     <Group label={t("timezone")}>
       <select value={value} onChange={(event) => change(event.target.value)}>

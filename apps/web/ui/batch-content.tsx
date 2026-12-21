@@ -1,4 +1,5 @@
 "use client";
+import { VariantSummary } from "./variant-summary";
 import { effectiveContent, type Content } from "@loro/contracts/index";
 import { useStudio, NetworkIcon, MediaThumb } from "./common";
 
@@ -36,16 +37,7 @@ export function BatchContent({ content }: { content: Content }) {
                   <small className="resource-id">{item.coverId}</small>
                 </div>
               )}
-              {item.madeForKids !== undefined && (
-                <small>
-                  {t("kids")} · {t(item.madeForKids ? "yes" : "no")}
-                </small>
-              )}
-              {item.synthetic !== undefined && (
-                <small>
-                  {t("synthetic")} · {t(item.synthetic ? "yes" : "no")}
-                </small>
-              )}
+              {account && <VariantSummary network={account.network} variant={item} />}
             </div>
           </details>
         );

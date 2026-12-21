@@ -1,5 +1,6 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
+import { VariantSummary } from "./variant-summary";
 import { UploadNotice } from "./policy";
 import { Creator, Agreement } from "./creator";
 import {
@@ -20,7 +21,7 @@ import {
   type Asset,
   type Content,
   type Variant,
-  effectiveContent,
+  type Network,
 } from "@loro/contracts/index";
 import { localTime, resolveLocal } from "@loro/contracts/time";
 import {
@@ -38,8 +39,15 @@ import {
 } from "./common";
 import { FileUpload, MediaGrid } from "./library";
 type Saved = { postId: string; revision: number };
-type Review = {
+type Review = Saved & {
   nativeEligible: boolean;
+  variants: (Variant & {
+    account: string;
+    network: Network;
+    title: string;
+    text: string;
+    mediaIds: string[];
+  })[];
   creatorMode?: "inbox" | "direct";
   valid: boolean;
   issues: { accountId: string; code: string }[];
@@ -50,6 +58,13 @@ export function initialTime(zone: string, date?: string): Timing {
   return { value: date && date !== time.slice(0, 10) ? date + "T10:00" : time, zone };
 }
 export const instant = (timing: Timing) => resolveLocal(timing.value, timing.zone, timing.choice);
+export function storedTiming(at: string, zone: string): Timing {
+  const value = localTime(at, zone);
+  const earlier = resolveLocal(value, zone, "earlier");
+  const later = resolveLocal(value, zone, "later");
+  if (earlier === later) return { value, zone };
+  return { value, zone, choice: Date.parse(at) >= Date.parse(later) ? "later" : "earlier" };
+}
 export function TimePicker({
   timing,
   change,
@@ -65,6 +80,11 @@ export function TimePicker({
     instant({ ...timing, choice: undefined });
   } catch (error) {
     issue = (error as Error).message;
+  }
+  let utc = "";
+  if (!compact && (!issue || (issue === "ambiguous_time" && timing.choice))) {
+    const value = new Date(instant(timing));
+    if (Number.isFinite(value.valueOf())) utc = value.toISOString().slice(0, 16).replace("T", " ");
   }
   return (
     <div className="time-picker">
@@ -95,6 +115,11 @@ export function TimePicker({
         </Group>
       )}
       {issue === "nonexistent_time" && <p className="error">{t(issue)}</p>}
+      {utc && (
+        <small className="instant" aria-live="polite">
+          {t("timeEquivalent")} · {utc}
+        </small>
+      )}
     </div>
   );
 }
@@ -178,6 +203,7 @@ function VariantFields({
         <Group label={t("caption")}>
           <textarea
             rows={3}
+            maxLength={10000}
             value={target.text ?? ""}
             placeholder={content.text || t("inherit")}
             onChange={(e) => update({ text: e.target.value || undefined })}
@@ -199,7 +225,11 @@ function VariantFields({
             </button>
           )}
           {target.coverId && (
-            <button className="cover" onClick={() => update({ coverId: undefined })}>
+            <button
+              className="cover"
+              aria-label={t("remove") + " · " + t("cover")}
+              onClick={() => update({ coverId: undefined })}
+            >
               <MediaThumb id={target.coverId} />
               <X size={15} />
             </button>
@@ -213,7 +243,9 @@ function VariantFields({
             <Group label={t("privacy")}>
               <select
                 value={target.privacy || ""}
-                onChange={(e) => update({ privacy: e.target.value as Variant["privacy"] })}
+                onChange={(e) =>
+                  update({ privacy: (e.target.value || undefined) as Variant["privacy"] })
+                }
               >
                 <option value="">{t("select")}</option>
                 {["private", "unlisted", "public"].map((key) => (
@@ -254,15 +286,27 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   const [content, setContent] = useState<Content>(
     post?.content ?? { title: "", text: "", targets: [], mediaIds: asset ? [asset.id] : [] },
   );
+  const [baseline, setBaseline] = useState(() => JSON.stringify(content));
+  const [uploading, setUploading] = useState(false);
+  const dirty = baseline !== JSON.stringify(content);
+  useEffect(() => {
+    if (!dirty && !uploading) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, uploading]);
   const [consent, setConsent] = useState(false);
   const [saved, setSaved] = useState<Saved | undefined>(
     post ? { postId: post.id, revision: post.revision } : undefined,
   );
   const [review, setReview] = useState<Review>();
   const [picker, setPicker] = useState<{ accountId?: string; cover?: boolean }>();
-  const [timing, setTiming] = useState<Timing>(
+  const [timing, setTiming] = useState<Timing>(() =>
     post?.scheduledAt
-      ? { value: localTime(post.scheduledAt, post.timezone), zone: post.timezone }
+      ? storedTiming(post.scheduledAt, post.timezone)
       : initialTime(brand.timezone, editor.date),
   );
   const [later, setLater] = useState(true),
@@ -314,6 +358,11 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
       setPicker(undefined);
       return;
     }
+    if (!selected.includes(asset.id) && selected.length >= 10) {
+      setError(t("mediaLimit"));
+      return;
+    }
+    setError("");
     const next = selected.includes(asset.id)
       ? selected.filter((id) => id !== asset.id)
       : [...selected, asset.id].slice(0, 10);
@@ -332,6 +381,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   }
   function save(reviewing: boolean) {
     action(async () => {
+      if (uploading) throw new Error("waitingMedia");
       if (!content.targets.length) throw new Error("chooseAccount");
       // Preserve the key across transport errors. A material edit starts a new operation.
       const signature = JSON.stringify([brandId, saved, content]);
@@ -343,6 +393,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
         requestId: pendingSave.current.id,
         content,
       });
+      setBaseline(JSON.stringify(content));
       setSaved({ postId: result.postId, revision: result.revision });
       refresh();
       if (!reviewing) {
@@ -363,7 +414,15 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   }
   function confirm() {
     action(async () => {
-      if (review?.creatorMode && !consent) throw new Error("consent_required");
+      if (
+        !review ||
+        !saved ||
+        review.revision !== saved.revision ||
+        review.postId !== saved.postId ||
+        dirty
+      )
+        throw new Error("stale_revision");
+      if (review.creatorMode && !consent) throw new Error("consent_required");
       const common = { brandId, requestId: decisionKey, ...saved, creatorMode: review?.creatorMode };
       await api(
         later ? "schedule_post" : "publish_now",
@@ -371,7 +430,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
       );
       notify(t(later ? "postScheduled" : "postQueued"));
       refresh();
-      inspect(saved!.postId);
+      inspect(saved.postId);
     });
   }
   const title = picker ? t("selectMedia") : review ? t("reviewPost") : t(post ? "editPost" : "newPost");
@@ -381,12 +440,16 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
       close={() => {
         if (!busy) {
           if (picker) setPicker(undefined);
-          else close();
+          else if (
+            (!dirty && !uploading) ||
+            window.confirm(t(uploading ? "discardUpload" : "discardChanges"))
+          )
+            close();
         }
       }}
       wide
     >
-      <div className="modal-body flow">
+      <fieldset className="modal-body flow composer-controls" disabled={busy} aria-busy={busy}>
         {picker ? (
           <>
             <MediaGrid selected={selected} choose={pick} />
@@ -399,18 +462,19 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
           </>
         ) : review ? (
           <>
+            <small>
+              {t("draftSaved")} · {t("revision")} {review.revision}
+            </small>
             <div className="preview-grid">
-              {content.targets.map((target) => {
-                const account = accounts.find((a) => a.id === target.accountId)!;
-                const variant = effectiveContent(content, target);
+              {review.variants.map((variant) => {
                 return (
-                  <section className="card preview" key={target.accountId}>
+                  <section className="card preview" key={variant.accountId}>
                     <div className="row">
-                      <NetworkIcon network={account.network} />
-                      <b>{account.name}</b>
+                      <NetworkIcon network={variant.network} />
+                      <b>{variant.account}</b>
                     </div>
                     {variant.mediaIds.map((id) =>
-                      account.network === "tiktok" && !brand.simulated ? (
+                      variant.network === "tiktok" && !brand.simulated ? (
                         <video
                           controls
                           playsInline
@@ -423,15 +487,21 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                         <MediaThumb large key={id} id={id} />
                       ),
                     )}
-                    {variant.title && <strong>{variant.title}</strong>}
-                    <p>{variant.text}</p>
-                    {variant.privacy && (
-                      <small>
-                        {t("privacy")} · {t(variant.privacy)}
-                      </small>
+                    {variant.coverId && (
+                      <div className="row">
+                        <MediaThumb id={variant.coverId} />
+                        <small>{t("cover")}</small>
+                      </div>
                     )}
+                    {variant.title && <strong dir="auto">{variant.title}</strong>}
+                    <p dir="auto">{variant.text}</p>
+                    <VariantSummary
+                      network={variant.network}
+                      variant={variant}
+                      direct={review.creatorMode === "direct"}
+                    />
                     {review.issues
-                      .filter((issue) => issue.accountId === target.accountId)
+                      .filter((issue) => issue.accountId === variant.accountId)
                       .map((issue) => (
                         <p className="error" key={issue.code}>
                           {t(issue.code)}
@@ -545,8 +615,12 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                   <small>{content.text.length.toLocaleString(language)} / 10 000</small>
                 </Group>
                 <div className="row wrap">
-                  <FileUpload onReady={add} />
-                  <button className="secondary" onClick={() => setPicker({})}>
+                  <FileUpload
+                    onReady={add}
+                    onPending={setUploading}
+                    remaining={10 - content.mediaIds.length}
+                  />
+                  <button className="secondary" disabled={uploading} onClick={() => setPicker({})}>
                     <Images size={16} />
                     {t("library")}
                   </button>
@@ -588,19 +662,24 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                         account={accounts.find((a) => a.id === target.accountId)!}
                         content={content}
                         update={(patch) => updateTarget(target.accountId, patch)}
-                        pick={(cover) => setPicker({ accountId: target.accountId, cover })}
+                        pick={(cover) =>
+                          uploading
+                            ? setError(t("waitingMedia"))
+                            : setPicker({ accountId: target.accountId, cover })
+                        }
                       />
                     ))}
                   </div>
                 )}
               </div>
             </div>
+            {uploading && <small role="status">{t("waitingMedia")}</small>}
             <div className="actions">
-              <button className="secondary" disabled={busy} onClick={() => save(false)}>
+              <button className="secondary" disabled={busy || uploading} onClick={() => save(false)}>
                 <Save size={16} />
                 {t("saveDraft")}
               </button>
-              <button className="primary" disabled={busy} onClick={() => save(true)}>
+              <button className="primary" disabled={busy || uploading} onClick={() => save(true)}>
                 {t("review")}
                 <ArrowRight size={16} />
               </button>
@@ -612,7 +691,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
             {error}
           </p>
         )}
-      </div>
+      </fieldset>
     </Modal>
   );
 }
