@@ -1,5 +1,25 @@
 import { writeFile } from "node:fs/promises";
+import { z } from "zod";
+import { responseFor } from "../packages/contracts/responses";
 import { operations } from "../packages/contracts/discovery";
+const schemas: Record<string, unknown> = {};
+const names = new Map<z.ZodType, string>();
+function result(name: string) {
+  const type = responseFor(name);
+  if (!type) throw new Error("Missing HTTP response type for " + name);
+  let key = names.get(type);
+  if (!key) {
+    key =
+      name
+        .split("_")
+        .map((part) => part[0].toUpperCase() + part.slice(1))
+        .join("") + "Response";
+    names.set(type, key);
+    const { $schema, ...schema } = z.toJSONSchema(type, { target: "draft-2020-12" });
+    schemas[key] = schema;
+  }
+  return { $ref: "#/components/schemas/" + key };
+}
 const paths = Object.fromEntries(
   operations
     .filter((tool) => tool.scope !== "admin")
@@ -17,7 +37,7 @@ const paths = Object.fromEntries(
           responses: {
             "200": {
               description: "Operation result",
-              content: { "application/json": { schema: { type: "object" } } },
+              content: { "application/json": { schema: result(tool.name) } },
             },
             default: {
               description: "Operation failed",
@@ -43,7 +63,7 @@ await writeFile(
       openapi: "3.1.0",
       info: { title: "LoroPost", version: "0.1.0" },
       paths,
-      components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
+      components: { schemas, securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
     },
     null,
     2,

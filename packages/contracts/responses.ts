@@ -1,0 +1,191 @@
+import { z } from "zod";
+import { permissions, content, network, type Operation } from "./index";
+
+type PublicOperation = {
+  [K in Operation]: (typeof permissions)[K] extends "admin" ? never : K;
+}[Operation];
+const id = z.uuid();
+const text = z.string();
+const integer = z.int();
+const flag = z.boolean();
+const date = z.iso.datetime({ offset: true });
+const brand = z.strictObject({ id, name: text, timezone: text, simulated: flag });
+const sync = {
+  network,
+  name: text,
+  state: text,
+  lastSyncedAt: date.nullable(),
+  syncError: text.nullable(),
+};
+const accounts = z.strictObject({
+  items: z.array(z.strictObject({ id, ...sync, behavior: text.nullable() })),
+});
+const capability = z.strictObject({
+  accountId: id,
+  network,
+  state: text,
+  formats: z.array(text),
+  enabled: flag,
+  simulated: flag,
+  requiresHuman: flag,
+  mode: z.enum(["direct", "inbox", "demo"]),
+});
+const asset = z.strictObject({
+  id,
+  name: text,
+  size: integer,
+  mime: text,
+  status: text,
+  errorCode: text.nullable(),
+  width: integer.nullable(),
+  height: integer.nullable(),
+  durationMs: integer.nullable(),
+  createdAt: date,
+});
+const observation = z.strictObject({
+  metric: text,
+  value: z.number(),
+  period: text,
+  unit: text,
+  source: text,
+  collectedAt: date,
+});
+const report = z.strictObject({
+  account: z.strictObject({ ...sync, simulated: flag }),
+  availability: text,
+  days: integer,
+  items: z.array(
+    observation.extend({
+      remoteTitle: text.nullable(),
+      format: text.nullable(),
+      timezone: text,
+      remoteId: text,
+    }),
+  ),
+});
+const attempt = z.strictObject({
+  operation: text,
+  startedAt: date,
+  outcome: text.nullable(),
+  errorCode: text.nullable(),
+});
+const target = z.strictObject({
+  id,
+  postId: id,
+  revision: integer,
+  accountId: id,
+  network,
+  name: text,
+  state: text,
+  attempt: integer,
+  errorCode: text.nullable(),
+  remoteId: text.nullable(),
+  remoteUrl: text.nullable(),
+  nativeAt: date.nullable(),
+  publishedAt: date.nullable(),
+  attempts: z.array(attempt).optional(),
+  metrics: z.array(observation).optional(),
+});
+const piece = z.strictObject({
+  id,
+  brandId: id,
+  revision: integer,
+  status: text,
+  state: text,
+  timezone: text,
+  scheduledAt: date.nullable(),
+  createdAt: date,
+  updatedAt: date,
+  content,
+  targets: z.array(target),
+});
+const revision = { postId: id, revision: integer };
+const draft = z.strictObject({ ...revision, status: z.literal("draft") });
+const scheduled = z.strictObject({
+  ...revision,
+  status: z.literal("scheduled"),
+  scheduledAt: date,
+  timezone: text,
+});
+const preview = z.strictObject({
+  ...revision,
+  valid: flag,
+  issues: z.array(z.strictObject({ accountId: id, code: text })),
+  variants: z.array(
+    content.shape.targets.element.extend({
+      account: text,
+      network,
+      title: text,
+      text,
+      mediaIds: z.array(id),
+    }),
+  ),
+  creatorMode: z.enum(["direct", "inbox"]).optional(),
+});
+const batch = z.strictObject({
+  valid: flag,
+  rows: z.array(
+    z.union([
+      z.strictObject({ index: integer, valid: z.literal(true), conflict: flag, postId: id }),
+      z.strictObject({
+        index: integer,
+        valid: z.literal(false),
+        code: text,
+        fields: z.unknown().optional(),
+      }),
+    ]),
+  ),
+});
+// This describes the wire format, including ISO strings emitted by PostgreSQL's date serializer.
+export const responses = {
+  list_brands: z.strictObject({
+    items: z.array(brand),
+    demoEnabled: flag,
+    liveNetworks: z.array(network),
+  }),
+  list_accounts: accounts,
+  get_capabilities: z.strictObject({ items: z.array(capability) }),
+  get_overview: z.strictObject({
+    published: integer,
+    scheduled: integer,
+    issues: integer,
+    drafts: integer,
+    publishedDeliveries: integer,
+    scheduledDeliveries: integer,
+    upcomingDates: z.array(date),
+    queueAgeSeconds: integer,
+    paused: flag,
+    workerOnline: flag,
+  }),
+  get_calendar: z.strictObject({ items: z.array(piece), hasMore: flag }),
+  list_media: z.strictObject({ items: z.array(asset), hasMore: flag }),
+  create_upload: z.strictObject({
+    mediaId: id,
+    url: z.url(),
+    headers: z.strictObject({ "Content-Type": text }),
+    expiresIn: integer,
+  }),
+  complete_upload: z.strictObject({ mediaId: id, status: text }),
+  create_draft: draft,
+  update_draft: draft,
+  duplicate_post: draft,
+  validate_post: preview,
+  preview_post: preview,
+  schedule_post: scheduled,
+  reschedule_post: scheduled,
+  publish_now: scheduled,
+  preview_bulk: batch,
+  bulk_schedule: z.strictObject({ scheduled: z.array(scheduled) }),
+  cancel_schedule: z.strictObject({ postId: id, status: z.literal("cancelled") }),
+  get_post: piece,
+  get_post_results: piece,
+  retry_failed_targets: z.strictObject({ postId: id, retried: z.array(id) }),
+  get_analytics: report,
+  get_timeseries: report,
+  get_top_posts: report,
+  get_sync_status: accounts,
+  export_analytics: report,
+} satisfies Record<PublicOperation, z.ZodObject>;
+export function responseFor(name: string) {
+  return Object.hasOwn(responses, name) ? responses[name as PublicOperation] : undefined;
+}

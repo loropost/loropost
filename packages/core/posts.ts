@@ -298,10 +298,8 @@ export async function schedule(
   const { db, actor, brand } = context;
   const post = await inspectSchedule(context, row, reschedule, immediate);
   let revision = row.revision;
-  if (reschedule) {
-    requireScope(actor, "draft");
-    revision = (await saveDraft(context, post.content, row)).revision;
-  }
+  // Rescheduling reuses the exact stored content. The scheduling grant may never edit it.
+  if (reschedule) revision = (await saveDraft(context, post.content, row)).revision;
   const at = immediate ? new Date() : new Date(row.at);
   const values = [post.id, revision, at, row.timezone];
   await db.query(

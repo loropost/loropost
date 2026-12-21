@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { root, secret, standalone } from "./standalone";
+import { responseFor } from "../../packages/contracts/responses";
 import type { Post } from "../../packages/contracts/index";
 test("owner to MCP calendar, cold worker restart, partial failure and targeted recovery", async ({
   page,
@@ -24,11 +25,13 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
     });
     const result = await response.json();
     if (!response.ok()) throw new Error(name + " " + JSON.stringify(result));
+    responseFor(name)?.parse(result);
     return result;
   };
   async function tool(name: string, args: Record<string, unknown> = {}) {
     const result = await client.callTool({ name, arguments: args });
     if (result.isError) throw new Error(name + " " + JSON.stringify(result.content));
+    responseFor(name)!.parse(result.structuredContent);
     return result.structuredContent as Record<string, any>;
   }
   try {

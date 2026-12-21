@@ -39,7 +39,7 @@ In a second terminal run `pnpm worker`. Use `pnpm build` and `pnpm start` to run
 
 ## Use an agent
 
-Create a brand-scoped MCP key in **Settings → API & MCP access**. Start with read-only permissions. Configure a Streamable HTTP client with the installation's `/mcp` endpoint and the key as a bearer token. Follow the [Codex and MCP guide](docs/mcp.md) for a working example. Issue a separate API key to use the [HTTP API](docs/openapi.json).
+Create a brand-scoped MCP key in **Settings → API & MCP access**. Start with read-only permissions. Configure a Streamable HTTP client with the installation's `/mcp` endpoint and the key as a bearer token. Follow the [Codex and MCP guide](docs/mcp.md) for a working example. Issue a separate API key to use the [HTTP API](docs/openapi.json) or the [JavaScript and TypeScript client](clients/sdk).
 
 ## Verify
 
@@ -57,4 +57,4 @@ The integration suite, load test and browser scenarios each create and dispose o
 
 ## License
 
-The platform is licensed under [AGPL-3.0-only](LICENSE). The LoroPost name does not imply endorsement of third-party installations.
+The platform is licensed under [AGPL-3.0-only](LICENSE). The standalone [JavaScript client](clients/sdk) uses [Apache-2.0](clients/sdk/LICENSE). The LoroPost name does not imply endorsement of third-party installations.

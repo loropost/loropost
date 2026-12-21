@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+export type Network = "instagram" | "facebook" | "youtube" | "tiktok";
+export type MediaType = "image/png" | "image/jpeg" | "video/mp4";
+export type Brand = { id: string; name: string; timezone: string; simulated: boolean };
+export type Account = {
+  id: string;
+  name: string;
+  network: Network;
+  state: string;
+  lastSyncedAt: string | null;
+  syncError: string | null;
+  behavior?: string | null;
+};
+export type Asset = {
+  id: string;
+  name: string;
+  size: number;
+  mime: MediaType;
+  status: string;
+  errorCode: string | null;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+};
+type Fields = { title?: string; text?: string; mediaIds?: string[] };
+export type Variant = Fields & {
+  accountId: string;
+  coverId?: string;
+  privacy?:
+    | "private"
+    | "unlisted"
+    | "public"
+    | "SELF_ONLY"
+    | "MUTUAL_FOLLOW_FRIENDS"
+    | "FOLLOWER_OF_CREATOR"
+    | "PUBLIC_TO_EVERYONE";
+  madeForKids?: boolean;
+  synthetic?: boolean;
+  allowComment?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
+  commercial?: boolean;
+  branded?: boolean;
+  ownBrand?: boolean;
+};
+export type Content = Fields & { targets: Variant[] };
+type Observation = {
+  metric: string;
+  value: number;
+  unit: string;
+  period: string;
+  source: string;
+  collectedAt: string;
+};
+export type Metric = Observation & {
+  remoteTitle: string | null;
+  remoteId: string;
+  format: string | null;
+  timezone: string;
+};
+export type Target = {
+  id: string;
+  accountId: string;
+  network: Network;
+  name: string;
+  state: string;
+  attempt: number;
+  errorCode: string | null;
+  remoteId: string | null;
+  remoteUrl: string | null;
+  nativeAt: string | null;
+  publishedAt: string | null;
+  metrics?: Observation[];
+  attempts?: {
+    operation: string;
+    startedAt: string;
+    outcome: string | null;
+    errorCode: string | null;
+  }[];
+};
+export type Post = {
+  id: string;
+  brandId: string;
+  revision: number;
+  content: Required<Content>;
+  status: string;
+  state: string;
+  scheduledAt: string | null;
+  timezone: string;
+  createdAt: string;
+  updatedAt: string;
+  targets: Target[];
+};
+export type Analytics = {
+  account: Pick<Account, "name" | "network" | "state" | "lastSyncedAt" | "syncError"> & {
+    simulated: boolean;
+  };
+  availability: string;
+  items: Metric[];
+  days: number;
+};
+type Page = { limit?: number; offset?: number };
+type Selected = { brandId: string };
+type Key = { requestId: string };
+type Piece = Selected & { postId: string };
+type Revision = Piece & { revision: number };
+type Upload = Selected & Key & { name: string; mime: MediaType; size: number };
+type Destinations = { items: Account[] };
+type Schedule = { postId: string; revision: number; at: string; timezone: string };
+type Batch = Selected & { rows: Schedule[] };
+type Report = Selected & {
+  accountId: string;
+  days?: 7 | 30 | 90;
+  remoteId?: string;
+  format?: "image" | "video" | "text";
+};
+type Preview = {
+  postId: string;
+  revision: number;
+  valid: boolean;
+  issues: { accountId: string; code: string }[];
+  variants: (Variant & Required<Fields> & { account: string; network: Network })[];
+  creatorMode?: "direct" | "inbox";
+};
+type Draft = { postId: string; revision: number; status: "draft" };
+type Reservation = {
+  postId: string;
+  revision: number;
+  status: "scheduled";
+  scheduledAt: string;
+  timezone: string;
+};
+type Paged<T> = { items: T[]; hasMore: boolean };
+type Calendar = Selected &
+  Page & {
+    from?: string;
+    to?: string;
+    accountId?: string;
+    network?: Network;
+    state?:
+      | "draft"
+      | "scheduled"
+      | "delivered"
+      | "queued"
+      | "sending"
+      | "processing"
+      | "published"
+      | "failed"
+      | "action_required"
+      | "uncertain"
+      | "cancelled"
+      | "partial"
+      | "issues";
+    order?: "recent" | "time";
+  };
+type Overview = {
+  published: number;
+  scheduled: number;
+  issues: number;
+  drafts: number;
+  publishedDeliveries: number;
+  scheduledDeliveries: number;
+  upcomingDates: string[];
+  queueAgeSeconds: number;
+  paused: boolean;
+  workerOnline: boolean;
+};
+type Capability = {
+  accountId: string;
+  state: string;
+  network: Network;
+  formats: string[];
+  enabled: boolean;
+  simulated: boolean;
+  requiresHuman: boolean;
+  mode: "demo" | "inbox" | "direct";
+};
+export type Requests = {
+  list_brands: Record<string, never>;
+  list_accounts: Selected;
+  get_capabilities: Selected & { accountId?: string };
+  get_calendar: Calendar;
+  get_overview: Selected;
+  list_media: Selected & Page & { mediaId?: string };
+  create_upload: Upload;
+  complete_upload: Selected & Key & { mediaId: string };
+  create_draft: Selected & Key & { content: Content };
+  update_draft: Revision & Key & { content: Content };
+  duplicate_post: Piece & Key;
+  validate_post: Revision;
+  preview_post: Revision;
+  schedule_post: Selected & Key & Schedule;
+  reschedule_post: Selected & Key & Schedule;
+  publish_now: Revision & Key;
+  preview_bulk: Batch;
+  bulk_schedule: Batch & Key;
+  cancel_schedule: Revision & Key;
+  get_post: Piece;
+  get_post_results: Piece;
+  retry_failed_targets: Revision & Key & { accountIds: string[] };
+  get_analytics: Report;
+  get_timeseries: Report & { metric: string };
+  get_top_posts: Report & { metric?: string };
+  get_sync_status: Selected;
+  export_analytics: Report;
+};
+export type Results = {
+  list_brands: { items: Brand[]; demoEnabled: boolean; liveNetworks: Network[] };
+  list_accounts: Destinations;
+  get_capabilities: { items: Capability[] };
+  get_calendar: Paged<Post>;
+  get_overview: Overview;
+  list_media: Paged<Asset>;
+  create_upload: {
+    mediaId: string;
+    url: string;
+    headers: { "Content-Type": MediaType };
+    expiresIn: number;
+  };
+  complete_upload: { mediaId: string; status: string };
+  create_draft: Draft;
+  update_draft: Draft;
+  duplicate_post: Draft;
+  validate_post: Preview;
+  preview_post: Preview;
+  schedule_post: Reservation;
+  reschedule_post: Reservation;
+  publish_now: Reservation;
+  preview_bulk: {
+    valid: boolean;
+    rows: (
+      | { index: number; valid: true; conflict: boolean; postId: string }
+      | { index: number; valid: false; code: string; fields?: unknown }
+    )[];
+  };
+  bulk_schedule: { scheduled: Reservation[] };
+  cancel_schedule: { postId: string; status: "cancelled" };
+  get_post: Post;
+  get_post_results: Post;
+  retry_failed_targets: { postId: string; retried: string[] };
+  get_analytics: Analytics;
+  get_timeseries: Analytics;
+  get_top_posts: Analytics;
+  get_sync_status: Destinations;
+  export_analytics: Analytics;
+};
+export type Operation = keyof Requests;
+export const operations: readonly Operation[];
+export class LoroPostError extends Error {
+  constructor(code: string, status?: number, retryAfterSeconds?: number);
+  readonly code: string;
+  readonly status: number;
+  readonly retryAfterSeconds?: number;
+}
+type Options = { signal?: AbortSignal };
+export interface LoroPostClient {
+  call<K extends Operation>(operation: K, input: Requests[K], options?: Options): Promise<Results[K]>;
+  upload(
+    input: Selected & Key & { file: Blob; name: string },
+    options?: Options,
+  ): Promise<Results["complete_upload"]>;
+}
+export function createClient(config: {
+  baseUrl: string;
+  token: string;
+  storageOrigin?: string;
+  timeoutMs?: number;
+  uploadTimeoutMs?: number;
+}): LoroPostClient;

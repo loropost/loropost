@@ -1,0 +1,29 @@
+{
+  "name": "@loropost/sdk",
+  "version": "0.1.0",
+  "description": "Small dependency-free client for the LoroPost HTTP API",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "import": "./index.mjs"
+    }
+  },
+  "types": "./index.d.mts",
+  "files": [
+    "index.mjs",
+    "index.d.mts",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/loropost/loropost.git",
+    "directory": "clients/sdk"
+  },
+  "sideEffects": false
+}
