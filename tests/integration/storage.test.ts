@@ -7,12 +7,15 @@ import { fixture } from "./fixture";
 import { closeDb, first, pool } from "../../packages/db/index";
 import {
   beginUpload,
+  storage,
+  bucket,
   completeUpload,
   uploadUrl,
   readUrl,
   removeObject,
 } from "../../packages/core/storage";
-import { workMedia, purgeIncoming } from "../../apps/worker/media";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { workMedia, purgeIncoming, purgeStaging } from "../../apps/worker/media";
 after(closeDb);
 test("a verified video is immutable even if a temporary upload URL is replayed", async (t) => {
   const context = await fixture();
@@ -148,4 +151,41 @@ test("disguised files never reach the verified library, expired and invalid uplo
     /upload_expired/,
   );
   assert.equal(await workMedia(), true);
+});
+test("an interrupted verification leaves only its own private copies eligible for cleanup", async (t) => {
+  const context = await fixture();
+  t.after(context.dispose);
+  const { actor, brandId, workspaceId } = context;
+  const mediaId = randomUUID(),
+    leaseId = randomUUID(),
+    original = "incoming/" + workspaceId + "/" + mediaId,
+    key = "verified/" + workspaceId + "/" + mediaId + "/" + randomUUID();
+  await pool().query(
+    "INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,mime,size_bytes,status,lease_id,lease_until) VALUES($1,$2,$3,'image.jpg',$4,'image/jpeg',30,'verifying',$5,now()+interval '1 minute')",
+    [mediaId, workspaceId, brandId, original, leaseId],
+  );
+  await pool().query(
+    "INSERT INTO media_staging(lease_id,media_id,object_key,collect_at) VALUES($1,$2,$3,now())",
+    [leaseId, mediaId, key],
+  );
+  for (const Key of [key, key + ".jpg", original])
+    await storage().send(new PutObjectCommand({ Bucket: bucket(), Key, Body: Buffer.alloc(30) }));
+  const exists = async (name: string) => (await fetch(await readUrl(name))).ok;
+  try {
+    await purgeStaging();
+    assert(await exists(key));
+    await pool().query("UPDATE media_assets SET lease_until=now()-interval '2 minutes' WHERE id=$1", [
+      mediaId,
+    ]);
+    await purgeStaging();
+    assert(!(await exists(key)));
+    assert(!(await exists(key + ".jpg")));
+    assert(await exists(original));
+    assert.equal(
+      (await execute(actor, "list_media", { brandId, mediaId })).items[0].status,
+      "verifying",
+    );
+  } finally {
+    await Promise.all([key, key + ".jpg", original].map(removeObject));
+  }
 });

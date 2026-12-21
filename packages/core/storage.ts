@@ -5,6 +5,7 @@ import {
   DeleteObjectCommand,
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
+import { storageEndpoint } from "./storage-endpoint";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
 import { first, type Db } from "../db/index";
@@ -13,19 +14,19 @@ import { ensure, required, type Actor } from "./security";
 const clients = new Map<string, S3Client>();
 export const bucket = () => required("S3_BUCKET");
 export function storage(external = false) {
-  const endpoint = (external && process.env.S3_PUBLIC_ENDPOINT) || required("S3_ENDPOINT");
-  let client = clients.get(endpoint);
+  const { endpoint, forcePathStyle } = storageEndpoint(external);
+  const cacheKey = JSON.stringify([
+    endpoint,
+    forcePathStyle,
+    required("S3_REGION"),
+    required("S3_ACCESS_KEY"),
+  ]);
+  let client = clients.get(cacheKey);
   if (!client) {
-    const host = new URL(endpoint);
-    ensure(
-      host.protocol === "https:" || ["127.0.0.1", "localhost", "s3"].includes(host.hostname),
-      "invalid_storage",
-      503,
-    );
     client = new S3Client({
       endpoint,
       region: required("S3_REGION"),
-      forcePathStyle: true,
+      forcePathStyle,
       credentials: {
         accessKeyId: required("S3_ACCESS_KEY"),
         secretAccessKey: required("S3_SECRET_KEY"),
@@ -34,7 +35,7 @@ export function storage(external = false) {
       responseChecksumValidation: "WHEN_REQUIRED",
       maxAttempts: 2,
     });
-    clients.set(endpoint, client);
+    clients.set(cacheKey, client);
   }
   return client;
 }

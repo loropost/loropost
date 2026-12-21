@@ -33,6 +33,7 @@ jobs:
         run: |
           pnpm check
           pnpm lint
+          node scripts/railway.mjs --check
           pnpm openapi
           git diff --exit-code -- docs/openapi.json
           pnpm test

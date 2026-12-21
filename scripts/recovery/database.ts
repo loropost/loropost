@@ -1,5 +1,5 @@
 import pg from "pg";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
@@ -106,6 +106,7 @@ async function sanitize(db: pg.Client) {
  UPDATE access_grants SET revoked_at=now(),fingerprint='revoked-'||gen_random_uuid()::text;
  UPDATE approvals SET invalidated_at=now() WHERE invalidated_at IS NULL;
  DELETE FROM request_keys;
+ DELETE FROM media_staging;
  DELETE FROM auth_flows;
  DELETE FROM pending_revocations;
  DELETE FROM rate_limits;
@@ -167,6 +168,10 @@ export async function restore(
     child.stdout.resume();
     await Promise.all([pipeline(createReadStream(databaseFile), child.stdin), done]);
     await unlink(databaseFile);
+    execFileSync(process.execPath, ["--import", "tsx", "scripts/migrate.ts"], {
+      env: { ...process.env, DATABASE_URL: target.href },
+      stdio: "ignore",
+    });
     await db.connect();
     connected = true;
     await sanitize(db);

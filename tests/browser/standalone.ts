@@ -74,7 +74,7 @@ export async function standalone() {
         test.name + "_" + service,
         ...(service === "web" ? ["-p", "127.0.0.1:3411:3410"] : []),
         ...Object.keys(variables).flatMap((name) => ["--env", name]),
-        "loropost-" + service + ":local",
+        "loropost-" + service + (process.env.TEST_RAILWAY_IMAGES === "1" ? ":railway-check" : ":local"),
       ],
       { env: { ...process.env, ...variables }, stdio },
     );

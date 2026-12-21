@@ -1,11 +1,10 @@
+import { storageEndpoint } from "@loro/core/storage-endpoint";
 import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
 export function proxy(request: NextRequest) {
   const nonce = randomBytes(18).toString("base64");
   const production = process.env.NODE_ENV === "production";
-  const storage = new URL(
-    process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT || "https://invalid.invalid",
-  ).origin;
+  const storage = storageEndpoint(true).publicOrigin;
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${production ? "" : " 'unsafe-eval'"}`,

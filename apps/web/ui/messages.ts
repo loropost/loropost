@@ -598,5 +598,9 @@ export const messages = {
     "Recovered from a backup. Check the original destination before scheduling again.",
     "Recuperado desde una copia. Comprueba el destino original antes de volver a programar.",
   ],
+  storage_unavailable: [
+    "Storage is temporarily unavailable. Check the bucket connection and retry.",
+    "El almacenamiento no está disponible. Comprueba la conexión al bucket y vuelve a intentarlo.",
+  ],
 } as const;
 export type Message = keyof typeof messages;

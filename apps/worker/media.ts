@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { Transform, type Readable } from "node:stream";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { PutObjectCommand, CopyObjectCommand } from "@aws-sdk/client-s3";
 import { first, pool } from "../../packages/db/index";
 import { storage, bucket, getObject, removeObject } from "../../packages/core/storage";
 import { ensure, AppError } from "../../packages/core/security";
@@ -38,7 +38,22 @@ type MediaRow = {
   preview_key: string | null;
   status: string;
   lease_id: string;
+  verification_attempts: number;
 };
+export async function purgeStaging() {
+  const rows = await pool().query(`WITH claim AS (
+   SELECT s.lease_id FROM media_staging s JOIN media_assets a ON a.id=s.media_id
+   WHERE s.collect_at<=now() AND a.object_key<>s.object_key
+   AND (a.lease_id IS DISTINCT FROM s.lease_id OR a.lease_until<now())
+   ORDER BY s.collect_at FOR UPDATE OF s SKIP LOCKED LIMIT 12)
+   UPDATE media_staging s SET collect_at=now()+interval '10 minutes' FROM claim WHERE claim.lease_id=s.lease_id RETURNING s.*`);
+  for (const item of rows.rows) {
+    await removeObject(item.object_key);
+    await removeObject(item.object_key + ".jpg");
+    await pool().query("DELETE FROM media_staging WHERE lease_id=$1", [item.lease_id]);
+  }
+  return rows.rows.length === 12;
+}
 export async function purgeIncoming() {
   const claimed = await pool().query(
     `WITH keys AS (
@@ -60,6 +75,7 @@ export async function workMedia() {
  SELECT id FROM media_assets WHERE (status IN ('verifying','deleting') OR (status='uploading' AND created_at<now()-interval '1 hour') OR (status='invalid' AND created_at<now()-interval '1 day'))
  AND (lease_until IS NULL OR lease_until<now()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE media_assets m SET lease_id=gen_random_uuid(),lease_until=now()+interval '8 minutes',
+ verification_attempts=least(verification_attempts+1,100),
  status=CASE WHEN status IN ('uploading','invalid') THEN 'deleting' ELSE status END FROM claim WHERE m.id=claim.id RETURNING m.*`,
   );
   if (!row) return false;
@@ -77,8 +93,29 @@ export async function workMedia() {
     preview = join(folder, "preview.jpg");
   const key = `verified/${row.workspace_id}/${row.id}/${randomUUID()}`,
     thumbnail = key + ".jpg";
+  let phase: "storage" | "media" = "storage";
   try {
-    const object = await getObject(row.object_key);
+    await pool().query("INSERT INTO media_staging(lease_id,media_id,object_key) VALUES($1,$2,$3)", [
+      row.lease_id,
+      row.id,
+      key,
+    ]);
+    // Copy first, then inspect that exact private object. Replaying a signed PUT can
+    // change the incoming object but cannot alter the bytes approved by verification.
+    const copy = process.env.S3_COPY_ON_VERIFY !== "false";
+    if (copy)
+      await storage().send(
+        new CopyObjectCommand({
+          Bucket: bucket(),
+          Key: key,
+          CopySource: bucket() + "/" + row.object_key,
+          MetadataDirective: "REPLACE",
+          ContentType: row.mime,
+          CacheControl: "private, no-store",
+        }),
+        { abortSignal: AbortSignal.timeout(120000) },
+      );
+    const object = await getObject(copy ? key : row.object_key);
     const size = Number(row.size_bytes);
     ensure(
       object.Body &&
@@ -102,6 +139,7 @@ export async function workMedia() {
       createWriteStream(file, { flags: "wx", mode: 0o600 }),
     );
     ensure(total === size, "size_mismatch", 422);
+    phase = "media";
     const video = row.mime === "video/mp4";
     const demuxer = video ? "mov" : row.mime === "image/jpeg" ? "jpeg_pipe" : "png_pipe";
     const input = [
@@ -181,16 +219,28 @@ export async function workMedia() {
     );
     const thumbSize = (await stat(preview)).size;
     ensure(thumbSize > 0 && thumbSize < 2_000_000, "invalid_preview", 422);
+    phase = "storage";
     await put(thumbnail, preview, "image/jpeg", thumbSize);
-    await put(key, file, row.mime, total);
+    if (!copy) await put(key, file, row.mime, total);
     const result = await pool().query(
-      `UPDATE media_assets SET status='ready',sha256=$3,width=$4,height=$5,duration_ms=$6,codec=$7,object_key=$8,preview_key=$9,lease_until=NULL,lease_id=NULL WHERE id=$1 AND lease_id=$2`,
+      `WITH ready AS (UPDATE media_assets SET status='ready',error_code=NULL,sha256=$3,width=$4,height=$5,duration_ms=$6,codec=$7,object_key=$8,preview_key=$9,lease_until=NULL,lease_id=NULL WHERE id=$1 AND lease_id=$2 AND lease_until>now() RETURNING id),
+       cleaned AS (DELETE FROM media_staging s USING ready WHERE s.lease_id=$2 AND s.media_id=ready.id)
+       SELECT id FROM ready`,
       [row.id, row.lease_id, hash.digest("hex"), width, height, duration, codec, key, thumbnail],
     );
     if (!result.rowCount) await Promise.allSettled([removeObject(key), removeObject(thumbnail)]);
     else await removeObject(row.object_key).catch(() => {});
   } catch (error) {
-    const reason = error instanceof AppError ? error.code : "invalid_media";
+    const temporary = phase === "storage" && !(error instanceof AppError);
+    if (temporary && row.verification_attempts < 3) {
+      await pool().query(
+        "UPDATE media_assets SET lease_id=NULL,lease_until=now()+interval '15 seconds',error_code='storage_unavailable' WHERE id=$1 AND lease_id=$2",
+        [row.id, row.lease_id],
+      );
+      return true;
+    }
+    const reason =
+      error instanceof AppError ? error.code : temporary ? "storage_unavailable" : "invalid_media";
     const marked = await pool().query(
       "UPDATE media_assets SET status='invalid',error_code=$3,lease_until=NULL,lease_id=NULL WHERE id=$1 AND lease_id=$2",
       [row.id, row.lease_id, reason],

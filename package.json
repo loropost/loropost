@@ -28,6 +28,7 @@
     "lint": "prettier --check .",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:integration": "node --env-file-if-exists=.env --import tsx tests/isolated.ts integration",
+    "test:codex": "node --env-file-if-exists=.env --import tsx tests/codex.ts",
     "test:images": "TEST_DOCKER=1 pnpm test:browser",
     "test:browser": "node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test",
     "bench": "node --env-file-if-exists=.env --import tsx tests/isolated.ts bench",

@@ -8,7 +8,11 @@ export default async function Page() {
   const jar = await cookies();
   const locale =
     jar.get("language")?.value ?? (await headers()).get("accept-language")?.split(",")[0] ?? "en";
-  const source = process.env.SOURCE_URL || "https://github.com/loropost/loropost";
+  const revision = process.env.SOURCE_REVISION || process.env.RAILWAY_GIT_COMMIT_SHA || "";
+  const source =
+    process.env.SOURCE_URL ||
+    "https://github.com/loropost/loropost" +
+      (/^[a-f0-9]{40}$/.test(revision) ? "/tree/" + revision : "");
   const token = jar.get(cookieName())?.value;
   const actor = token ? await authenticate(token, "web").catch(() => undefined) : undefined;
   const setup = !actor && !(await first(pool(), "SELECT 1 FROM installation"));

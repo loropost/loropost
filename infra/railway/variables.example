@@ -1,0 +1,28 @@
+# Railway reference variables, assuming services named Postgres and Bucket.
+# APP_URL must be the full HTTPS origin of Web without a trailing slash.
+APP_URL=https://social.example.org
+DATABASE_URL=${{Postgres.DATABASE_URL}}
+S3_ENDPOINT=${{Bucket.ENDPOINT}}
+S3_PUBLIC_ENDPOINT=${{Bucket.ENDPOINT}}
+S3_BUCKET=${{Bucket.BUCKET}}
+S3_REGION=${{Bucket.REGION}}
+S3_ACCESS_KEY=${{Bucket.ACCESS_KEY_ID}}
+S3_SECRET_KEY=${{Bucket.SECRET_ACCESS_KEY}}
+S3_FORCE_PATH_STYLE=false
+S3_COPY_ON_VERIFY=true
+TOKEN_KEYS=
+# Set this SHA-256 digest on Web only. Store the setup code outside Railway.
+BOOTSTRAP_HASH=
+DEMO_ENABLED=true
+LIVE_PROVIDERS=
+DISABLE_DELIVERIES=true
+YOUTUBE_NATIVE_SCHEDULE=false
+TIKTOK_MODE=inbox
+TIKTOK_AUDITED=false
+MCP_CLIENTS={}
+DB_POOL_SIZE=8
+WORKER_CONCURRENCY=4
+MAX_UPLOAD_MB=512
+MAX_LATE_SECONDS=3600
+MAX_PENDING_UPLOADS=24
+NEXT_TELEMETRY_DISABLED=1

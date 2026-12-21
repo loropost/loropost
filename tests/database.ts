@@ -47,6 +47,7 @@ export async function testDatabase() {
       NEXT_TELEMETRY_DISABLED: "1",
       TOKEN_KEYS: "1:" + secret(),
       BOOTSTRAP_HASH: "",
+      S3_FORCE_PATH_STYLE: "true",
       TIKTOK_MODE: "inbox",
       TIKTOK_AUDITED: "false",
       YOUTUBE_NATIVE_SCHEDULE: "false",
