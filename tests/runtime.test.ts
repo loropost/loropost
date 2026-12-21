@@ -26,6 +26,29 @@ function isolated(t: TestContext) {
   return process.env;
 }
 
+test("the public site needs its own canonical hostname and a secure origin", (t) => {
+  const env = isolated(t);
+  for (const value of [
+    "http://127.0.0.1:3411",
+    "https://127.0.0.1",
+    "http://example.org",
+    "https://example.org/path",
+    "https://user@example.org",
+    "https://example.org.",
+    "https://example.org?x=1",
+    "invalid",
+  ]) {
+    env.PUBLIC_SITE_URL = value;
+    assert.deepEqual(configurationIssues("web"), ["PUBLIC_SITE_URL"]);
+    assert.deepEqual(configurationIssues("worker"), []);
+  }
+  env.PUBLIC_SITE_URL = "http://localhost:3410";
+  assert.deepEqual(configurationIssues(), []);
+  env.APP_URL = "https://app.example.org";
+  env.PUBLIC_SITE_URL = "https://example.org";
+  assert.deepEqual(configurationIssues(), []);
+});
+
 test("offline defaults allow a simulation and require explicit delivery settings when going live", (t) => {
   const env = isolated(t);
   assert.deepEqual(configurationIssues(), []);

@@ -13,12 +13,16 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Interfaces and operations
 
+- Optional English and Spanish public home with three responsive product previews on a separate hostname. Configure `PUBLIC_SITE_URL` on the existing web service.
+
 - HTTP API, OpenAPI schemas, Streamable HTTP MCP with scoped keys and pre-registered OAuth clients, and an independent JavaScript client with TypeScript declarations.
 - One-time owner setup, optional authenticator and recovery codes, browser session management, access audit, encrypted social credentials and rotation.
 - Operator telemetry, original-media budgets, content export, deletion ledger, encrypted local snapshots and quarantined restoration.
 - Docker Compose startup, two Railway service definitions, isolated integration and browser tests and reproducible load checks.
 
 ### Reliability and security
+
+- [Interactive server reset](docs/operations.md#reset-a-forgotten-owner-password) for the installation owner's forgotten password. Previous browser sessions close and two-step verification and approved deliveries remain in place.
 
 - Recheck the approved time before continuing an upload or publishing a prepared container. A late restart can still collect a receipt.
 - Keep sign-in and setup disabled until the page can handle the credentials. Require the exact policy selection before enabling submission and use POST for all HTML forms.

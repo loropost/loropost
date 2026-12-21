@@ -23,7 +23,7 @@ RUN apk add --no-cache ffmpeg
 COPY --from=worker-deps /standalone/node_modules ./node_modules
 COPY package.json tsconfig.json LICENSE ./
 COPY packages packages
-COPY scripts/migrate.ts scripts/rotate.ts scripts/doctor.ts scripts/
+COPY scripts/migrate.ts scripts/rotate.ts scripts/doctor.ts scripts/owner-reset-password.ts scripts/
 COPY apps/worker apps/worker
 USER node
 HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \

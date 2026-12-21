@@ -1,20 +1,20 @@
 # Implementation and verification
 
-Development preview, checked 2026-12-21. The following checks use isolated data and include the resumed-delivery deadline and setup form changes in this revision. Real social accounts were never used in these checks.
+Development preview, checked 2026-12-21. The following checks use isolated data and include the two-host website and an interactive administrative password reset on disposable installations. Real social accounts were never used in these checks.
 
 ## Local verification
 
 | Check | Result |
 | --- | --- |
 | Locked install, TypeScript, formatting, generated OpenAPI and license notices | Passed |
-| Configuration, connector, time zone, security and SDK unit tests | 23 passed |
-| PostgreSQL and S3 integration suite | 30 passed |
-| Browser scenarios against the production build | 6 passed |
-| Same six scenarios against the Compose images | 6 passed |
-| Same six scenarios against both Railway Dockerfiles on local Docker | 6 passed |
+| Configuration, connector, time zone, security and SDK unit tests | 24 passed |
+| PostgreSQL and S3 integration suite | 32 passed |
+| Browser scenarios against the production build | 7 passed |
+| Same seven scenarios against the Compose images | 7 passed |
+| Same seven scenarios against both Railway Dockerfiles on local Docker | 7 passed |
 | Optional Codex CLI 0.178.0 check | Discovered nine read-only tools and retrieved the single authorized brand |
 | Production package audit | No known vulnerabilities reported by `pnpm audit --prod --audit-level high` during this check |
-| Railway configuration | Both service files passed schema validation. Hosted deployment remains untested. |
+| Railway configuration | Both service files passed schema validation. Check the [service settings](railway.md#deployment-settings) when deploying. |
 
 A separate installation from a fresh public checkout exposed a duplicate image export when both the migrator and worker were building the same tag. The corrected Compose configuration builds the worker image once. With fresh image names, credentials, volumes and isolated ports, startup, simulated scheduling and a complete stop and restart passed. Replaying a two-destination schedule produced one calendar record, two distinct receipts and two accepted sends after the restart.
 
@@ -41,7 +41,7 @@ Host Node.js was 26.12.1 with pnpm 11.25.0, Docker 28.5.1 and Compose 2.40.3. Pa
 
 ## Reproduce
 
-From the repository root, follow the [local installation](../README.md#run-locally) or [Spanish quick start](../README.es.md). The developer verification commands require the locked dependencies, FFmpeg and Playwright's browser. Keep the demo settings, empty `LIVE_PROVIDERS` and loopback ports. Browser and HTTP checks use port 3411 sequentially.
+From the repository root, follow the [local installation](../README.md#run-locally) or [Spanish quick start](../README.es.md). The developer verification commands require the locked dependencies, FFmpeg, Playwright's browser and Python 3 on a POSIX host for the pseudo-terminal checks. Keep the demo settings, empty `LIVE_PROVIDERS` and loopback ports. Browser and HTTP checks use port 3411 sequentially.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -72,4 +72,4 @@ Open [the local dashboard](http://127.0.0.1:3410) and check [health](http://127.
 
 The four adapters use controlled provider responses in tests. Registration, real OAuth grants, review outcomes, quotas, live posts and comparisons with native analytics remain unverified. TikTok inbox delivery still requires creator action. Public Direct Post and unattended scheduling have separate conditions. YouTube native scheduling is optional. No public SaaS, hosted template or package-registry release is part of this verification.
 
-For the next phase, verify the [provider matrix](providers.md), complete [operator disclosures](operator-policies.md) and run a [controlled account pilot](pilot.md). Keep private credentials, account inventories and test evidence outside the public repository.
+See the [Cloud launch backlog](backlog.md) for future account recovery. For the next phase, verify the [provider matrix](providers.md), complete [operator disclosures](operator-policies.md) and run a [controlled account pilot](pilot.md). Keep private credentials, account inventories and test evidence outside the public repository.

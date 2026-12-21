@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { network } from "../contracts/index";
 import { AppError, keys, liveNetworks, origin } from "./security";
+import { siteOrigins } from "./public-site";
 import { publicLink } from "./policies";
 import { storageEndpoint } from "./storage-endpoint";
 
@@ -117,6 +118,7 @@ export function configurationIssues(service: Service = "all") {
     optional("WORKER_CONCURRENCY", (value) => integer(value, 1, 32));
   }
   if (service !== "worker") {
+    optional("PUBLIC_SITE_URL", siteOrigins);
     optional("BOOTSTRAP_HASH", (value) => /^[a-f0-9]{64}$/.test(value));
     check("MCP_CLIENTS", mcpClients);
     optional(

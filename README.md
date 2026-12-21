@@ -1,6 +1,6 @@
 # LoroPost
 
-[Español](README.es.md) · [Verification](docs/ESTADO.md) · [Changelog](CHANGELOG.md) · [GitHub Actions](https://github.com/loropost/loropost/actions/workflows/ci.yml)
+[Website](https://loropost.com/) · [Español](README.es.md) · [Verification](docs/ESTADO.md) · [Changelog](CHANGELOG.md) · [GitHub Actions](https://github.com/loropost/loropost/actions/workflows/ci.yml)
 
 **Open-source social media scheduling and analytics for humans and AI agents.**
 
@@ -37,6 +37,8 @@ Use **Calendar → Schedule in bulk** to [import drafts from CSV](docs/import.md
 | Check media permissions and provider review requirements | [Social connectors](docs/providers.md) and [operator policies](docs/operator-policies.md) |
 | Plan a controlled migration from another scheduler | [Account pilot](docs/pilot.md) |
 | Run a local installation or prepare a deployment | [Operations](docs/operations.md), [upgrades](docs/upgrading.md) and [Railway](docs/railway.md) |
+| Recover a forgotten owner password | [Interactive server, Docker and Railway commands](docs/operations.md#reset-a-forgotten-owner-password) |
+| Serve a public homepage with the existing web service | [Optional public site](docs/railway.md#optional-public-website) |
 | Integrate a client | [MCP and Codex](docs/mcp.md), [OpenAPI](docs/openapi.json) and [JavaScript SDK](clients/sdk) |
 
 ## Develop
@@ -59,6 +61,8 @@ In a second terminal run `pnpm worker`. Use `pnpm build` and `pnpm start` to run
 Create a brand-scoped MCP key in **Settings → API & MCP access**. Start with read-only permissions. Configure a Streamable HTTP client with the installation's `/mcp` endpoint and the key as a bearer token. Follow the [Codex and MCP guide](docs/mcp.md) for a working example. Issue a separate API key to use the [HTTP API](docs/openapi.json) or the [JavaScript and TypeScript client](clients/sdk).
 
 ## Verify
+
+The owner recovery tests use Python 3 and a POSIX pseudo-terminal with a disposable local database.
 
 ```sh
 pnpm check

@@ -1,5 +1,7 @@
 # LoroPost
 
+[Web de presentación](https://loropost.com/es) · [Configurar la portada en tu servidor](docs/railway.md#optional-public-website)
+
 [English](README.md) · [Estado de las pruebas](docs/ESTADO.md) · [Instalación en Railway](docs/railway.md)
 
 Gestiona varias marcas desde un mismo calendario. Puedes preparar una publicación, personalizar el texto y los archivos para cada cuenta, programarla y comprobar qué ha ocurrido en cada red. El panel está disponible en español e inglés. También puedes usar la API o conectar un agente por MCP.
@@ -39,6 +41,12 @@ Para preparar varias piezas, abre **Calendario → Programar lote** y descarga l
 ## Conectar una IA
 
 En **Ajustes → Acceso API y MCP**, crea una clave para MCP, elige una marca y empieza con **Leer cuentas y publicaciones**. Usa el endpoint `http://127.0.0.1:3410/mcp` desde un cliente local. Guarda la clave en una variable de entorno. La [guía de MCP y Codex](docs/mcp.md) incluye los comandos y una explicación de los permisos. Los clientes HTTP usan una clave de API distinta.
+
+## Si olvidas la contraseña
+
+Desde una terminal privada en el servidor, con las dependencias instaladas y la base de datos correcta, ejecuta `pnpm owner:reset-password`. Introduce dos veces la nueva contraseña sin escribirla en el comando. Para Docker o Railway, consulta los [pasos en el contenedor del publicador](docs/operations.md#reset-a-forgotten-owner-password).
+
+Se cierran las sesiones web del propietario. Conservas el segundo factor, las claves de API y MCP, las cuentas, las publicaciones y la programación. Si activaste el segundo factor, necesitarás el autenticador o un código de recuperación para entrar. La recuperación por correo queda [pendiente para LoroPost Cloud](docs/backlog.md).
 
 ## Mantener la instalación
 

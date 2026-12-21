@@ -249,9 +249,10 @@ export async function authenticate(
   ensure(actor && (actor.kind === "session") === (audience === "web"), "unauthorized", 401);
   return actor;
 }
+export const ownerPassword = z.string().min(12).max(256);
 const credentials = z.strictObject({
   email: z.email().max(254).toLowerCase(),
-  password: z.string().min(12).max(256),
+  password: ownerPassword,
   acceptedPolicy: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -312,8 +313,8 @@ export async function changePassword(actor: Actor, input: unknown) {
   requireScope(actor, "admin");
   const { currentPassword, newPassword, factor } = z
     .strictObject({
-      currentPassword: z.string().min(12).max(256),
-      newPassword: z.string().min(12).max(256),
+      currentPassword: ownerPassword,
+      newPassword: ownerPassword,
       factor: z.string().trim().max(64).optional(),
     })
     .parse(input);
@@ -335,12 +336,15 @@ export async function changePassword(actor: Actor, input: unknown) {
     return replaceSessions(db, actor);
   });
 }
-export async function replaceSessions(db: Db, actor: Actor) {
+export async function revokeWebSessions(db: Db, userId: string) {
   await db.query(
     "UPDATE access_grants SET revoked_at=now() WHERE kind='session' AND user_id=$1 AND revoked_at IS NULL",
-    [actor.userId],
+    [userId],
   );
-  await db.query("DELETE FROM auth_flows WHERE user_id=$1", [actor.userId]);
+  await db.query("DELETE FROM auth_flows WHERE user_id=$1", [userId]);
+}
+export async function replaceSessions(db: Db, actor: Actor) {
+  await revokeWebSessions(db, actor.userId);
   return session(db, actor.workspaceId, actor.userId);
 }
 function session(db: Db, workspaceId: string, userId: string) {

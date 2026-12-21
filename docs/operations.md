@@ -38,9 +38,46 @@ Use **Settings → API & MCP access** to inspect the scope, account list, expira
 1. Open **Settings → Brand → Set up authenticator** and verify your current password. In the next five minutes, scan the QR code with a trusted authenticator app or enter the setup key manually. The server renders the QR code locally. Confirm one six-digit code to enable the factor.
 2. Keep the ten recovery codes in a secure place separate from this installation. Each works once alongside your password. Sign in again with a fresh app code to verify enrollment. Your other sessions close when you enable or change the factor.
 3. To replace a lost device, sign in with a recovery code. Use another unused recovery code with your password to disable the old authenticator. Enroll the new device immediately. Replace the remaining recovery codes while you still have access to your factor. Enabling or replacing recovery codes does not revoke machine keys. Review those separately.
-4. Keep host and phone clocks synchronized. Time-based codes follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) with a 30-second step. Only the current or immediately preceding step can pass and a consumed step cannot be replayed. Password changes also require a fresh code. The enrollment seed stays encrypted with the server keyring. Recovery codes have high entropy and are stored as one-way digests. See [OWASP's MFA guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) for operational considerations.
+4. Keep host and phone clocks synchronized. Time-based codes follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) with a 30-second step. Only the current or immediately preceding step can pass and a consumed step cannot be replayed. Password changes in the dashboard also require a fresh code. The enrollment seed stays encrypted with the server keyring. Recovery codes have high entropy and are stored as one-way digests. See [OWASP's MFA guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) for operational considerations.
 
 An installation backup contains sensitive credentials even if the backup is encrypted. Restoration deliberately clears authenticator enrollment and recovery codes along with sessions. Re-enroll before exposing the recovered application. There is no email or support bypass.
+
+## Reset a forgotten owner password
+
+Use a private, interactive terminal on a trusted host with administrative access to the intended database. Check the target installation first. Anyone with this access can change the owner's password. Turn off terminal recording and screen sharing. Keep passwords out of commands, shell history, chat, logs, environment variables and files.
+
+With dependencies and the correct database configuration on the server, run the following command at the repository root.
+
+```sh
+pnpm owner:reset-password
+```
+
+For the running Docker Compose installation, use the worker. Keep the terminal attached.
+
+```sh
+docker compose -f compose.yaml -f infra/compose-app.yaml --profile app exec worker node --import tsx scripts/owner-reset-password.ts
+```
+
+On Railway, confirm the linked project and target environment. Use [Railway SSH](https://docs.railway.com/cli/ssh) with an authorized key to open the deployed worker shell. Substitute your service and environment names.
+
+```sh
+railway status
+railway ssh --service Worker --environment production
+```
+
+Inside that shell, run the command below. The private database URL is already available in the worker.
+
+```sh
+cd /app
+node --import tsx scripts/owner-reset-password.ts
+exit
+```
+
+1. Enter a new password twice at the hidden prompts. Use 12–256 characters. The command rejects redirected input, arguments, mismatches and reuse of the current password. Press Ctrl+C at a prompt to cancel. No previous password, email, setup code or provider credential is required.
+2. On success, sign in with the existing owner email and the new password. Two-step verification stays enabled if configured. You still need the authenticator or an unused recovery code.
+3. Check the activity log for `owner_password_reset`. The transaction changes only the installation owner's password, revokes that owner's web sessions and clears outstanding authorization flows. It creates no session. Existing API and MCP keys, connected accounts, posts, approvals and delivery times remain intact. Review machine keys separately if compromise is suspected.
+
+For a new installation, finish setup with the private one-time code first. Use the reset command on the running installation only. Restoring a backup clears additional data and credentials.
 
 ## Rotate credential encryption keys
 

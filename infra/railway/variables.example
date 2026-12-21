@@ -1,6 +1,8 @@
 # Railway reference variables, assuming services named Postgres and Bucket.
 # APP_URL must be the full HTTPS origin of Web without a trailing slash.
 APP_URL=https://social.example.org
+# Optional second domain on Web, e.g. https://example.org
+PUBLIC_SITE_URL=
 DATABASE_URL=${{Postgres.DATABASE_URL}}
 S3_ENDPOINT=${{Bucket.ENDPOINT}}
 S3_PUBLIC_ENDPOINT=${{Bucket.ENDPOINT}}
