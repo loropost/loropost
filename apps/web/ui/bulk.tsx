@@ -6,6 +6,7 @@ import { useStudio, api, requestId, useAction, useQuery, Modal, Spinner, Network
 import { type Timing, TimePicker, initialTime, instant } from "./composer";
 import type { ListResponse } from "./home";
 import { CsvImport } from "./import";
+import { UploadNotice } from "./policy";
 import { BatchContent } from "./batch-content";
 type Result = {
   valid: boolean;
@@ -256,6 +257,7 @@ function BatchForm({ close }: { close: () => void }) {
             {issue}
           </p>
         )}
+        {preview && <UploadNotice contents={entries.map(([, item]) => item.content)} />}
         <div className="actions batch-actions">
           <button
             className="secondary"

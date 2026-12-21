@@ -6,6 +6,7 @@ import {
   generateRandomState,
 } from "oauth4webapi";
 import { network, type Network } from "../contracts/index";
+import { acceptedCurrentPolicy } from "../core/policies";
 import { pool, transaction, first, type Db } from "../db/index";
 import {
   type Actor,
@@ -104,6 +105,8 @@ export async function startConnection(actor: Actor, input: unknown) {
   const { brandId, network: provider } = z.strictObject({ brandId: z.uuid(), network }).parse(input);
   const brand = await brandFor(pool(), actor, brandId);
   ensure(!brand.simulated && liveNetworks().includes(provider), "provider_disabled", 403);
+  if (provider === "youtube")
+    ensure(await acceptedCurrentPolicy(pool(), actor.userId), "operator_policies_required", 403);
   const { id } = client(provider),
     state = generateRandomState(),
     verifier = generateRandomCodeVerifier();
@@ -310,6 +313,8 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     const chosen = context.candidates.find((item) => item.id === identity);
     ensure(chosen);
     const provider = context.network;
+    if (provider === "youtube")
+      ensure(await acceptedCurrentPolicy(db, actor.userId), "operator_policies_required", 403);
     const existing = await first(
       db,
       "SELECT id FROM oauth_grants WHERE workspace_id=$1 AND brand_id=$2 AND provider=$3 AND identity=$4 FOR UPDATE",

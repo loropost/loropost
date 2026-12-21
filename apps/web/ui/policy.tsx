@@ -1,0 +1,90 @@
+"use client";
+import { createContext, useContext, type ReactNode } from "react";
+import type { OperatorPolicy } from "@loro/core/policies";
+import type { Content } from "@loro/contracts/index";
+import { useStudio, type Translator } from "./common";
+
+const Policies = createContext<OperatorPolicy | null>(null);
+export function PolicyProvider({ policy, children }: { policy: OperatorPolicy; children: ReactNode }) {
+  return <Policies.Provider value={policy}>{children}</Policies.Provider>;
+}
+export function PolicyLinks({ t, signIn = false }: { t: Translator; signIn?: boolean }) {
+  const policy = useContext(Policies);
+  if (!policy) return null;
+  const { privacy, terms, deletion, youtube, fingerprint } = policy;
+  if (!privacy && !terms && !deletion && !youtube) return null;
+  return (
+    <div className="policy-links choice-stack">
+      {youtube && <small>{t("youtubeConsent")}</small>}
+      <div className="row wrap">
+        {privacy && (
+          <a href={privacy} rel="noreferrer" target="_blank">
+            {t("consentPrivacy")}
+          </a>
+        )}
+        {terms && (
+          <a href={terms} rel="noreferrer" target="_blank">
+            {t("operatorTerms")}
+          </a>
+        )}
+        {deletion && (
+          <a href={deletion} rel="noreferrer" target="_blank">
+            {t("operatorDeletion")}
+          </a>
+        )}
+        {youtube && (
+          <>
+            <a href="https://www.youtube.com/t/terms" rel="noreferrer" target="_blank">
+              {t("youtubeTerms")}
+            </a>
+            <a href="https://policies.google.com/privacy" rel="noreferrer" target="_blank">
+              {t("googlePrivacy")}
+            </a>
+            <a href="https://myaccount.google.com/connections" rel="noreferrer" target="_blank">
+              {t("googlePermissions")}
+            </a>
+          </>
+        )}
+      </div>
+      {signIn && fingerprint && (
+        <label className="check">
+          <input type="checkbox" required name="acceptedPolicy" value={fingerprint} />
+          {t("acceptPolicy")}
+        </label>
+      )}
+      {!signIn && youtube && !fingerprint && (
+        <small className="warning">{t("operator_policies_required")}</small>
+      )}
+    </div>
+  );
+}
+export function UploadNotice({ contents }: { contents: Content[] }) {
+  const { t, accounts, brand, language } = useStudio();
+  const policy = useContext(Policies);
+  if (
+    brand.simulated ||
+    !contents.some((content) =>
+      content.targets.some((target) =>
+        accounts.some((a) => a.id === target.accountId && a.network === "youtube"),
+      ),
+    )
+  )
+    return null;
+  return (
+    <div className="notice policy-links choice-stack">
+      <p>{policy?.uploadNotice[language] || t("youtubeUploadNotice")}</p>
+      <div className="row wrap">
+        <a href="https://www.youtube.com/t/terms" rel="noreferrer" target="_blank">
+          {t("youtubeTerms")}
+        </a>
+        <a
+          href="https://www.youtube.com/howyoutubeworks/community-guidelines/"
+          rel="noreferrer"
+          target="_blank"
+        >
+          {t("youtubeGuidelines")}
+        </a>
+      </div>
+    </div>
+  );
+}

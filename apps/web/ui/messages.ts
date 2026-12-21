@@ -883,5 +883,22 @@ export const messages = {
     "Disconnecting a channel removes synced provider data. Review remote schedules and the provider’s own access settings separately.",
     "Al desconectar un canal se borran los datos sincronizados de la red. Revisa por separado las programaciones externas y los permisos en cada plataforma.",
   ],
+  acceptPolicy: [
+    "I agree to the privacy policy and terms of use.",
+    "Acepto la política de privacidad y las condiciones de uso.",
+  ],
+  policy_consent_required: [
+    "Review and accept the current privacy policy and terms to continue.",
+    "Revisa y acepta la política de privacidad y las condiciones vigentes para continuar.",
+  ],
+  operator_policies_required: [
+    "Set PRIVACY_URL and TERMS_URL to public HTTPS links. Sign in again to accept them before connecting YouTube.",
+    "Configura PRIVACY_URL y TERMS_URL con enlaces HTTPS públicos. Vuelve a iniciar sesión y acepta las condiciones antes de conectar YouTube.",
+  ],
+  youtubeUploadNotice: [
+    "Confirming an upload certifies that your video follows YouTube’s terms and community guidelines. Make sure you respect other people’s copyright and privacy.",
+    "Al confirmar la subida, certificas que tu vídeo cumple las condiciones y las normas de la comunidad de YouTube. Respeta los derechos de autor y la privacidad de otras personas.",
+  ],
+  youtubeGuidelines: ["YouTube Community Guidelines", "Normas de la comunidad de YouTube"],
 } as const;
 export type Message = keyof typeof messages;

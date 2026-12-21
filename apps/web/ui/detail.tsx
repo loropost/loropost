@@ -25,6 +25,7 @@ import {
   Spinner,
   Group,
 } from "./common";
+import { UploadNotice } from "./policy";
 import { initialTime, instant, TimePicker } from "./composer";
 export function Detail({ id, close }: { id: string; close: () => void }) {
   const { brand, edit, inspect, t, language, refresh, notify } = useStudio();
@@ -152,6 +153,9 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                 <CalendarDays size={16} />
                 {dateLabel(post.scheduledAt, language, post.timezone)} · {post.timezone}
               </div>
+            )}
+            {(moving || post.targets.some((target) => target.state === "failed")) && (
+              <UploadNotice contents={[post.content]} />
             )}
             <div className="choice-stack">
               {post.targets.map((target) => {

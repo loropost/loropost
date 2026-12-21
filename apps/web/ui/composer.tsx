@@ -1,5 +1,6 @@
 "use client";
 import { useState, useRef } from "react";
+import { UploadNotice } from "./policy";
 import { Creator, Agreement } from "./creator";
 import {
   ArrowLeft,
@@ -475,6 +476,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
               />
             )}
             {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
+            <UploadNotice contents={[content]} />
             {later &&
               review.nativeEligible &&
               content.targets.length === 1 &&

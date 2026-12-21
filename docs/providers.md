@@ -2,6 +2,8 @@
 
 Each operator supplies their own app registrations and authorizations. The public source, local tests and a provider approval are three different things. No live posting or provider review has been verified for this release. Keep `LIVE_PROVIDERS` empty until you have a test account, its consent, provider access and a public HTTPS installation.
 
+Before an authorization test, configure the [operator policies and upload notices](operator-policies.md). YouTube connections require accepted `PRIVACY_URL` and `TERMS_URL` pages. Read the [analytics and retention guide](analytics.md) before comparing provider numbers.
+
 ## Preparation
 
 1. Set a single `APP_URL` origin without a trailing slash. Use a private S3 bucket. Set a public HTTPS S3 endpoint for presigned PUT and GET requests and limit CORS to your web origin.

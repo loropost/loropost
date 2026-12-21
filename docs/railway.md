@@ -38,6 +38,8 @@ Include PostgreSQL, Web and Worker usage, log retention, backups, staging enviro
 
 Clients upload directly with signed URLs. The default verifier copies the incoming object inside the bucket and reads that private copy before making it available. This avoids uploading the original again. `S3_COPY_ON_VERIFY=false` falls back to uploading the exact verified local file for stores without [CopyObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html). The worker still generates and uploads thumbnails.
 
+Configure the web service's [public policies and notices](operator-policies.md) before enabling real authorizations. These values are public. Keep OAuth client secrets and encryption keys in the relevant services' private variables.
+
 ## Deployment verification
 
 ```sh

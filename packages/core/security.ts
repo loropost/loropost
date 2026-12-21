@@ -7,6 +7,7 @@ import {
   scrypt,
 } from "node:crypto";
 import { z } from "zod";
+import { operatorPolicy, recordAcceptance } from "./policies";
 import { pool, first, transaction, type Db } from "../db/index";
 export class AppError extends Error {
   constructor(
@@ -250,11 +251,17 @@ export async function authenticate(
 const credentials = z.strictObject({
   email: z.email().max(254).toLowerCase(),
   password: z.string().min(12).max(256),
+  acceptedPolicy: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   code: z.string().max(256).optional(),
   factor: z.string().trim().max(64).optional(),
 });
 export async function signIn(input: unknown, setup: boolean) {
-  const { email, password, code, factor } = credentials.parse(input);
+  const { email, password, code, factor, acceptedPolicy } = credentials.parse(input);
+  const policy = operatorPolicy();
+  ensure(acceptedPolicy === policy.fingerprint, "policy_consent_required", 422);
   await limit("login", 30, 60);
   await limit("login:" + email, 8, 300);
   if (setup) {
@@ -275,6 +282,7 @@ export async function signIn(input: unknown, setup: boolean) {
         workspace!.id,
         user!.id,
       ]);
+      await recordAcceptance(db, user!.id, acceptedPolicy);
       return session(db, workspace!.id, user!.id);
     });
   }
@@ -289,6 +297,7 @@ export async function signIn(input: unknown, setup: boolean) {
     ensure(current?.password_hash === row.password_hash, "invalid_credentials", 401);
     const { consumeFactor } = await import("./factors");
     const method = await consumeFactor(db, row.id, factor);
+    await recordAcceptance(db, row.id, acceptedPolicy);
     const created = await session(db, row.workspace_id, row.id);
     if (method)
       await db.query(

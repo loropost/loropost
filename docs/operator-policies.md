@@ -1,0 +1,21 @@
+# Operator policies and account access
+
+Set the following public values on the web service. Use HTTPS pages accessible without signing in to LoroPost. Links with embedded credentials, nonstandard ports or query strings are discarded. Keep secrets and personal information out of all these values.
+
+| Variable | Purpose |
+| --- | --- |
+| `PRIVACY_URL` | The operator's own privacy policy |
+| `TERMS_URL` | The operator's own terms of use |
+| `DATA_DELETION_URL` | Public way to request deletion, including requests from people without access to the dashboard |
+| `POLICY_VERSION` | Change this identifier whenever the contents of either policy change at the same URLs |
+| `YOUTUBE_UPLOAD_NOTICE_EN` and `YOUTUBE_UPLOAD_NOTICE_ES` | Reviewed plain-text YouTube upload notices in each UI language. Limit each to 2,000 characters. |
+
+When both policy links are set, the owner sees them before signing in. The server requires the matching acceptance fingerprint. A policy record contains a local user ID, a fingerprint and the first acceptance time for that version. Keep an independent archive of the pages that each version described. Existing sessions and approved jobs survive changes. When a change needs renewed consent before processing, pause delivery, check remote reservations and revoke access before rollout.
+
+Connecting a new YouTube channel requires current acceptance. Enable the provider in configuration only after reviewing [YouTube's developer policies](https://developers.google.com/youtube/terms/developer-policies) and [API Services Terms, including the upload notice in section 9.1](https://developers.google.com/youtube/terms/api-services-terms-of-service). The built-in summary is for development. Configure the required wording in both languages for your installation, check the device-appropriate links and verify the corresponding confirmation flow in any API or MCP client you provide. Review the [required minimum functionality](https://developers.google.com/youtube/terms/required-minimum-functionality) for your application.
+
+The privacy policy should identify the operator, explain exactly what the installation collects and how it is used, stored, shared, retained, exported and erased. Describe local cookies, third-party access, public posting, authorized agents and any external processors the operator chooses. Include the relevant provider notices and links, including [Google's privacy policy](https://policies.google.com/privacy) and [Google account connections](https://myaccount.google.com/connections). Include the [YouTube terms](https://www.youtube.com/t/terms) in the terms of use and address consent for the actual use case.
+
+Offer an accessible contact method. Verify who controls a deletion request, pause affected work and check native schedules before disconnecting. Remove remaining copies in other systems and arrange deletion or exclusion from backups. Record the request, systems checked, completion time and unresolved provider actions without keeping unnecessary personal data. See [analytics retention](analytics.md) and [backup procedures](operations.md). Test the Meta deletion callback on a designated test user before filing for review.
+
+This is deployment guidance. A source checkout does not establish that a specific installation satisfies the operator's legal or provider obligations.

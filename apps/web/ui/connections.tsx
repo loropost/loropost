@@ -17,6 +17,7 @@ import {
   State,
   dateLabel,
 } from "./common";
+import { PolicyLinks } from "./policy";
 type Candidate = { id: string; name: string };
 export function Connections() {
   const { brand, accounts, t, notify, liveNetworks, refresh, language } = useStudio();
@@ -118,6 +119,12 @@ export function Connections() {
     <div className="flow spacious">
       {error && <div className="error">{error}</div>}
       <p>{t(brand.simulated ? "sandboxHelp" : "linkHelp")}</p>
+      {!brand.simulated && (
+        <div className="choice-stack">
+          <PolicyLinks t={t} />
+          <small>{t("networkDeletion")}</small>
+        </div>
+      )}
       <div className="connection-grid">
         {networks.map((network) => {
           const enabled = brand.simulated || liveNetworks.includes(network);

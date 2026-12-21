@@ -13,6 +13,7 @@ import {
   type Language,
   type Translator,
 } from "./common";
+import { PolicyLinks } from "./policy";
 import type { Brand } from "@loro/contracts/index";
 export function SignIn({
   t,
@@ -124,6 +125,7 @@ export function SignIn({
               />
             </Group>
           )}
+          <PolicyLinks t={t} signIn />
           {error && (
             <p className="error" role="alert">
               {error}

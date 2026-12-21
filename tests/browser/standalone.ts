@@ -8,13 +8,21 @@ import { mkdirSync } from "node:fs";
 export const root = "http://127.0.0.1:3411";
 import { secret, testDatabase } from "../database";
 export { secret };
-export async function standalone() {
+export async function standalone(withPolicies = false) {
   const test = await testDatabase();
   const { database, endpoint } = test;
   const db = new pg.Pool({ connectionString: database.href });
   const setupCode = secret();
+  const policies = withPolicies
+    ? {
+        PRIVACY_URL: "https://studio.example.invalid/privacy",
+        TERMS_URL: "https://studio.example.invalid/terms",
+        DATA_DELETION_URL: "https://studio.example.invalid/remove",
+      }
+    : {};
   const env = {
     ...test.env,
+    ...policies,
     NODE_ENV: "production" as const,
     NEXT_TELEMETRY_DISABLED: "1",
     APP_URL: root,
@@ -42,6 +50,7 @@ export async function standalone() {
     url.hostname = "db";
     url.port = "5432";
     const variables = {
+      ...policies,
       DATABASE_URL: url.href,
       APP_URL: root,
       MCP_CLIENTS: env.MCP_CLIENTS,

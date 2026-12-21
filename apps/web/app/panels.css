@@ -983,3 +983,21 @@ details .secret {
   font-family: monospace;
   font-size: 12px;
 }
+.policy-links {
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.policy-links a {
+  font-weight: 600;
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.policy-links .check {
+  align-items: flex-start;
+}
+.policy-links .check input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
