@@ -4,17 +4,17 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pool, closeDb } from "../../packages/db/index";
 import { syncOne } from "../../packages/core/analytics";
-import { keys, demoEnabled, liveNetworks } from "../../packages/core/security";
+import { configurationIssues, deliveryWindowMs } from "../../packages/core/runtime";
+import { demoEnabled, liveNetworks } from "../../packages/core/security";
 import { workMedia, purgeIncoming, purgeStaging } from "./media";
 import { deliverOne } from "./queue";
 import { live } from "../../packages/providers/live";
 import { collect } from "../../packages/providers/metrics";
 const id = randomUUID(),
   stop = new AbortController();
+const issues = configurationIssues("worker");
+if (issues.length) throw new Error("Invalid or missing settings: " + issues.join(", "));
 const concurrency = Number(process.env.WORKER_CONCURRENCY || 4);
-if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32)
-  throw new Error("Invalid concurrency");
-keys();
 for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
 async function tick(name: string, work: () => Promise<boolean>, interval: number) {
   let failures = 0;
@@ -38,7 +38,7 @@ async function heartbeat() {
   await pool().query(
     `INSERT INTO worker_heartbeats(id,last_seen_at,version,delivery_enabled,demo_enabled,live_networks) VALUES ($1,clock_timestamp(),'0.1.0',$2,$3,$4)
     ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp(),delivery_enabled=excluded.delivery_enabled,demo_enabled=excluded.demo_enabled,live_networks=excluded.live_networks`,
-    [id, process.env.DISABLE_DELIVERIES !== "true", demoEnabled(), liveNetworks()],
+    [id, deliveryWindowMs() !== null, demoEnabled(), liveNetworks()],
   );
   if (process.env.WORKER_HEARTBEAT_PATH)
     await writeFile(process.env.WORKER_HEARTBEAT_PATH, id, { mode: 0o600 });

@@ -46,6 +46,7 @@ jobs:
       - name: Provision isolated local services
         run: |
           pnpm local
+          pnpm run doctor
           pnpm services
           pnpm migrate
           pnpm migrate

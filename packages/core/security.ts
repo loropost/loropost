@@ -56,13 +56,14 @@ export const demoEnabled = () => process.env.DEMO_ENABLED === "true";
 export function keys() {
   const versions = new Map<string, Buffer>();
   for (const entry of required("TOKEN_KEYS").split(",")) {
-    const [version, raw, extra] = entry.split(":");
+    const [version, raw, ...extra] = entry.split(":");
     ensure(
       /^\d{1,5}$/.test(version) &&
         raw &&
-        !extra &&
+        !extra.length &&
         !versions.has(version) &&
-        Buffer.from(raw, "base64url").length === 32,
+        /^[A-Za-z0-9_-]{43}=?$/.test(raw) &&
+        Buffer.from(raw, "base64url").toString("base64url") === raw.replace(/=$/, ""),
       "invalid_keyring",
       503,
     );

@@ -10,6 +10,7 @@
   },
   "scripts": {
     "local": "node scripts/local.mjs",
+    "doctor": "node --env-file-if-exists=.env --import tsx scripts/doctor.ts",
     "up": "docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --wait --build",
     "stop": "docker compose -f compose.yaml -f infra/compose-app.yaml --profile app stop",
     "backup": "node --env-file-if-exists=.env --import tsx scripts/recovery.ts backup",

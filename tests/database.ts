@@ -43,6 +43,8 @@ export async function testDatabase() {
       ...process.env,
       DATABASE_URL: database.href,
       DEMO_ENABLED: "true",
+      DISABLE_DELIVERIES: "false",
+      MAX_LATE_SECONDS: "3600",
       LIVE_PROVIDERS: "",
       PRIVACY_URL: "",
       TERMS_URL: "",

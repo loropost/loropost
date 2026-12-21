@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deliveryWindowMs } from "../../packages/core/runtime";
 import { pool, first, transaction } from "../../packages/db/index";
 import { demoEnabled, liveNetworks, ensure, unseal, seal } from "../../packages/core/security";
 import { simulated } from "../../packages/providers/simulated";
@@ -15,9 +16,9 @@ type ClaimRow = Omit<Delivery, "save" | "check" | "checkpoint"> & {
   approved: boolean;
   state: string;
 };
-const allowed = () => process.env.DISABLE_DELIVERIES !== "true";
 async function claim(options: Options) {
-  if (!allowed()) return;
+  const maxDelay = deliveryWindowMs();
+  if (maxDelay === null) return;
   const lease = randomUUID(),
     seconds = options.leaseSeconds ?? 120;
   const now = options.now ?? new Date();
@@ -44,9 +45,7 @@ async function claim(options: Options) {
     const enabled = row.simulated
       ? demoEnabled()
       : liveNetworks().includes(row.network) && !!options.live;
-    const late =
-      operation === "send" &&
-      now.getTime() - row.runAt.getTime() > Number(process.env.MAX_LATE_SECONDS || 3600) * 1000;
+    const late = operation === "send" && now.getTime() - row.runAt.getTime() > maxDelay;
     if (!row.approved || !enabled || late) {
       const reason = !row.approved ? "approval_revoked" : !enabled ? "provider_disabled" : "too_late";
       await db.query(
@@ -95,7 +94,8 @@ async function claim(options: Options) {
       },
       async check() {
         ensure(
-          allowed() && (row.simulated ? demoEnabled() : liveNetworks().includes(row.network)),
+          deliveryWindowMs() !== null &&
+            (row.simulated ? demoEnabled() : liveNetworks().includes(row.network)),
           "provider_disabled",
           409,
         );

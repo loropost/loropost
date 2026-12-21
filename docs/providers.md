@@ -8,7 +8,7 @@ Before an authorization test, configure the [operator policies and upload notice
 
 1. Set a single `APP_URL` origin without a trailing slash. Use a private S3 bucket. Set a public HTTPS S3 endpoint for presigned PUT and GET requests and limit CORS to your web origin.
 2. Register the exact callback paths below at your own origin. Configure the corresponding `*_CLIENT_ID` and `*_CLIENT_SECRET` on the server. Never include a secret in a public environment variable or in client code.
-3. Set `LIVE_PROVIDERS` to the comma-separated provider identifiers you have enabled. Web and worker must share the same flags and versioned encryption keys. Create a **Live accounts** brand. In **Connections**, authorize and confirm the exact channel or page.
+3. Set `LIVE_PROVIDERS` to the comma-separated provider identifiers you have enabled. Web and worker must share the same provider flags and versioned encryption keys. Start with `DISABLE_DELIVERIES=true`. After checking configuration and approving the pilot, set `DISABLE_DELIVERIES=false` on the worker to enable local sends. Create a **Live accounts** brand. In **Connections**, authorize and confirm the exact channel or page.
 4. Use designated test accounts to verify each format. Compare the ID, URL, time, privacy and metrics with the official account. Verify a second sync and a disconnect. Record app review, allowed scopes, provider version and evidence in a private test log.
 
 | Identifier and callback | Implemented path | Evidence and limits |

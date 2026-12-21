@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { mcpClients } from "@loro/core/runtime";
 import { z } from "zod";
 import {
   ensure,
@@ -17,22 +18,10 @@ import { transaction, first, pool } from "@loro/db/index";
 export function authorization(params: URLSearchParams) {
   const clientId = params.get("client_id") || "",
     callback = params.get("redirect_uri") || "";
-  const clients = z
-    .record(z.string(), z.array(z.url()))
-    .parse(JSON.parse(process.env.MCP_CLIENTS || "{}"));
+  const clients = mcpClients();
   ensure(
     Object.hasOwn(clients, clientId) && clients[clientId].includes(callback),
     "unknown_client",
-    400,
-  );
-  const url = new URL(callback);
-  ensure(
-    (url.protocol === "https:" ||
-      (url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))) &&
-      !url.hash &&
-      !url.username &&
-      !url.password,
-    "invalid_redirect",
     400,
   );
   ensure(

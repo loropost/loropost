@@ -7,8 +7,9 @@ All ordinary tests use a local, simulated workspace. A successful response to an
 3. Read the web calendar. Exit and restart the worker before the deadline. Deliver to one account and fail once on the other. The first receipt stays intact while the second account alone is retried. Check API, UI and MCP results.
 4. Reject stale approvals, foreign brands, revoked keys, the wrong audience and untrusted input. Verify cancellation, timezone folds and gaps, lost replies and duplicate worker claims.
 5. Exercise two workers under a burst of 1,000 simulated deliveries. Report the observed distribution of start delays and count independent remote receipts. Test restoration with outbound delivery disabled.
-
 6. With a production build, run `pnpm bench:http`. It creates a separate demo installation with 2,000 historical posts and 8,000 historical destinations in addition to the example data. Four clients share one authenticated browser session for 160 requests. Each route is warmed once. Every result is checked. Timings include HTTP, parsing, authorization and database access on loopback. Keep the port free until this finishes.
 7. Revoke a machine key between initial authentication and transaction execution. Both new writes and replayed responses must be blocked. Changing a password or authenticator must invalidate the previous browser session.
+
+8. Check that malformed worker switches and lateness settings leave the queue untouched. Verify diagnostics never print secret values. Reject invalid callback registrations, including fragments and non-loopback HTTP.
 
 Production verification requires explicitly authorized accounts, provider approvals and a separate pilot.

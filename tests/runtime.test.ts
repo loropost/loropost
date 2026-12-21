@@ -1,0 +1,139 @@
+import { test, type TestContext } from "node:test";
+import { spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { nonce } from "../packages/core/security";
+import { configurationIssues, deliveryWindowMs, mcpClients } from "../packages/core/runtime";
+
+function isolated(t: TestContext) {
+  const saved = process.env;
+  t.after(() => {
+    process.env = saved;
+  });
+  process.env = {
+    PATH: saved.PATH,
+    NODE_ENV: "test",
+    APP_URL: "http://127.0.0.1:3410",
+    DATABASE_URL: "postgresql://test:password@db:5432/loropost",
+    S3_BUCKET: "example",
+    S3_ENDPOINT: "http://s3:8333",
+    S3_REGION: "us-east-1",
+    S3_PUBLIC_ENDPOINT: "http://127.0.0.1:18333",
+    S3_ACCESS_KEY: nonce(),
+    S3_SECRET_KEY: nonce(),
+    TOKEN_KEYS: "1:" + nonce(),
+    DEMO_ENABLED: "true",
+  };
+  return process.env;
+}
+
+test("offline defaults allow a simulation and require explicit delivery settings when going live", (t) => {
+  const env = isolated(t);
+  assert.deepEqual(configurationIssues(), []);
+  assert.equal(deliveryWindowMs(), 3600000);
+  env.LIVE_PROVIDERS = "youtube";
+  assert.equal(deliveryWindowMs(), null);
+  assert.deepEqual(configurationIssues(), [
+    "DISABLE_DELIVERIES",
+    "PRIVACY_URL",
+    "TERMS_URL",
+    "YOUTUBE_CLIENT_ID",
+    "YOUTUBE_CLIENT_SECRET",
+  ]);
+  Object.assign(env, {
+    DISABLE_DELIVERIES: "true",
+    YOUTUBE_CLIENT_ID: nonce(),
+    YOUTUBE_CLIENT_SECRET: nonce(),
+  });
+  assert.deepEqual(configurationIssues("worker"), []);
+  assert.deepEqual(configurationIssues("web"), ["PRIVACY_URL", "TERMS_URL"]);
+  assert.equal(deliveryWindowMs(), null);
+  env.DISABLE_DELIVERIES = "false";
+  env.MAX_LATE_SECONDS = "15";
+  assert.equal(deliveryWindowMs(), 15000);
+  env.MAX_LATE_SECONDS = "0";
+  assert.equal(deliveryWindowMs(), 0);
+  for (const value of ["", "-2", "Infinity", "4s", "0.1", "1e5", "9007199254740991"]) {
+    env.MAX_LATE_SECONDS = value;
+    assert.equal(deliveryWindowMs(), null);
+    assert.deepEqual(configurationIssues("worker"), ["MAX_LATE_SECONDS"]);
+  }
+});
+
+test("doctor only identifies known settings, including malformed URL and key material", (t) => {
+  const env = isolated(t);
+  const privateValue = nonce();
+  Object.assign(env, {
+    DATABASE_URL: "https://owner:" + privateValue + "@db",
+    TOKEN_KEYS: "1:" + privateValue + "::",
+    S3_PUBLIC_ENDPOINT: "https://" + privateValue + "@media.example.invalid",
+    BOOTSTRAP_HASH: privateValue,
+    LIVE_PROVIDERS: privateValue,
+    MCP_CLIENTS: "bad-" + privateValue,
+    DISABLE_DELIVERIES: "True",
+  });
+  const expected = [
+    "BOOTSTRAP_HASH",
+    "DATABASE_URL",
+    "DISABLE_DELIVERIES",
+    "LIVE_PROVIDERS",
+    "MCP_CLIENTS",
+    "S3_PUBLIC_ENDPOINT",
+    "TOKEN_KEYS",
+  ];
+  assert.deepEqual(configurationIssues(), expected);
+  const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/doctor.ts"], {
+    env,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr.trim(), "Invalid or missing settings: " + expected.join(", "));
+  assert(!result.stderr.includes(privateValue));
+});
+
+test("MCP rejects unsafe callback registrations consistently", (t) => {
+  const env = isolated(t);
+  for (const callback of [
+    "https://client.example.invalid/callback",
+    "http://[::1]:4000/callback",
+    "http://127.0.0.1:4000/",
+  ]) {
+    env.MCP_CLIENTS = JSON.stringify({ client: [callback] });
+    assert.deepEqual(mcpClients(), { client: [callback] });
+  }
+  for (const callback of [
+    "http://client.example.invalid",
+    "https://foo@studio.example.invalid/",
+    "https://host.example.invalid/#",
+    "file:///etc",
+    "javascript:void(0)",
+  ]) {
+    env.MCP_CLIENTS = JSON.stringify({ client: [callback] });
+    assert.deepEqual(configurationIssues("web"), ["MCP_CLIENTS"]);
+    assert.throws(mcpClients);
+  }
+});
+
+test("configuration checks reject unsafe resource limits and detect wrong service settings", (t) => {
+  const env = isolated(t);
+  Object.assign(env, {
+    DB_POOL_SIZE: "65",
+    WORKER_CONCURRENCY: "0",
+    MAX_PENDING_UPLOADS: "-1",
+    MAX_UPLOAD_MB: "4096",
+    MAX_STORAGE_MB: "1.25",
+    S3_COPY_ON_VERIFY: "yes",
+    TIKTOK_MODE: "automatic",
+    SOURCE_URL: "http://bad.example.invalid",
+  });
+  assert.deepEqual(configurationIssues(), [
+    "DB_POOL_SIZE",
+    "MAX_PENDING_UPLOADS",
+    "MAX_STORAGE_MB",
+    "MAX_UPLOAD_MB",
+    "S3_COPY_ON_VERIFY",
+    "SOURCE_URL",
+    "TIKTOK_MODE",
+    "WORKER_CONCURRENCY",
+  ]);
+});
