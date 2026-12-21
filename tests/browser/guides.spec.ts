@@ -439,7 +439,7 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
 test("profile previews distinguish channels and group private thumbnails by platform", async ({
   page,
 }) => {
-  const app = await standalone(false, false, { localYouTube: true });
+  const app = await standalone(false, false, { localYouTube: true, localFacebook: true });
   const failures: string[] = [];
   page.on("pageerror", (error) => failures.push(error.name));
   try {
@@ -568,6 +568,34 @@ test("profile previews distinguish channels and group private thumbnails by plat
     await dialog.getByRole("radio").check();
     await connect.click();
     await expect(dialog).toHaveCount(0);
+    expect(confirmation).toEqual(["channel_A", "page_2"]);
+    const lookup = "¿Falta una página de Facebook?";
+    await expect(page.getByText(lookup)).toBeVisible();
+    const starts: unknown[] = [];
+    await page.route("**/api/connect/start", async (route) => {
+      starts.push(route.request().postDataJSON());
+      const response = await route.fetch({ maxRedirects: 0 });
+      expect(response.status()).toBe(200);
+      const url = new URL((await response.json()).url);
+      expect(url.hostname).toBe("www.facebook.com");
+      expect(url.href).not.toContain("2109876543212345");
+      await route.fulfill({ json: { url: root + "/#connections" } });
+    });
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto(route);
+    await dialog.getByRole("radio").first().check();
+    await dialog.getByText(lookup).click();
+    await expect(connect).toBeDisabled();
+    const input = dialog.getByRole("textbox", { name: "ID de la página de Facebook" });
+    await input.fill("https://example.invalid");
+    const find = dialog.getByRole("button", { name: "Buscar en Facebook" });
+    await find.click();
+    expect(starts).toEqual([]);
+    await input.fill("2109876543212345");
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await find.click();
+    await expect(dialog).toHaveCount(0);
+    expect(starts).toEqual([{ brandId, network: "facebook", facebookPageId: "2109876543212345" }]);
     expect(confirmation).toEqual(["channel_A", "page_2"]);
     await app.db.query(
       "UPDATE social_accounts SET profile_image_at=now()-interval '30 days' WHERE id=$1",

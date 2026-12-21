@@ -263,8 +263,8 @@ export function guideContent(
           "Entra con el perfil de Facebook que gestiona la página. Elige páginas actuales concretas, autoriza solo las que quieras y comprueba la página y la marca de destino al volver.",
         ),
         trouble: text(
-          "Page missing? Check your Page tasks and app role. For another Page, choose Edit access in Facebook and keep the Pages you still use selected. If login fails before returning, check the exact redirect and the Page configuration ID.",
-          "¿Falta una página? Comprueba tus tareas y tu rol en la aplicación. Para añadir otra, edita el acceso en Facebook y mantén marcadas las que sigues usando. Si falla antes de volver, revisa el retorno exacto y el ID de configuración de páginas.",
+          "Page missing? Check your Page tasks, app role and business portfolio. Under Connections, choose “Missing a Facebook Page?” and use the ID from Page transparency. Keep existing Pages selected when editing access. If login fails, check the exact redirect URI and configuration ID.",
+          "Revisa tus tareas, tu rol en la aplicación y el portfolio empresarial. En Conexiones, abre «¿Falta una página de Facebook?» y usa el ID de Transparencia de la página. Al editar el acceso, mantén marcadas las páginas que usas. Si falla el inicio, comprueba el retorno y el ID de configuración.",
         ),
       };
     case "youtube":

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ArrowRight, Check, Link2 } from "lucide-react";
 import type { Account, Network } from "@loro/contracts/index";
 import { Modal, NetworkIcon, Spinner, networkLabels, useStudio } from "./common";
@@ -46,23 +46,72 @@ function inlinePhoto(item: Candidate) {
   return item.avatar ? "data:image/webp;base64," + item.avatar : undefined;
 }
 
+export function FacebookPageLookup({
+  busy,
+  lookup,
+  onToggle,
+}: {
+  busy: boolean;
+  lookup: (id: string) => void;
+  onToggle?: (open: boolean) => void;
+}) {
+  const { t } = useStudio();
+  const hint = useId();
+  return (
+    <details className="facebook-lookup" onToggle={(event) => onToggle?.(event.currentTarget.open)}>
+      <summary>{t("facebookMissing")}</summary>
+      <form
+        method="post"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = new FormData(event.currentTarget).get("facebookPageId");
+          if (!busy && typeof value === "string" && /^[1-9]\d{4,24}$/.test(value)) lookup(value);
+        }}
+      >
+        <p id={hint}>{t("facebookIdHelp")}</p>
+        <label>
+          {t("facebookPageId")}
+          <input
+            aria-describedby={hint}
+            name="facebookPageId"
+            dir="ltr"
+            type="text"
+            inputMode="numeric"
+            pattern="[1-9][0-9]{4,24}"
+            maxLength={25}
+            autoComplete="off"
+            disabled={busy}
+            required
+          />
+        </label>
+        <button type="submit" className="secondary" disabled={busy}>
+          {t("facebookLookup")}
+        </button>
+      </form>
+    </details>
+  );
+}
+
 export function ProfilePicker({
   selection,
   busy,
   close,
   confirm,
+  lookup,
   error,
 }: {
   selection: Selection;
   busy: boolean;
   close: () => void;
   confirm: (id: string) => void;
+  lookup: (id: string) => void;
   error: string;
 }) {
   const { t, brand } = useStudio();
   const { network, items } = selection;
   const single = items.length === 1;
   const [selected, setSelected] = useState(single ? items[0].id : "");
+  const [lookingUp, setLookingUp] = useState(false);
   const [filter, setFilter] = useState("");
   const platform = networkLabels[network];
   const visible = items.filter((item) =>
@@ -133,6 +182,9 @@ export function ProfilePicker({
             </div>
           </>
         )}
+        {network === "facebook" && (
+          <FacebookPageLookup busy={busy} lookup={lookup} onToggle={setLookingUp} />
+        )}
         <div className="picker-destination">
           <span>
             <NetworkIcon network={network} size={23} />
@@ -156,7 +208,7 @@ export function ProfilePicker({
           <button
             type="button"
             className="primary"
-            disabled={!chosen || busy}
+            disabled={!chosen || busy || lookingUp}
             onClick={() => chosen && confirm(chosen.id)}
           >
             {busy ? <Spinner /> : <Link2 size={18} />}

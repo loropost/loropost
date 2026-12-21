@@ -23,7 +23,7 @@ import {
   Spinner,
 } from "./common";
 import { PolicyLinks, PolicyProvider } from "./policy";
-import { ProfileAvatar, ProfilePicker, type Selection } from "./profile";
+import { FacebookPageLookup, ProfileAvatar, ProfilePicker, type Selection } from "./profile";
 import "./connections.css";
 const ProviderGuides = dynamic(() => import("./guides").then((module) => module.ProviderGuides), {
   loading: () => <Spinner />,
@@ -257,7 +257,12 @@ export function Connections() {
       );
       refresh();
     });
-  const start = (network: Network, target: string, acceptedPolicy?: string): Promise<void> =>
+  const start = (
+    network: Network,
+    target: string,
+    acceptedPolicy?: string,
+    facebookPageId?: string,
+  ): Promise<void> =>
     run(async () => {
       setReview(undefined);
       setTikTokSetup(undefined);
@@ -267,6 +272,7 @@ export function Connections() {
         const { url } = await send<{ url: string }>("/api/connect/start", {
           network,
           brandId: target,
+          facebookPageId,
           acceptedPolicy,
         });
         if (target !== brandId) localStorage.setItem("brandId", target);
@@ -277,9 +283,14 @@ export function Connections() {
           needsReview(error, (version) => void start(network, target, version))
         )
           return;
+        if (facebookPageId && selection) {
+          setSelectionError(t("connectFailed"));
+          return;
+        }
         throw error;
       }
     });
+  const lookup = (id: string) => void start("facebook", brandId, undefined, id);
   async function connect(network: Network, liveBrandId?: string) {
     if (!liveBrandId && brand.simulated) {
       setAdding(network);
@@ -441,6 +452,9 @@ export function Connections() {
         </section>
       )}
       {providerGuides ? <ProviderGuides connect={connect} busy={busy} fallback={cards} /> : cards}
+      {!brand.simulated && liveNetworks.includes("facebook") && !selection && (
+        <FacebookPageLookup key={brandId} busy={busy} lookup={lookup} />
+      )}
       {!accounts.length && (
         <section className="card empty-connections">
           <h2>{t("noAccounts")}</h2>
@@ -507,6 +521,7 @@ export function Connections() {
           busy={busy}
           close={finish}
           confirm={confirmSelection}
+          lookup={lookup}
           error={selectionError}
         />
       )}

@@ -601,8 +601,13 @@ test("Facebook Login for Business uses its own configuration and saves only the 
     timezone: "UTC",
     simulated: false,
   });
-  const start = async () => {
-    const url = new URL((await startConnection(actor, { brandId, network: "facebook" })).url);
+  const directId = "2109876543212345";
+  const restrictedId = "99123456";
+  const start = async (facebookPageId?: string) => {
+    const url = new URL(
+      (await startConnection(actor, { brandId, network: "facebook", facebookPageId })).url,
+    );
+    if (facebookPageId) assert(!url.href.includes(facebookPageId));
     assert.equal(url.origin, "https://www.facebook.com");
     assert.equal(url.searchParams.get("config_id"), config);
     assert.equal(url.searchParams.get("client_id"), "123456789");
@@ -626,30 +631,76 @@ test("Facebook Login for Business uses its own configuration and saves only the 
     access_token: pageToken,
     tasks: ["PROFILE_PLUS_CREATE_CONTENT", "ANALYZE"],
   };
-  const pages = [{ ...page, id: "read-only", tasks: ["ANALYZE"] }];
+  await assert.rejects(start("../accounts"));
+  await assert.rejects(
+    startConnection(actor, { brandId, network: "instagram", facebookPageId: directId }),
+  );
+  const pages = [{ ...page, id: restrictedId, tasks: ["ANALYZE"] }];
+  let directToken: string | undefined,
+    tokenSubject = "other",
+    secondPage = false;
+  const targetToken = nonce();
   const permissions = ["pages_manage_posts", "pages_read_engagement", "read_insights"];
   globalThis.fetch = async (input, init) => {
     const u = new URL(String(input));
     assert.equal(u.hostname, "graph.facebook.com");
-    for (const secret of [appSecret, userToken, pageToken]) assert(!u.href.includes(secret));
+    for (const secret of [appSecret, userToken, pageToken, targetToken])
+      assert(!u.href.includes(secret));
     if (u.pathname.endsWith("/oauth/access_token")) {
       const body = new URLSearchParams(String(init?.body));
       assert.equal(body.get("client_secret"), appSecret);
       return Response.json({ access_token: body.has("fb_exchange_token") ? userToken : nonce() });
     }
-    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + userToken);
+    const token = new Headers(init?.headers).get("authorization");
+    if (token === "Bearer " + targetToken) {
+      assert(u.pathname.endsWith("/me"));
+      return Response.json({ id: tokenSubject, name: "Directory", username: "directory" });
+    }
+    assert.equal(token, "Bearer " + userToken);
+    if (u.pathname.endsWith("/" + directId))
+      return Response.json({ id: directId, access_token: directToken });
     if (u.pathname.endsWith("/me")) return Response.json({ id: "operator" });
     if (u.pathname.endsWith("/me/permissions"))
       return Response.json({
         data: permissions.map((permission) => ({ permission, status: "granted" })),
       });
     assert(u.pathname.endsWith("/me/accounts"));
+    if (secondPage) {
+      if (u.searchParams.get("after") === "cursor")
+        return Response.json({
+          data: [{ ...page, id: directId, tasks: ["PROFILE_PLUS_FULL_CONTROL"] }],
+        });
+      return Response.json({
+        data: pages,
+        paging: { next: "https://other.invalid/private", cursors: { after: "cursor" } },
+      });
+    }
     return Response.json({ data: pages });
   };
   await assert.rejects(callback(actor, "facebook", await start()), /facebook_scope/);
   permissions.push("pages_show_list");
   await assert.rejects(callback(actor, "facebook", await start()), /facebook_empty/);
   pages.push(page);
+  await assert.rejects(callback(actor, "facebook", await start(restrictedId)), /facebook_tasks/);
+  await assert.rejects(callback(actor, "facebook", await start(directId)), /facebook_page_access/);
+  directToken = userToken;
+  await assert.rejects(callback(actor, "facebook", await start(directId)), /facebook_page_access/);
+  directToken = targetToken;
+  await assert.rejects(callback(actor, "facebook", await start(directId)), /facebook_page_access/);
+  tokenSubject = directId;
+  const directPending = await callback(actor, "facebook", await start(directId));
+  assert.deepEqual((await selectConnection(actor, { brandId, pending: directPending }, false)).items, [
+    { id: directId, name: "Directory", handle: "@directory" },
+  ]);
+  await assert.rejects(
+    selectConnection(actor, { brandId, pending: directPending, identity: page.id }, true),
+  );
+  secondPage = true;
+  const paged = await callback(actor, "facebook", await start(directId));
+  assert.deepEqual((await selectConnection(actor, { brandId, pending: paged }, false)).items, [
+    { id: directId, name: page.name, handle: "@studio" },
+  ]);
+  secondPage = false;
   const pending = await callback(actor, "facebook", await start());
   const choices = await selectConnection(actor, { pending, brandId }, false);
   assert.deepEqual(choices.items, [{ id: "target", name: "Studio", handle: "@studio" }]);

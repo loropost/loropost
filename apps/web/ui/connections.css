@@ -407,3 +407,40 @@ dialog:has(.profile-picker) h2 {
     grid-row: 1;
   }
 }
+.facebook-lookup {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.facebook-lookup summary {
+  padding: 8px 0;
+  width: fit-content;
+  color: var(--green);
+  font-weight: 600;
+  cursor: pointer;
+}
+.facebook-lookup form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 480px;
+  padding: 4px 0;
+}
+.facebook-lookup p {
+  margin: 0;
+  line-height: 1.5;
+}
+.facebook-lookup label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.facebook-lookup input {
+  min-width: 0;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.facebook-lookup button {
+  justify-content: center;
+  white-space: normal;
+}

@@ -282,8 +282,8 @@ test("untrusted hosts, invalid OAuth identities and indeterminate network respon
     },
     {
       data: [
-        { id: "page", name: "Selected", access_token: token, tasks: ["CREATE_CONTENT"] },
-        { id: "other", name: "Read only", access_token: token, tasks: ["ANALYZE"] },
+        { id: "page", name: "Selected", access_token: nonce(), tasks: ["CREATE_CONTENT"] },
+        { id: "other", name: "Read only", access_token: nonce(), tasks: ["ANALYZE"] },
       ],
     },
   ]);

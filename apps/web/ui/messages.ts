@@ -508,6 +508,14 @@ export const messages = {
     "Could not read the Pages shared by Facebook. Check the user access token setting and Page permissions, then reconnect.",
     "No se pudieron consultar las páginas compartidas. Revisa el tipo de token de usuario y los permisos de páginas antes de volver a conectar.",
   ],
+  connection_facebook_tasks: [
+    "Facebook lists this Page without content creation access. Check your Page tasks before reconnecting.",
+    "Facebook muestra esta página sin permiso para crear contenido. Revisa tus tareas en la página antes de volver a conectar.",
+  ],
+  connection_facebook_page_access: [
+    "Facebook did not confirm access to this Page. Check its Page ID, the Pages shared with LoroPost and your role in the business portfolio.",
+    "Facebook no confirmó el acceso a esta página. Revisa el ID, las páginas que compartes con LoroPost y tu rol en el portfolio empresarial.",
+  ],
   connection_facebook_empty: [
     "No eligible Facebook Pages were shared. Choose a Page where you can create content and check your access in Facebook.",
     "Facebook no ha compartido ninguna página apta. Elige una en la que puedas crear contenido y comprueba tu acceso en Facebook.",
@@ -621,6 +629,13 @@ export const messages = {
   awaitingSync: ["Waiting for first sync", "Primera sincronización pendiente"],
   selectAccount: ["Choose an account", "Elige una cuenta"],
   selectPage: ["Choose a page", "Elige una página"],
+  facebookMissing: ["Missing a Facebook Page?", "¿Falta una página de Facebook?"],
+  facebookPageId: ["Facebook Page ID", "ID de la página de Facebook"],
+  facebookLookup: ["Find on Facebook", "Buscar en Facebook"],
+  facebookIdHelp: [
+    "On the Page, open About → Page transparency and copy the Page ID. Sign in again with your current permissions. You can review the match before connecting.",
+    "En la página, abre Información → Transparencia de la página y copia el ID de la página. Volverás a Facebook con tus permisos actuales. Podrás revisar el resultado antes de conectar.",
+  ],
   connected: ["Account connected", "Cuenta conectada"],
   done: ["Done", "Listo"],
   linkHelp: [

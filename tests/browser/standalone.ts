@@ -15,6 +15,7 @@ export async function standalone(
     mode?: "self-hosted" | "cloud";
     localYouTube?: boolean;
     localTikTok?: boolean;
+    localFacebook?: boolean;
     localInstagram?: boolean;
     publicYouTubePolicies?: boolean;
     publicTikTokInboxPolicy?: boolean;
@@ -40,6 +41,7 @@ export async function standalone(
     options.localYouTube && "youtube",
     options.localTikTok && "tiktok",
     options.localInstagram && "instagram",
+    options.localFacebook && "facebook",
   ].filter(Boolean);
   const providers = {
     LIVE_PROVIDERS: live.join(","),
@@ -49,6 +51,13 @@ export async function standalone(
       : {}),
     ...(options.localTikTok
       ? { TIKTOK_CLIENT_ID: "local-tiktok", TIKTOK_CLIENT_SECRET: secret() }
+      : {}),
+    ...(options.localFacebook
+      ? {
+          FACEBOOK_CLIENT_ID: "567898765",
+          FACEBOOK_CLIENT_SECRET: secret(),
+          FACEBOOK_CONFIG_ID: "56789000",
+        }
       : {}),
     ...(options.localInstagram
       ? {

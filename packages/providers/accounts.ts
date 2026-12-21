@@ -36,6 +36,7 @@ import {
   identifier,
   request,
   tokenResponse,
+  ProviderError,
   youtube,
   type Credentials,
   credentials,
@@ -58,10 +59,13 @@ type Pending = {
   instagramConfig?: string;
   facebookConfig?: string;
   facebookApp?: string;
+  facebookPageId?: string;
   candidates?: Candidate[];
 };
 export class FacebookLoginError extends Error {
-  constructor(readonly problem: "cancelled" | "scope" | "exchange" | "pages" | "empty") {
+  constructor(
+    readonly problem: "cancelled" | "scope" | "exchange" | "pages" | "empty" | "tasks" | "page_access",
+  ) {
     super("facebook_" + problem);
   }
 }
@@ -150,7 +154,16 @@ export async function startConnection(actor: Actor, input: unknown) {
     brandId,
     network: provider,
     acceptedPolicy,
-  } = z.strictObject({ brandId: z.uuid(), network, acceptedPolicy: acceptedVersion }).parse(input);
+    facebookPageId,
+  } = z
+    .strictObject({
+      brandId: z.uuid(),
+      network,
+      acceptedPolicy: acceptedVersion,
+      facebookPageId: pageId.optional(),
+    })
+    .refine((value) => !value.facebookPageId || value.network === "facebook")
+    .parse(input);
   const brand = await brandFor(pool(), actor, brandId);
   ensure(!brand.simulated && liveNetworks().includes(provider), "provider_disabled", 403);
   if (provider === "youtube") {
@@ -203,6 +216,7 @@ export async function startConnection(actor: Actor, input: unknown) {
   await storeFlow(actor, "provider", state, {
     instagramConfig,
     facebookConfig,
+    facebookPageId,
     facebookApp: provider === "facebook" ? id : undefined,
     brandId,
     network: provider,
@@ -211,10 +225,120 @@ export async function startConnection(actor: Actor, input: unknown) {
   });
   return { url: url.href };
 }
+const pageId = z.string().regex(/^[1-9]\d{4,24}$/);
+const pageProfile = z.object({
+  id: identifier,
+  name: z.string().min(1),
+  picture: pagePicture,
+  username: z.string().nullish(),
+});
+const managedPage = pageProfile.extend({
+  access_token: z.string().min(1),
+  tasks: z.array(z.string()),
+});
+const pageList = z.object({
+  data: z.array(managedPage),
+  paging: z
+    .object({
+      next: z.string().optional(),
+      cursors: z.object({ after: z.string().max(4096).optional() }).optional(),
+    })
+    .optional(),
+});
+function canCreate(tasks: string[]) {
+  return tasks.some((task) =>
+    ["CREATE_CONTENT", "MANAGE", "PROFILE_PLUS_CREATE_CONTENT", "PROFILE_PLUS_FULL_CONTROL"].includes(
+      task,
+    ),
+  );
+}
+async function facebookChoices(
+  userToken: string,
+  subject: string,
+  scopes: string[],
+  target?: string,
+): Promise<RemoteCandidate[]> {
+  const session = { headers: bearer(userToken) };
+  const pagesFailed = (): never => {
+    throw new FacebookLoginError("pages");
+  };
+  const pageDenied = (error?: unknown): never => {
+    if (
+      error instanceof ProviderError &&
+      ["network_error", "rate_limited", "reconnect"].includes(error.kind)
+    )
+      return pagesFailed();
+    throw new FacebookLoginError("page_access");
+  };
+  const candidate = (
+    profile: z.infer<typeof pageProfile>,
+    token: string,
+    verified: boolean,
+  ): RemoteCandidate => ({
+    id: profile.id,
+    name: profile.name,
+    handle: profileHandle(profile.username),
+    photo: profile.picture?.data.is_silhouette ? null : profile.picture?.data.url,
+    auth: { token, subject, scopes, scopesVerified: verified },
+  });
+  const results = new Map<string, RemoteCandidate>();
+  const seen = new Set<string>();
+  let after = "";
+  // Only reuse a bounded cursor. Never follow Meta's next URL, which may contain a token.
+  for (let batch = 0; batch < 5; batch++) {
+    const list = await request(
+      pageList,
+      query(graph("facebook", "me/accounts"), {
+        fields: "id,name,username,picture.type(large),access_token,tasks",
+        limit: "100",
+        ...(after && { after }),
+      }),
+      session,
+    ).catch(pagesFailed);
+    for (const page of list.data) {
+      if (target && target !== page.id) continue;
+      if (!canCreate(page.tasks)) {
+        if (target) throw new FacebookLoginError("tasks");
+        continue;
+      }
+      if (page.access_token === userToken) return pagesFailed();
+      const choice = candidate(page, page.access_token, true);
+      if (target) return [choice];
+      results.set(page.id, choice);
+    }
+    const next = list.paging?.cursors?.after;
+    if (!list.paging?.next || !next || seen.has(next)) break;
+    seen.add(next);
+    after = next;
+  }
+  if (!target) return [...results.values()];
+  // A portfolio Page can be absent from the list. Only Meta can issue its Page token.
+  if (
+    !pageId.safeParse(target).success ||
+    !scopes.includes("pages_manage_posts") ||
+    !scopes.includes("pages_read_engagement")
+  )
+    throw new FacebookLoginError("scope");
+  const direct = await request(
+    z.object({ id: z.literal(target), access_token: z.string().min(1) }),
+    query(graph("facebook", target), { fields: "id,access_token" }),
+    session,
+  ).catch(pageDenied);
+  if (direct.access_token === userToken) return pageDenied();
+  const profile = await request(
+    pageProfile.extend({ id: z.literal(target) }),
+    query(graph("facebook", "me"), { fields: "id,name,username,picture.type(large)" }),
+    { headers: bearer(direct.access_token) },
+  ).catch(pageDenied);
+  // A direct Page token confirms identity, but the list did not attest Page tasks.
+  return [candidate(profile, direct.access_token, false)];
+}
+
 export async function redeem(
   provider: Network,
   code: string,
   verifier: string,
+  facebookPageId?: string,
 ): Promise<RemoteCandidate[]> {
   const { id, secret } = client(provider);
   const fields = {
@@ -309,39 +433,7 @@ export async function redeem(
       .filter((row) => row.status === "granted")
       .map((row) => row.permission);
     if (!granted.includes("pages_show_list")) throw new FacebookLoginError("scope");
-    const pages = await request(
-      z.object({
-        data: z.array(
-          z.object({
-            id: identifier,
-            name: z.string(),
-            access_token: z.string(),
-            tasks: z.array(z.string()),
-            picture: pagePicture,
-            username: z.string().nullish(),
-          }),
-        ),
-      }),
-      query(graph("facebook", "me/accounts"), {
-        fields: "id,name,username,picture.type(large),access_token,tasks",
-        limit: "100",
-      }),
-      session,
-    ).catch(pagesFailed);
-    return pages.data
-      .filter((page) =>
-        page.tasks.some(
-          (task) =>
-            task === "CREATE_CONTENT" || task === "MANAGE" || task === "PROFILE_PLUS_CREATE_CONTENT",
-        ),
-      )
-      .map((page) => ({
-        id: page.id,
-        name: page.name,
-        handle: profileHandle(page.username),
-        photo: page.picture?.data.is_silhouette ? null : page.picture?.data.url,
-        auth: { token: page.access_token, subject: owner.id, scopes: granted, scopesVerified: true },
-      }));
+    return facebookChoices(long.access_token, owner.id, granted, facebookPageId);
   }
   if (provider === "youtube") {
     const response = await request(
@@ -408,7 +500,10 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
     throw new TikTokLoginError(params.get("error") === "access_denied" ? "cancelled" : "request");
   }
   const code = z.string().min(1).max(8192).parse(params.get("code"));
-  const candidates = await prepareChoices(provider, await redeem(provider, code, pending.verifier!));
+  const candidates = await prepareChoices(
+    provider,
+    await redeem(provider, code, pending.verifier!, pending.facebookPageId),
+  );
   if (provider === "facebook" && !candidates.length) throw new FacebookLoginError("empty");
   ensure(candidates.length > 0, "no_accounts", 403);
   const key = nonce();
