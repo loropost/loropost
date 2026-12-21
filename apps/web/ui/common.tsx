@@ -13,7 +13,8 @@ import type { Brand, Account, Operation, Network, Post, Asset } from "@loro/cont
 import { messages } from "./messages";
 export type Language = "en" | "es";
 export type Translator = (key: string) => string;
-export type Page = "home" | "calendar" | "library" | "analytics" | "connections" | "settings";
+export type Page =
+  "home" | "calendar" | "library" | "analytics" | "connections" | "access" | "settings";
 export type Editor = { post?: Post; date?: string; asset?: Asset };
 export type Overview = {
   workerOnline: boolean;

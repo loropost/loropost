@@ -257,7 +257,7 @@ const handlers: Handlers = {
   async list_access({ db, actor }, { limit, offset }) {
     const rows = await db.query(
       `SELECT g.id,g.label,g.kind,g.scopes,g.brand_id AS "brandId",g.audience,
-    g.expires_at AS "expiresAt",g.created_at AS "createdAt",g.expires_at<=now() AS expired,
+    coalesce(g.refresh_until,g.expires_at) AS "expiresAt",g.created_at AS "createdAt",coalesce(g.refresh_until,g.expires_at)<=now() AS expired,
     CASE WHEN g.account_ids IS NOT NULL THEN ARRAY(
       SELECT a.network||' · '||a.name FROM social_accounts a
       WHERE a.workspace_id=g.workspace_id AND a.brand_id=g.brand_id AND a.id=ANY(g.account_ids) ORDER BY a.created_at,a.id
@@ -273,11 +273,20 @@ const handlers: Handlers = {
      ) work
     ) approved
     WHERE g.workspace_id=$1 AND g.user_id=$2 AND g.kind<>'session' AND g.revoked_at IS NULL
-    AND (g.expires_at>now() OR approved.pending>0)
+    AND (coalesce(g.refresh_until,g.expires_at)>now() OR approved.pending>0)
     ORDER BY g.created_at DESC,g.id LIMIT $3 OFFSET $4`,
       [actor.workspaceId, actor.userId, limit + 1, offset],
     );
-    return { items: rows.rows.slice(0, limit), hasMore: rows.rows.length > limit };
+    const connected = await db.query(
+      `SELECT DISTINCT brand_id AS "brandId", mcp_client AS client FROM access_grants
+       WHERE workspace_id=$1 AND user_id=$2 AND revoked_at IS NULL AND refresh_until>now() AND mcp_client IS NOT NULL`,
+      [actor.workspaceId, actor.userId],
+    );
+    return {
+      items: rows.rows.slice(0, limit),
+      hasMore: rows.rows.length > limit,
+      connected: connected.rows,
+    };
   },
   async list_sessions({ db, actor }, { limit, offset }) {
     const rows = await db.query(

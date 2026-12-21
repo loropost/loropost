@@ -456,7 +456,56 @@ button .spinner {
 .choice > span:not(.network) {
   flex: 1;
 }
+.owner-entry {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.owner-entry > .grow {
+  overflow-wrap: anywhere;
+}
+.owner-entry .access-kind {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.owner-entry .owner-symbol {
+  color: var(--green);
+  background: var(--mint);
+  padding: 10px;
+  border-radius: 12px;
+}
+.audit-entry,
+.card > .section-head ~ .owner-empty {
+  padding: 15px 20px;
+}
+@media (max-width: 580px) {
+  .owner-entry {
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .owner-entry > button {
+    flex-basis: 100%;
+  }
+  .owner-entry > .grow {
+    flex-basis: calc(100% - 56px);
+  }
+  .owner-entry .owner-symbol {
+    padding: 7px;
+    border-radius: 10px;
+  }
+}
 .choice small,
+.owner-entry small,
 .connection-row small,
 .delivery small,
 .account-line small,

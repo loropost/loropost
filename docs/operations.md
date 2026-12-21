@@ -31,7 +31,9 @@ Only an owner can delete a local draft or a cancelled item. The server checks it
 
 ## Review access
 
-Use **Settings → API & MCP access** to inspect the scope, account list, expiration and pending local approvals for each credential. Expired keys remain visible while they have active work. Revoking a key cancels its pending local approvals and the specific retries that key authorized. If separate keys approved the original schedule and a retry, either revocation blocks the retry. A successful delivery to another account is preserved. Look up any in-flight sends or native reservations with the provider before retrying or replacing them. Ending another browser session invalidates that browser's future requests. Session sign-out preserves approvals the owner has already given. Change the password and review all grants if access is unexpected.
+Open **API & MCP** in the sidebar to [connect Claude or ChatGPT](mcp.md#connect-claude-or-chatgpt). On upgrades, apply migration `018_mcp_clients.sql` before serving the new dashboard. On Railway, deploy the worker with its migration step first. Assistant grants can renew for up to 30 days. Revocation ends access and renewal immediately.
+
+Use **API & MCP** to inspect the scope, account list, expiration and pending local approvals for each credential. Expired keys remain visible while they have active work. Revoking a key cancels its pending local approvals and the specific retries that key authorized. If separate keys approved the original schedule and a retry, either revocation blocks the retry. A successful delivery to another account is preserved. Look up any in-flight sends or native reservations with the provider before retrying or replacing them. Ending another browser session in **Settings → Sessions** invalidates that browser's future requests. Session sign-out preserves approvals the owner has already given. Change the password and review all grants if access is unexpected.
 
 ## Secure the owner account
 

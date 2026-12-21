@@ -19,7 +19,7 @@ export function checkOrigin(request: Request, strict = false) {
   ensure((received === null && !strict) || received === origin(), "invalid_origin", 403);
   if (strict) ensure(request.headers.get("sec-fetch-site") !== "cross-site", "invalid_origin", 403);
 }
-export async function readBody(request: Request, max = 262144) {
+export async function readBody(request: Request | Response, max = 262144) {
   ensure(Number(request.headers.get("content-length") || 0) <= max, "body_too_large", 413);
   const stream = request.body?.getReader();
   ensure(stream, "invalid_input", 400);

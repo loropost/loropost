@@ -9,6 +9,7 @@ The platform uses [AGPL-3.0-only](LICENSE). The independently authored [JavaScri
 - Inter and Manrope are self-hosted through Fontsource. The notices retain both projects' attributions and the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/).
 - Lucide React includes the [Lucide and Feather notices](https://github.com/lucide-icons/lucide/blob/main/LICENSE).
 - The notices include the React and Next.js runtimes, the Temporal polyfill, helper packages and the [Can I use](https://github.com/browserslist/caniuse-lite) data license. The pinned versions are in [pnpm-lock.yaml](pnpm-lock.yaml).
+- The Claude and OpenAI marks come from [Simple Icons 13.21.0](https://github.com/simple-icons/simple-icons/tree/13.21.0) under [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The trademarks belong to their respective owners.
 - The LoroPost parrot, island art and simulated postcards are part of this source tree. See the [brand guidelines](TRADEMARK.md).
 
 ## Build and server dependencies

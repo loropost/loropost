@@ -19,7 +19,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   Globe2,
-  ShieldCheck,
+  SquareTerminal,
 } from "lucide-react";
 import type { Brand, Network, Account } from "@loro/contracts/index";
 import {
@@ -49,6 +49,10 @@ const Library = dynamic(() => import("./library").then((module) => module.Librar
 const Analytics = dynamic(() => import("./analytics").then((module) => module.Analytics), {
   loading: Spinner,
 });
+const Access = dynamic(() => import("./access").then((module) => module.Access), { loading: Spinner });
+const Authorize = dynamic(() => import("./authorize").then((module) => module.Authorize), {
+  loading: Spinner,
+});
 const Settings = dynamic(() => import("./settings").then((module) => module.Settings), {
   loading: Spinner,
 });
@@ -65,6 +69,7 @@ const pages = {
   library: Library,
   analytics: Analytics,
   connections: Connections,
+  access: Access,
   settings: Settings,
 };
 const icons = {
@@ -73,6 +78,7 @@ const icons = {
   library: Images,
   analytics: ChartNoAxesCombined,
   connections: Cable,
+  access: SquareTerminal,
   settings: Settings2,
 };
 type Catalog = { items: Brand[]; demoEnabled: boolean; liveNetworks: Network[] };
@@ -280,15 +286,6 @@ function Dashboard({
   };
   const today = new Date();
   const View = pages[page];
-  const params = new URLSearchParams(query);
-  async function authorize(allow: boolean) {
-    try {
-      const result = await send<{ url: string }>("/oauth/authorize", { query, allow, brandId });
-      location.assign(result.url);
-    } catch (error) {
-      notify(t((error as Error).message), true);
-    }
-  }
   return (
     <Context.Provider value={value}>
       <div className="shell">
@@ -471,28 +468,13 @@ function Dashboard({
         {editor && <Composer editor={editor} close={() => setEditor(undefined)} />}
         {postId && <Detail id={postId} close={() => setPostId("")} />}
         {query && (
-          <Modal title={t("authorization")} close={() => setQuery("")}>
-            <div className="modal-body flow">
-              <ShieldCheck size={32} />
-              <p>
-                <strong>{params.get("client_id")}</strong> {t("requests")} <strong>{brand.name}</strong>
-              </p>
-              <p>{params.get("redirect_uri")}</p>
-              <ul>
-                {(params.get("scope") || "read").split(" ").map((scope, index) => (
-                  <li key={index}>{t(scope === "draft" ? "draftPermission" : scope)}</li>
-                ))}
-              </ul>
-              <div className="actions">
-                <button className="secondary" onClick={() => authorize(false)}>
-                  {t("deny")}
-                </button>
-                <button className="primary" onClick={() => authorize(true)}>
-                  {t("allow")}
-                </button>
-              </div>
-            </div>
-          </Modal>
+          <Authorize
+            query={query}
+            close={() => {
+              setQuery("");
+              history.replaceState({}, "", "/" + location.hash);
+            }}
+          />
         )}
         {toast &&
           createPortal(

@@ -64,7 +64,9 @@ In a second terminal run `pnpm worker`. Use `pnpm build` and `pnpm start` to run
 
 ## Use an agent
 
-Create a brand-scoped MCP key in **Settings → API & MCP access**. Start with read-only permissions. Configure a Streamable HTTP client with the installation's `/mcp` endpoint and the key as a bearer token. Follow the [Codex and MCP guide](docs/mcp.md) for a working example. Issue a separate API key to use the [HTTP API](docs/openapi.json) or the [JavaScript and TypeScript client](clients/sdk).
+Open **API & MCP** in the sidebar. On a public HTTPS installation, choose **Connect to Claude** or **Connect to ChatGPT**. Claude opens with the connector details filled in. In ChatGPT, add a custom MCP server and paste the URL that LoroPost copies. Both use OAuth. Select the brand and approve only the permissions you need. See the [connection guide](docs/mcp.md#connect-claude-or-chatgpt).
+
+For a local client or an integration that needs a specific set of accounts, create a brand-scoped MCP key in **API & MCP**. Start with read-only permissions. Configure a Streamable HTTP client with the installation's `/mcp` endpoint and the key as a bearer token. Follow the [Codex and MCP guide](docs/mcp.md) for a working example. Issue a separate API key to use the [HTTP API](docs/openapi.json) or the [JavaScript and TypeScript client](clients/sdk).
 
 ## Verify
 

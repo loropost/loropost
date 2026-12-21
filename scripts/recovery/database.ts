@@ -108,6 +108,9 @@ async function sanitize(db: pg.Client) {
  DELETE FROM request_keys;
  DELETE FROM media_staging;
  DELETE FROM auth_flows;
+ DO $$ BEGIN
+   IF to_regclass('mcp_refresh_tokens') IS NOT NULL THEN DELETE FROM mcp_refresh_tokens; END IF;
+ END $$;
  DELETE FROM authenticators;
  DELETE FROM pending_revocations;
  DELETE FROM rate_limits;

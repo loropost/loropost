@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { assistantFor, assistants } from "../assistants";
+import { enableRefresh, rotateRefresh, verifyAssistant } from "./assistant-oauth";
 import { mcpClients } from "@loro/core/runtime";
 import { z } from "zod";
 import {
@@ -15,12 +17,19 @@ import {
   type Actor,
 } from "@loro/core/security";
 import { transaction, first, pool } from "@loro/db/index";
+function uniqueParameters(params: URLSearchParams) {
+  ensure(new Set(params.keys()).size === params.size, "invalid_request", 400);
+}
 export function authorization(params: URLSearchParams) {
+  uniqueParameters(params);
   const clientId = params.get("client_id") || "",
     callback = params.get("redirect_uri") || "";
   const clients = mcpClients();
+  const assistant = assistantFor(clientId);
   ensure(
-    Object.hasOwn(clients, clientId) && clients[clientId].includes(callback),
+    assistant
+      ? assistants[assistant].redirect === callback
+      : Object.hasOwn(clients, clientId) && clients[clientId].includes(callback),
     "unknown_client",
     400,
   );
@@ -36,17 +45,24 @@ export function authorization(params: URLSearchParams) {
     .regex(/^[A-Za-z0-9_-]{43}$/)
     .parse(params.get("code_challenge"));
   const state = z.string().min(1).max(2048).parse(params.get("state"));
+  const requestedScopes = (params.get("scope") || "read").split(" ").filter(Boolean);
+  const permissions = requestedScopes.filter((s) => s !== "offline_access");
   const requested = z
     .array(z.enum(scopes))
     .min(1)
     .max(5)
-    .parse((params.get("scope") || "read").split(" "));
-  return { clientId, callback, challenge, state, requested };
+    .parse(permissions.length ? [...new Set(permissions)] : ["read"]);
+  return { clientId, callback, challenge, state, requested, assistant };
 }
 export async function approve(actor: Actor, input: unknown) {
   requireScope(actor, "admin");
-  const { query, brandId, allow } = z
-    .strictObject({ query: z.string().max(6000), brandId: z.uuid(), allow: z.boolean() })
+  const { query, brandId, allow, permissions } = z
+    .strictObject({
+      query: z.string().max(6000),
+      brandId: z.uuid(),
+      allow: z.boolean(),
+      permissions: z.array(z.enum(scopes)).min(1).max(5).optional(),
+    })
     .parse(input);
   const details = authorization(new URLSearchParams(query)),
     url = new URL(details.callback);
@@ -54,6 +70,16 @@ export async function approve(actor: Actor, input: unknown) {
   url.searchParams.set("iss", origin());
   if (!allow) url.searchParams.set("error", "access_denied");
   else {
+    ensure(!details.assistant || permissions, "invalid_scope", 400);
+    if (permissions) {
+      ensure(
+        permissions.every((scope) => details.requested.includes(scope)),
+        "invalid_scope",
+        400,
+      );
+      details.requested = details.requested.filter((scope) => permissions.includes(scope));
+    }
+    if (details.assistant) await verifyAssistant(details.assistant);
     const code = nonce();
     await transaction(async (db) => {
       await lockGrant(db, actor, brandId);
@@ -73,6 +99,9 @@ export async function approve(actor: Actor, input: unknown) {
   return { url: url.href };
 }
 export async function exchange(params: URLSearchParams) {
+  uniqueParameters(params);
+  ensure(!params.has("client_secret") && !params.has("client_assertion"), "invalid_client", 400);
+  if (params.get("grant_type") === "refresh_token") return rotateRefresh(params);
   ensure(
     params.get("grant_type") === "authorization_code" && params.get("resource") === origin() + "/mcp",
     "invalid_grant",
@@ -95,6 +124,12 @@ export async function exchange(params: URLSearchParams) {
     "invalid_grant",
     400,
   );
+  const assistant = assistantFor(clientId);
+  ensure(
+    !assistant || (assistant === row.data.assistant && callback === assistants[assistant].redirect),
+    "invalid_grant",
+    400,
+  );
   const result = await transaction(async (db) => {
     const active = await first(
       db,
@@ -104,14 +139,26 @@ export async function exchange(params: URLSearchParams) {
       [row.data.sessionId, row.workspace_id, row.user_id],
     );
     ensure(active, "invalid_grant", 400);
-    return grant(
+    const issued = await grant(
       db,
       { workspaceId: row.workspace_id, userId: row.user_id },
-      { kind: "oauth", label: clientId, audience: "mcp", brandId, scopes: requested, seconds: 3600 },
+      {
+        kind: "oauth",
+        label: assistant ? assistants[assistant].name : clientId,
+        audience: "mcp",
+        brandId,
+        scopes: requested,
+        seconds: 3600,
+      },
     );
+    return {
+      token: issued.token,
+      refresh: assistant ? await enableRefresh(db, issued.id, assistant) : undefined,
+    };
   });
   return {
     access_token: result.token,
+    ...(result.refresh && { refresh_token: result.refresh }),
     token_type: "Bearer",
     expires_in: 3600,
     scope: requested.join(" "),

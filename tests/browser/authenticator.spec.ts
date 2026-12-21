@@ -34,7 +34,7 @@ test("the owner can enroll locally, sign in with a single recovery code and remo
     expect(another.status).toBe(200);
     const cookie = another.headers.get("set-cookie")!.split(";")[0];
     await page.goto("/#settings");
-    await page.getByRole("button", { name: "API & MCP access" }).click();
+    await page.getByRole("button", { name: "Sessions", exact: true }).click();
     await expect(page.locator(".session-entry")).toHaveCount(2);
     page.once("dialog", (dialog) => dialog.accept());
     await page.locator(".session-entry").getByRole("button", { name: "Sign out" }).click();

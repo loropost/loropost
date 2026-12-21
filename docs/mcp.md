@@ -1,10 +1,23 @@
 # Use LoroPost with an AI client
 
-LoroPost serves [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/latest/basic/transports) at `/mcp`. Start with a simulation and a dedicated key. Keep the token in a secret manager or the environment of the client. Never paste it into a chat, check it into a file, or send it to a media URL.
+LoroPost serves [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/latest/basic/transports) at `/mcp`. Try a simulated brand first. Claude and ChatGPT support OAuth. For clients that use a key, issue a separate key per integration. Keep the token in a secret manager or the environment of the client. Never paste it into a chat, check it into a file, or send it to a media URL.
+
+## Connect Claude or ChatGPT
+
+Open **API & MCP** in the sidebar of a publicly reachable HTTPS installation. The setup links share only the public MCP address. Opening a link does not give the assistant access. Your provider account or workspace must allow custom connectors.
+
+- **[Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)**. Select **Connect to Claude**. Check the prefilled name and server address, add the connector, then select **Connect**. Use Claude’s OAuth client (CIMD) if prompted.
+- **[ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt)**. Select **Connect to ChatGPT**. LoroPost copies the server URL and opens [Plugins](https://chatgpt.com/plugins). Use **+** to add a custom MCP server. Enter **LoroPost**, paste the URL, choose **OAuth (CIMD)** and review the warning. Create and authorize the plugin, then install it for use in a chat.
+
+If a browser blocks copying or a sign-in clears the fields, copy the **MCP** address from **API & MCP** and use **LoroPost** as the name. The address should end in `/mcp`. Neither service needs a personal API key.
+
+Sign in to LoroPost as the owner. Verify the assistant, select one brand, and review the requested permissions before allowing access. Only `read` is preselected when requested. A grant covers all accounts in that brand. For individual accounts, use a restricted MCP key with a client that supports bearer tokens. Return to **API & MCP** to check the connection or revoke a grant. For a first check, ask the assistant to list the accounts for that brand.
+
+The server checks the [Claude client document](https://claude.ai/oauth/mcp-oauth-client-metadata) and the [ChatGPT client document](https://chatgpt.com/oauth/client.json) against fixed public client IDs and callbacks. Allow outbound HTTPS to these hosts. No entry in `MCP_CLIENTS` is needed for either service. Authorization uses PKCE S256. Access tokens last up to one hour. The assistant can renew access for up to 30 days from authorization. Each renewal replaces the refresh token. Reusing an old refresh token ends that grant. After expiry, reconnect to authorize a new grant.
 
 ## Connect Codex
 
-1. Open a brand and go to **Settings → API & MCP access**. Create a key with audience **MCP**. Select **Read accounts and posts**, restrict the accounts as needed and choose a short lifetime. Copy the secret once.
+1. Open a brand and go to **API & MCP**. Create a key with audience **MCP**. Select **Read accounts and posts**, restrict the accounts as needed and choose a short lifetime. Copy the secret once.
 2. Expose the secret to the Codex process as `LOROPOST_MCP_TOKEN`. Set it before launching the client. One interactive option on a trusted machine running Bash or Zsh is shown below. This reads the key without putting it in the command history.
 
 ```sh
@@ -14,7 +27,7 @@ codex mcp add loropost --url http://127.0.0.1:3410/mcp --bearer-token-env-var LO
 codex mcp list
 ```
 
-3. Open a fresh Codex session with the same environment. Ask it to list the visible brands and accounts, then show the next seven days in the brand's time zone. Verify the list against the dashboard. Revoke the grant in Settings to end access. Remove the environment variable with `unset LOROPOST_MCP_TOKEN` and restart any process that inherited it.
+3. Open a fresh Codex session with the same environment. Ask it to list the visible brands and accounts, then show the next seven days in the brand's time zone. Verify the list against the dashboard. Revoke the grant in **API & MCP** to end access. Remove the environment variable with `unset LOROPOST_MCP_TOKEN` and restart any process that inherited it.
 
 For the equivalent [Codex configuration](https://developers.openai.com/codex/mcp/), use the block below instead of the add command. For a remote client replace the loopback address with the public HTTPS origin of your installation. A cloud client cannot reach your laptop's loopback interface.
 
@@ -75,7 +88,7 @@ Discover `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-aut
 
 An explicit machine-key revocation also blocks unstarted local deliveries and retries approved with that key. The worker checks the approval before transferring data. Expiry stops new API calls. It does not cancel already approved schedules. Browser sign-out leaves approved schedules in place. Check anything already transferred or natively scheduled with its provider.
 
-Authorization codes are single-use for 90 seconds. Bearer access lasts one hour. Reauthorize after expiry. This build has no dynamic client registration or refresh tokens. Use a scoped key for clients that require a different authorization flow or a narrower account selection. Send bearer tokens only in the Authorization header. An Origin header, when present, must equal the configured application origin.
+Authorization codes are single-use for 90 seconds. Clients configured through `MCP_CLIENTS` must reauthorize after one hour. Only the two built-in assistants can renew tokens. Dynamic client registration is unavailable. Use a scoped key for clients that require a different authorization flow or a narrower account selection. Send bearer tokens only in the Authorization header. An Origin header, when present, must equal the configured application origin.
 
 ## Check interoperability locally
 

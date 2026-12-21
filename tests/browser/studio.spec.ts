@@ -210,11 +210,10 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
     await page.getByRole("link", { name: "Analytics" }).click();
     await expect(page.getByRole("heading", { name: "Account metrics" })).toBeVisible();
     await capture("analytics");
-    await page.getByRole("link", { name: "Settings" }).click();
-    await page.getByRole("button", { name: "API & MCP access" }).click();
+    await page.getByRole("link", { name: "API & MCP" }).click();
     await expect(page.getByText("Test client")).toBeVisible();
     await page.getByRole("button", { name: "Language" }).click();
-    await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "API y MCP", exact: true })).toBeVisible();
     const verifier = secret(),
       challenge = createHash("sha256").update(verifier).digest("base64url");
     const params = new URLSearchParams({

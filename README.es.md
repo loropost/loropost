@@ -44,7 +44,14 @@ Para preparar varias piezas, abre **Calendario → Programar lote** y descarga l
 
 ## Conectar una IA
 
-En **Ajustes → Acceso API y MCP**, crea una clave para MCP, elige una marca y empieza con **Leer cuentas y publicaciones**. Usa el endpoint `http://127.0.0.1:3410/mcp` desde un cliente local. Guarda la clave en una variable de entorno. La [guía de MCP y Codex](docs/mcp.md) incluye los comandos y una explicación de los permisos. Los clientes HTTP usan una clave de API distinta.
+Abre **API y MCP** en el menú lateral. Si tu instalación tiene una dirección HTTPS pública, puedes conectar un asistente sin crear una clave.
+
+- **Claude** abre el formulario con el nombre y la URL de LoroPost. Añade el conector y pulsa **Conectar**.
+- **ChatGPT** abre Plugins y LoroPost copia la URL. Pulsa **+**, añade un servidor MCP personalizado, escribe **LoroPost**, pega la URL y elige **OAuth (CIMD)**. Revisa el aviso, crea el plugin e instálalo.
+
+En ambos casos, confirma la marca y los permisos en LoroPost. Solo la lectura viene seleccionada cuando se solicita. Puedes revocar el acceso desde **API y MCP**. Si el navegador bloquea el portapapeles o el formulario está vacío, copia la URL de MCP desde esa misma pantalla. Consulta la [guía de conexión](docs/mcp.md#connect-claude-or-chatgpt).
+
+Para un cliente local o para limitar el acceso a cuentas concretas, crea una clave de MCP en **API y MCP**, elige una marca y empieza con **Leer cuentas y publicaciones**. Usa el endpoint `http://127.0.0.1:3410/mcp` desde un cliente local. Guarda la clave en una variable de entorno. La [guía de MCP y Codex](docs/mcp.md) incluye los comandos y una explicación de los permisos. Los clientes HTTP usan una clave de API distinta.
 
 ## Si olvidas la contraseña
 

@@ -7,7 +7,10 @@ export function GET(request: NextRequest) {
     authorization(request.nextUrl.searchParams);
     const url = new URL("/", origin());
     url.searchParams.set("authorize", request.nextUrl.searchParams.toString());
-    return NextResponse.redirect(url);
+    url.hash = "access";
+    const response = NextResponse.redirect(url);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   } catch (error) {
     return failure(error);
   }

@@ -46,6 +46,8 @@ async function heartbeat() {
 }
 async function cleanup() {
   await pool().query("DELETE FROM auth_flows WHERE expires_at<now()");
+  await pool().query(`DELETE FROM mcp_refresh_tokens t USING access_grants g
+    WHERE t.grant_id=g.id AND (g.revoked_at IS NOT NULL OR g.refresh_until<=now())`);
   await pool().query("DELETE FROM rate_limits WHERE reset_at<now()");
   await pool().query("DELETE FROM worker_heartbeats WHERE last_seen_at<now()-interval '1 day'");
   await pool().query("DELETE FROM webhook_events WHERE received_at<now()-interval '30 days'");
