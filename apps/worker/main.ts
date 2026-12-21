@@ -1,0 +1,65 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { pool, closeDb } from "../../packages/db/index";
+import { syncOne } from "../../packages/core/analytics";
+import { keys } from "../../packages/core/security";
+import { workMedia } from "./media";
+import { deliverOne } from "./queue";
+const id = randomUUID(),
+  stop = new AbortController();
+const concurrency = Number(process.env.WORKER_CONCURRENCY || 4);
+if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32)
+  throw new Error("Invalid concurrency");
+keys();
+for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
+async function tick(name: string, work: () => Promise<boolean>, interval: number) {
+  let failures = 0;
+  while (!stop.signal.aborted) {
+    try {
+      const active = await work();
+      failures = 0;
+      if (active) continue;
+    } catch (error) {
+      failures++;
+      console.error("Worker operation failed", name, error instanceof Error ? error.name : "unknown");
+    }
+    await delay(
+      Math.min(60000, interval * 2 ** Math.min(6, failures)) + Math.random() * 200,
+      undefined,
+      { signal: stop.signal },
+    ).catch(() => {});
+  }
+}
+async function heartbeat() {
+  await pool().query(
+    "INSERT INTO worker_heartbeats(id,last_seen_at,version) VALUES ($1,clock_timestamp(),'0.1.0') ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp()",
+    [id],
+  );
+  return false;
+}
+async function cleanup() {
+  await pool().query("DELETE FROM auth_flows WHERE expires_at<now()");
+  await pool().query("DELETE FROM rate_limits WHERE reset_at<now()");
+  await pool().query("DELETE FROM worker_heartbeats WHERE last_seen_at<now()-interval '1 day'");
+  await pool().query("DELETE FROM webhook_events WHERE received_at<now()-interval '30 days'");
+  return false;
+}
+await heartbeat();
+console.info("LoroPost worker ready");
+try {
+  await Promise.all([
+    tick("heartbeat", heartbeat, 12000),
+    tick("cleanup", cleanup, 60000),
+    tick("media", workMedia, 1300),
+    tick("metrics", () => syncOne(), 15000),
+    ...Array.from({ length: concurrency }, (_, index) =>
+      tick("delivery", () => deliverOne(), index === 0 ? 1000 : 3500),
+    ),
+  ]);
+} finally {
+  await pool()
+    .query("DELETE FROM worker_heartbeats WHERE id=$1", [id])
+    .catch(() => {});
+  await closeDb();
+  console.info("LoroPost worker stopped");
+}

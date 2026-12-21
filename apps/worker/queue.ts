@@ -1,0 +1,215 @@
+import { randomUUID } from "node:crypto";
+import { pool, first, transaction } from "../../packages/db/index";
+import { demoEnabled, liveNetworks, ensure, unseal, seal } from "../../packages/core/security";
+import { simulated } from "../../packages/providers/simulated";
+import type { Checkpoint, Receipt, Publisher } from "../../packages/providers/contract";
+import type { Delivery } from "../../packages/providers/delivery";
+export type Options = {
+  now?: Date;
+  workspaceId?: string;
+  live?: Publisher<Delivery>;
+  leaseSeconds?: number;
+};
+type ClaimRow = Omit<Delivery, "save" | "check" | "checkpoint"> & {
+  encrypted: string | null;
+  approved: boolean;
+  state: string;
+};
+const allowed = () => process.env.DISABLE_DELIVERIES !== "true";
+async function claim(options: Options) {
+  if (!allowed()) return;
+  const lease = randomUUID(),
+    seconds = options.leaseSeconds ?? 120;
+  const now = options.now ?? new Date();
+  return transaction(async (db) => {
+    const row = await first<ClaimRow>(
+      db,
+      `SELECT t.id,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",t.post_id AS "postId",t.account_id AS "accountId",
+ t.revision,t.attempt,t.polls,t.state,t.run_at AS "runAt",t.checkpoint AS encrypted,p.scheduled_at AS "scheduledAt",
+ a.network,a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,a.behavior,r.content,
+ (p.revision=t.revision AND p.status='scheduled' AND EXISTS(
+ SELECT 1 FROM approvals ok JOIN access_grants g ON ok.grant_id=g.id WHERE ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL
+ AND ok.scheduled_at=p.scheduled_at AND (g.kind='session' OR g.revoked_at IS NULL))) AS approved
+ FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN post_revisions r ON r.post_id=t.post_id AND r.revision=t.revision
+ JOIN workspaces w ON w.id=t.workspace_id JOIN brands b ON b.id=t.brand_id JOIN social_accounts a ON a.id=t.account_id
+ WHERE t.state IN ('queued','processing','sending') AND t.run_at<=$1 AND (t.lease_until IS NULL OR t.lease_until<clock_timestamp())
+ AND a.state='active' AND NOT w.paused AND ($2::uuid IS NULL OR t.workspace_id=$2)
+ ORDER BY t.run_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1`,
+      [now, options.workspaceId],
+    );
+    if (!row) return;
+    const operation =
+      row.state === "sending" ? "reconcile" : row.state === "processing" ? "poll" : "send";
+    const enabled = row.simulated
+      ? demoEnabled()
+      : liveNetworks().includes(row.network) && !!options.live;
+    const late =
+      operation === "send" &&
+      now.getTime() - row.runAt.getTime() > Number(process.env.MAX_LATE_SECONDS || 3600) * 1000;
+    if (!row.approved || !enabled || late) {
+      const reason = !row.approved ? "approval_revoked" : !enabled ? "provider_disabled" : "too_late";
+      await db.query(
+        "UPDATE post_targets SET state='action_required',error_code=$2,run_at=NULL,lease_until=NULL,lease_id=NULL WHERE id=$1",
+        [row.id, reason],
+      );
+      return null;
+    }
+    const media = (
+      await db.query(
+        `SELECT a.id,a.mime,a.object_key AS key,a.size_bytes::float8 AS size,a.duration_ms AS "durationMs" FROM post_media m JOIN media_assets a ON a.id=m.media_id WHERE m.post_id=$1 AND m.revision=$2 AND a.status='ready'`,
+        [row.postId, row.revision],
+      )
+    ).rows;
+    const attempt = row.attempt + Number(operation === "send"),
+      polls = row.polls + Number(operation !== "send");
+    if (operation === "reconcile")
+      await db.query(
+        "UPDATE delivery_attempts SET finished_at=clock_timestamp(),outcome='interrupted' WHERE target_id=$1 AND finished_at IS NULL",
+        [row.id],
+      );
+    await db.query(
+      `UPDATE post_targets SET state='sending',lease_id=$2,lease_until=clock_timestamp()+$3*interval '1 second',attempt=$4,polls=$5,started_at=COALESCE(started_at,clock_timestamp()) WHERE id=$1`,
+      [row.id, lease, seconds, attempt, polls],
+    );
+    await db.query("INSERT INTO delivery_attempts(id,target_id,operation) VALUES ($1,$2,$3)", [
+      lease,
+      row.id,
+      operation,
+    ]);
+    const task: Delivery = {
+      ...row,
+      attempt,
+      polls,
+      operation,
+      lease,
+      media,
+      checkpoint: row.encrypted ? unseal<Checkpoint>(row.encrypted, "delivery:" + row.id) : undefined,
+      async save(checkpoint) {
+        const saved = await pool().query(
+          "UPDATE post_targets SET checkpoint=$3 WHERE id=$1 AND lease_id=$2 AND state='sending' AND lease_until>clock_timestamp()",
+          [row.id, lease, seal(checkpoint, "delivery:" + row.id)],
+        );
+        ensure(saved.rowCount, "lease_lost", 409);
+        task.checkpoint = checkpoint;
+      },
+      async check() {
+        ensure(
+          allowed() && (row.simulated ? demoEnabled() : liveNetworks().includes(row.network)),
+          "provider_disabled",
+          409,
+        );
+        ensure(
+          await first(
+            pool(),
+            `SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id AND p.revision=t.revision AND p.status='scheduled'
+ JOIN social_accounts a ON a.id=t.account_id AND a.state='active' JOIN workspaces w ON w.id=t.workspace_id AND NOT w.paused
+ JOIN approvals ok ON ok.post_id=t.post_id AND ok.revision=t.revision AND ok.scheduled_at=p.scheduled_at AND ok.invalidated_at IS NULL
+ JOIN access_grants g ON g.id=ok.grant_id AND (g.kind='session' OR g.revoked_at IS NULL)
+ WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending'`,
+            [row.id, lease],
+          ),
+          "lease_lost",
+          409,
+        );
+      },
+    };
+    return task;
+  });
+}
+async function finish(task: Delivery, receipt: Receipt, now: Date) {
+  if (receipt.state === "retry" && (task.attempt >= 5 || task.checkpoint))
+    receipt = task.checkpoint
+      ? { state: "uncertain", reason: "retry_requires_review" }
+      : { state: "failed", reason: receipt.reason };
+  if (receipt.state === "processing" && task.polls >= 240)
+    receipt = { state: "uncertain", reason: "poll_timeout" };
+  const result = receipt;
+  const state =
+    result.state === "retry" ? "queued" : result.state === "reconnect" ? "failed" : result.state;
+  const reason = "reason" in result ? result.reason : null;
+  const due =
+    "waitSeconds" in result
+      ? new Date(now.valueOf() + Math.max(1, Math.min(result.waitSeconds, 86400)) * 1000)
+      : null;
+  const checkpoint =
+    result.state === "processing"
+      ? seal(result.checkpoint, "delivery:" + task.id)
+      : ["action_required", "uncertain"].includes(result.state) && task.checkpoint
+        ? seal(task.checkpoint, "delivery:" + task.id)
+        : null;
+  await transaction(async (db) => {
+    const updated = await db.query(
+      `UPDATE post_targets SET state=$3,error_code=$4,run_at=$5,checkpoint=$6,remote_id=$7,remote_url=$8,published_at=$9,lease_until=NULL,lease_id=NULL WHERE id=$1 AND lease_id=$2 AND state='sending'`,
+      [
+        task.id,
+        task.lease,
+        state,
+        reason,
+        due,
+        checkpoint,
+        result.state === "published" ? result.remoteId : null,
+        result.state === "published" ? result.url : null,
+        result.state === "published" ? now : null,
+      ],
+    );
+    if (!updated.rowCount) return;
+    await db.query(
+      "UPDATE delivery_attempts SET finished_at=clock_timestamp(),outcome=$2,error_code=$3 WHERE id=$1",
+      [task.lease, result.state, reason],
+    );
+    if (result.state === "reconnect")
+      await db.query("UPDATE social_accounts SET state='reconnect' WHERE id=$1 AND state='active'", [
+        task.accountId,
+      ]);
+    if (result.state === "published")
+      await db.query(
+        "UPDATE social_accounts SET next_sync_at=LEAST(next_sync_at,now()+interval '60 seconds') WHERE id=$1",
+        [task.accountId],
+      );
+    await db.query("UPDATE posts SET updated_at=clock_timestamp() WHERE id=$1 AND revision=$2", [
+      task.postId,
+      task.revision,
+    ]);
+  });
+}
+export async function deliverOne(options: Options = {}) {
+  const task = await claim(options);
+  if (task === undefined) return false;
+  if (task === null) return true;
+  const publisher = task.simulated ? simulated : options.live!;
+  const renew = setInterval(() => {
+    pool()
+      .query(
+        "UPDATE post_targets SET lease_until=clock_timestamp()+$3*interval '1 second' WHERE id=$1 AND lease_id=$2 AND lease_until>clock_timestamp()",
+        [task.id, task.lease, options.leaseSeconds ?? 120],
+      )
+      .catch(() => {});
+  }, 30000);
+  renew.unref();
+  try {
+    let result: Receipt;
+    try {
+      await task.check();
+      result =
+        task.operation === "reconcile" ? await publisher.reconcile(task) : await publisher.send(task);
+    } catch {
+      // After a lost reply only a read-only reconciliation may succeed.
+      result = await publisher
+        .reconcile(task)
+        .catch(() => ({ state: "uncertain" as const, reason: "no_receipt" }));
+    }
+    await finish(task, result, options.now ?? new Date());
+    return true;
+  } finally {
+    clearInterval(renew);
+  }
+}
+export async function drain(concurrency: number, options: Options = {}) {
+  let count = 0;
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (await deliverOne(options)) count++;
+    }),
+  );
+  return count;
+}

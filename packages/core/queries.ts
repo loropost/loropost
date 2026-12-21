@@ -1,0 +1,122 @@
+import type { Content, Input, Target } from "../contracts/index";
+import { displayState } from "../contracts/index";
+import { first, type Db } from "../db/index";
+import { ensure, checkAccounts, type Actor } from "./security";
+
+export async function accountList(db: Db, actor: Actor, brandId: string) {
+  return (
+    await db.query(
+      `SELECT id,name,network,state,behavior,last_synced_at AS "lastSyncedAt",sync_error AS "syncError"
+ FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND ($3::uuid[] IS NULL OR id=ANY($3)) ORDER BY created_at,id`,
+      [actor.workspaceId, brandId, actor.accountIds],
+    )
+  ).rows;
+}
+type StoredPost = {
+  id: string;
+  brandId: string;
+  revision: number;
+  content: Content;
+  status: string;
+  scheduledAt?: Date;
+  timezone: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+const columns = `p.id,p.brand_id AS "brandId",p.revision,p.status,p.timezone,p.scheduled_at AS "scheduledAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",r.content`;
+const common = `FROM posts p JOIN post_revisions r ON p.id=r.post_id AND p.revision=r.revision
+ WHERE p.workspace_id=$1 AND p.brand_id=$2 AND ($3::uuid[] IS NULL OR NOT EXISTS(
+ SELECT 1 FROM post_targets hidden WHERE hidden.post_id=p.id AND hidden.revision=p.revision AND NOT (hidden.account_id=ANY($3))))`;
+export async function findPost(db: Db, actor: Actor, brandId: string, postId: string, lock = false) {
+  const post = await first<StoredPost>(
+    db,
+    `SELECT ${columns} ${common} AND p.id=$4 ${lock ? "FOR UPDATE OF p" : ""}`,
+    [actor.workspaceId, brandId, actor.accountIds, postId],
+  );
+  ensure(post);
+  checkAccounts(
+    actor,
+    post.content.targets.map((t) => t.accountId),
+  );
+  return post;
+}
+async function withTargets(db: Db, posts: StoredPost[], history = false) {
+  if (!posts.length) return [];
+  const targets = await db.query<Target & { postId: string; revision: number }>(
+    `SELECT t.id,t.post_id AS "postId",t.revision,t.account_id AS "accountId",a.network,a.name,t.state,t.attempt,
+ t.error_code AS "errorCode",t.remote_id AS "remoteId",t.remote_url AS "remoteUrl",t.published_at AS "publishedAt"
+ ${
+   history
+     ? `,COALESCE((SELECT jsonb_agg(jsonb_build_object('operation',d.operation,'startedAt',d.started_at,'outcome',d.outcome,'errorCode',d.error_code) ORDER BY d.started_at)
+ FROM delivery_attempts d WHERE d.target_id=t.id),'[]') AS attempts`
+     : ""
+ }
+ FROM post_targets t JOIN social_accounts a ON a.id=t.account_id
+ JOIN unnest($1::uuid[],$2::integer[]) selected(id,revision) ON selected.id=t.post_id AND selected.revision=t.revision
+ ORDER BY a.created_at,a.id`,
+    [posts.map((p) => p.id), posts.map((p) => p.revision)],
+  );
+  const grouped = new Map<string, Target[]>();
+  for (const target of targets.rows) {
+    let rows = grouped.get(target.postId);
+    if (!rows) grouped.set(target.postId, (rows = []));
+    rows.push(target);
+  }
+  return posts.map((post) => {
+    const targets = grouped.get(post.id) ?? [];
+    return { ...post, state: displayState(targets, post.status), targets };
+  });
+}
+export async function postDetail(db: Db, actor: Actor, brandId: string, postId: string) {
+  const row = await findPost(db, actor, brandId, postId);
+  const [post] = await withTargets(db, [row], true);
+  return post;
+}
+export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar">) {
+  if (input.accountId) checkAccounts(actor, [input.accountId]);
+  const { brandId, limit, offset, from, to, accountId, network, state, order } = input;
+  const values: unknown[] = [actor.workspaceId, brandId, actor.accountIds];
+  const add = (value: unknown) => {
+    values.push(value);
+    return "$" + values.length;
+  };
+  let where = "";
+  if (from) where += " AND p.scheduled_at>=" + add(from);
+  if (to) where += " AND p.scheduled_at<" + add(to);
+  if (network || accountId || state) {
+    let filter = "";
+    if (accountId) filter += " AND t.account_id=" + add(accountId);
+    if (network) filter += " AND a.network=" + add(network);
+    if (state === "issues") filter += " AND t.state IN ('failed','action_required','uncertain')";
+    else if (state === "partial")
+      filter += ` AND EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state='published') AND EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state<>'published')`;
+    else if (state) filter += " AND t.state=" + add(state);
+    where += ` AND EXISTS(SELECT 1 FROM post_targets t JOIN social_accounts a ON a.id=t.account_id WHERE t.post_id=p.id AND t.revision=p.revision ${filter})`;
+  }
+  const result = await db.query<StoredPost>(
+    `SELECT ${columns} ${common} ${where} ORDER BY ${order === "recent" ? "p.updated_at DESC" : "p.scheduled_at ASC NULLS LAST"},p.id LIMIT ${add(limit + 1)} OFFSET ${add(offset)}`,
+    values,
+  );
+  return {
+    items: await withTargets(db, result.rows.slice(0, limit)),
+    hasMore: result.rows.length > limit,
+  };
+}
+export async function overview(db: Db, actor: Actor, brandId: string) {
+  const counts = await first(
+    db,
+    `SELECT count(*) FILTER(WHERE t.state='published')::int AS published,
+ count(*) FILTER(WHERE t.state IN ('queued','sending','processing'))::int AS scheduled,
+ count(*) FILTER(WHERE t.state IN ('action_required','failed','uncertain'))::int AS issues,
+ count(DISTINCT p.id) FILTER(WHERE t.state='draft')::int AS drafts,
+ COALESCE(max(extract(epoch from now()-t.run_at)) FILTER(WHERE t.state='queued' AND run_at<=now()),0)::int AS "queueAgeSeconds"
+ FROM posts p JOIN post_targets t ON p.id=t.post_id AND t.revision=p.revision WHERE p.workspace_id=$1 AND p.brand_id=$2 AND ($3::uuid[] IS NULL OR t.account_id=ANY($3))`,
+    [actor.workspaceId, brandId, actor.accountIds],
+  );
+  const status = await first(
+    db,
+    `SELECT paused,EXISTS(SELECT 1 FROM worker_heartbeats WHERE last_seen_at>now()-interval '45 seconds') AS "workerOnline" FROM workspaces WHERE id=$1`,
+    [actor.workspaceId],
+  );
+  return { ...counts, ...status };
+}

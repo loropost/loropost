@@ -1,0 +1,405 @@
+import { randomUUID } from "node:crypto";
+import {
+  allMedia,
+  effectiveContent,
+  type Content,
+  type Brand,
+  type Input,
+  type Network,
+} from "../contracts/index";
+import { first, type Db } from "../db/index";
+import {
+  checkAccounts,
+  ensure,
+  requireScope,
+  liveNetworks,
+  demoEnabled,
+  AppError,
+  type Actor,
+} from "./security";
+import { findPost } from "./queries";
+
+type Context = { db: Db; actor: Actor; brand: Brand };
+type Destination = { id: string; network: Network; name: string; state: string };
+type Media = {
+  id: string;
+  mime: string;
+  size_bytes: string;
+  duration_ms: number;
+  width: number;
+  height: number;
+  status: string;
+};
+export function capabilities(network: Network, simulated: boolean) {
+  const formats = {
+    instagram: ["reel", "photo", "carousel"],
+    facebook: ["text", "photo", "reel"],
+    youtube: ["video"],
+    tiktok: ["video"],
+  };
+  return {
+    network,
+    formats: formats[network],
+    enabled: simulated ? demoEnabled() : liveNetworks().includes(network),
+    simulated,
+    requiresHuman: network === "tiktok" && !simulated,
+    mode: simulated ? "demo" : network === "tiktok" ? process.env.TIKTOK_MODE || "inbox" : "direct",
+  };
+}
+async function loadResources({ db, actor, brand }: Context, content: Content) {
+  const ids = content.targets.map((target) => target.accountId);
+  checkAccounts(actor, ids);
+  ensure(new Set(ids).size === ids.length, "duplicate_destination", 422);
+  const accounts = (
+    await db.query<Destination>(
+      "SELECT id,network,name,state FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND id=ANY($3) ORDER BY id FOR SHARE",
+      [actor.workspaceId, brand.id, ids],
+    )
+  ).rows;
+  ensure(accounts.length === ids.length, "invalid_destination", 422);
+  const mediaIds = allMedia(content);
+  const assets = mediaIds.length
+    ? (
+        await db.query<Media>(
+          "SELECT id,mime,size_bytes,duration_ms,width,height,status FROM media_assets WHERE workspace_id=$1 AND brand_id=$2 AND id=ANY($3) ORDER BY id FOR SHARE",
+          [actor.workspaceId, brand.id, mediaIds],
+        )
+      ).rows
+    : [];
+  ensure(
+    assets.length === mediaIds.length && assets.every((asset) => asset.status === "ready"),
+    "media_not_ready",
+    422,
+  );
+  return { accounts, assets: new Map(assets.map((asset) => [asset.id, asset])) };
+}
+async function validate(context: Context, content: Content) {
+  const { accounts, assets } = await loadResources(context, content);
+  const issues: { accountId: string; code: string }[] = [];
+  const variants = content.targets.map((target) => {
+    const account = accounts.find((a) => a.id === target.accountId)!;
+    const variant = effectiveContent(content, target);
+    const { text, title, mediaIds, privacy, coverId } = variant;
+    const media = mediaIds.map((id) => assets.get(id)!);
+    const video = media[0]?.mime === "video/mp4";
+    const size = Number(media[0]?.size_bytes);
+    const flag = (code: string) => issues.push({ accountId: account.id, code });
+    const cap = capabilities(account.network, context.brand.simulated);
+    if (account.state !== "active") flag("account_unavailable");
+    if (!cap.enabled) flag("provider_disabled");
+    if (new Set(mediaIds).size !== mediaIds.length) flag("duplicate_media");
+    if (!media.length && !text.trim()) flag("empty_post");
+    if (
+      coverId &&
+      (!video ||
+        !assets.get(coverId)?.mime.startsWith("image/") ||
+        !["youtube", "instagram"].includes(account.network))
+    )
+      flag("invalid_cover");
+    if (!context.brand.simulated) {
+      switch (account.network) {
+        case "instagram":
+          if (!media.length) flag("media_required");
+          if (text.length > 2200) flag("caption_too_long");
+          if (
+            media.some(
+              (item) =>
+                item.mime === "image/png" ||
+                (item.mime === "image/jpeg" &&
+                  (Number(item.size_bytes) > 8 * 1048576 ||
+                    item.width / item.height < 0.8 ||
+                    item.width / item.height > 1.91)),
+            )
+          )
+            flag("invalid_photo");
+          if (
+            media.some(
+              (item) =>
+                item.mime === "video/mp4" && (item.duration_ms < 3000 || item.duration_ms > 900000),
+            )
+          )
+            flag("invalid_duration");
+          if (coverId && (media.length !== 1 || assets.get(coverId)?.mime !== "image/jpeg"))
+            flag("invalid_cover");
+          break;
+        case "facebook":
+          if (media.length > 1) flag("one_file_only");
+          if (
+            video &&
+            (media[0].duration_ms < 3000 ||
+              media[0].duration_ms > 90000 ||
+              media[0].height < media[0].width)
+          )
+            flag("invalid_reel");
+          break;
+        case "youtube":
+          if (!video || media.length !== 1) flag("video_required");
+          if (!title.trim() || title.length > 100 || /[<>]/.test(title)) flag("invalid_video_title");
+          if (Buffer.byteLength(text) > 5000 || /[<>]/.test(text)) flag("invalid_description");
+          if (
+            !privacy ||
+            !["private", "unlisted", "public"].includes(privacy) ||
+            target.madeForKids === undefined ||
+            target.synthetic === undefined
+          )
+            flag("video_disclosures_required");
+          if (coverId && Number(assets.get(coverId)?.size_bytes) > 2 * 1048576) flag("invalid_cover");
+          break;
+        case "tiktok":
+          if (!video || media.length !== 1 || !size) flag("video_required");
+          if (context.actor.kind !== "session" || !target.consent) flag("action_required");
+          if (
+            cap.mode === "direct" &&
+            (!privacy ||
+              ![
+                "SELF_ONLY",
+                "MUTUAL_FOLLOW_FRIENDS",
+                "FOLLOWER_OF_CREATOR",
+                "PUBLIC_TO_EVERYONE",
+              ].includes(privacy) ||
+              (target.branded && privacy === "SELF_ONLY"))
+          )
+            flag("invalid_privacy");
+          if (text.length > 2200) flag("caption_too_long");
+          break;
+      }
+    }
+    return { ...variant, account: account.name, network: account.network };
+  });
+  return { issues, variants, valid: !issues.length };
+}
+export async function preview(context: Context, input: Input<"preview_post">) {
+  const post = await findPost(context.db, context.actor, input.brandId, input.postId);
+  ensure(post.revision === input.revision, "stale_revision", 409);
+  return { postId: post.id, revision: post.revision, ...(await validate(context, post.content)) };
+}
+async function stopPending({ db }: Context, id: string, revision: number) {
+  const rows = await db.query(
+    "SELECT state,checkpoint FROM post_targets WHERE post_id=$1 AND revision=$2 ORDER BY id FOR UPDATE",
+    [id, revision],
+  );
+  ensure(
+    rows.rows.every((row) => ["draft", "queued", "cancelled"].includes(row.state) && !row.checkpoint),
+    "delivery_started",
+    409,
+  );
+  await db.query(
+    "UPDATE post_targets SET state='cancelled',run_at=NULL WHERE post_id=$1 AND revision=$2",
+    [id, revision],
+  );
+  await db.query(
+    "UPDATE approvals SET invalidated_at=now() WHERE post_id=$1 AND invalidated_at IS NULL",
+    [id],
+  );
+}
+export async function saveDraft(
+  context: Context,
+  content: Content,
+  existing?: { postId: string; revision: number },
+) {
+  const { db, actor, brand } = context;
+  const id = existing?.postId || randomUUID(),
+    revision = (existing?.revision ?? 0) + 1;
+  if (existing) {
+    const post = await findPost(db, actor, brand.id, id, true);
+    ensure(post.revision === existing.revision, "stale_revision", 409);
+    if (post.status === "scheduled") requireScope(actor, "schedule");
+    await stopPending(context, id, post.revision);
+    await db.query(
+      "UPDATE posts SET status='draft',revision=$2,scheduled_at=NULL,timezone=$3,updated_at=now() WHERE id=$1",
+      [id, revision, brand.timezone],
+    );
+  } else {
+    await db.query("INSERT INTO posts(id,workspace_id,brand_id,timezone) VALUES ($1,$2,$3,$4)", [
+      id,
+      actor.workspaceId,
+      brand.id,
+      brand.timezone,
+    ]);
+  }
+  const { accounts } = await loadResources(context, content);
+  if (
+    !brand.simulated &&
+    actor.kind !== "session" &&
+    accounts.some((account) => account.network === "tiktok")
+  )
+    ensure(!content.targets.some((target) => target.consent), "action_required", 403);
+  const values = [actor.workspaceId, brand.id, id, revision];
+  await db.query(
+    "INSERT INTO post_revisions(workspace_id,brand_id,post_id,revision,content,author_id) VALUES ($1,$2,$3,$4,$5,$6)",
+    [...values, content, actor.userId],
+  );
+  await db.query(
+    "INSERT INTO post_targets(workspace_id,brand_id,post_id,revision,account_id) SELECT $1,$2,$3,$4,unnest($5::uuid[])",
+    [...values, accounts.map((account) => account.id)],
+  );
+  const assets = allMedia(content);
+  if (assets.length)
+    await db.query(
+      "INSERT INTO post_media(workspace_id,brand_id,post_id,revision,media_id) SELECT $1,$2,$3,$4,unnest($5::uuid[])",
+      [...values, assets],
+    );
+  return { postId: id, revision, status: "draft" };
+}
+export async function duplicate(context: Context, id: string) {
+  const post = await findPost(context.db, context.actor, context.brand.id, id);
+  return saveDraft(context, {
+    ...post.content,
+    targets: post.content.targets.map(({ consent, ...target }) => target),
+  });
+}
+type ScheduleRow = Input<"bulk_schedule">["rows"][number];
+function checkDate(row: ScheduleRow) {
+  const time = new Date(row.at).getTime();
+  ensure(
+    Number.isFinite(time) && time > Date.now() && time < Date.now() + 365 * 5 * 86400000,
+    "invalid_time",
+    422,
+  );
+}
+async function inspectSchedule(
+  context: Context,
+  row: ScheduleRow,
+  reschedule = false,
+  immediate = false,
+) {
+  const post = await findPost(context.db, context.actor, context.brand.id, row.postId, true);
+  ensure(post.revision === row.revision, "stale_revision", 409);
+  ensure(post.status === (reschedule ? "scheduled" : "draft"), "invalid_status", 409);
+  if (!immediate) checkDate(row);
+  const result = await validate(context, post.content);
+  ensure(result.valid, "validation_failed", 422, result.issues);
+  return post;
+}
+export async function schedule(
+  context: Context,
+  row: ScheduleRow,
+  reschedule = false,
+  immediate = false,
+) {
+  const { db, actor, brand } = context;
+  const post = await inspectSchedule(context, row, reschedule, immediate);
+  let revision = row.revision;
+  if (reschedule) {
+    requireScope(actor, "draft");
+    revision = (await saveDraft(context, post.content, row)).revision;
+  }
+  const at = immediate ? new Date() : new Date(row.at);
+  const values = [post.id, revision, at, row.timezone];
+  await db.query(
+    "UPDATE posts SET status='scheduled',scheduled_at=$3,timezone=$4,updated_at=now() WHERE id=$1 AND revision=$2",
+    values,
+  );
+  await db.query(
+    "INSERT INTO approvals(post_id,revision,scheduled_at,timezone,workspace_id,brand_id,grant_id) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    [...values, actor.workspaceId, brand.id, actor.grantId],
+  );
+  await db.query(
+    "UPDATE post_targets SET state='queued',run_at=$3 WHERE post_id=$1 AND revision=$2 AND state='draft'",
+    values.slice(0, 3),
+  );
+  return {
+    postId: post.id,
+    revision,
+    status: "scheduled",
+    scheduledAt: at.toISOString(),
+    timezone: row.timezone,
+  };
+}
+export async function batch(context: Context, rows: ScheduleRow[], commit: boolean) {
+  const seen = new Set<string>(),
+    slots = new Set<string>();
+  const results = [];
+  for (const [index, row] of rows.entries()) {
+    try {
+      ensure(!seen.has(row.postId), "duplicate_post", 422);
+      seen.add(row.postId);
+      const post = await inspectSchedule(context, row);
+      const conflicts = post.content.targets.filter((target) => {
+        const slot = target.accountId + "/" + new Date(row.at).valueOf();
+        const duplicate = slots.has(slot);
+        slots.add(slot);
+        return duplicate;
+      });
+      const busy = await first(
+        context.db,
+        `SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id AND p.revision=t.revision WHERE p.workspace_id=$1 AND p.brand_id=$2 AND p.status='scheduled' AND p.scheduled_at=$3 AND t.account_id=ANY($4) LIMIT 1`,
+        [
+          context.actor.workspaceId,
+          context.brand.id,
+          row.at,
+          post.content.targets.map((target) => target.accountId),
+        ],
+      );
+      results.push({
+        index,
+        valid: true,
+        conflict: !!busy || conflicts.length > 0,
+        postId: row.postId,
+      });
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      results.push({ index, valid: false, code: error.code, fields: error.fields });
+    }
+  }
+  const valid = results.every((row) => row.valid);
+  if (!commit) return { valid, rows: results };
+  ensure(valid, "invalid_batch", 422, results);
+  const scheduled = [];
+  for (const row of rows) scheduled.push(await schedule(context, row));
+  return { scheduled };
+}
+export async function cancel(context: Context, input: Input<"cancel_schedule">) {
+  const { db, actor, brand } = context;
+  const post = await findPost(db, actor, brand.id, input.postId, true);
+  ensure(post.revision === input.revision && post.status === "scheduled", "stale_revision", 409);
+  await stopPending(context, post.id, post.revision);
+  await db.query("UPDATE posts SET status='cancelled',updated_at=now() WHERE id=$1", [post.id]);
+  return { postId: post.id, status: "cancelled" };
+}
+export async function retry(context: Context, input: Input<"retry_failed_targets">) {
+  const { db, actor, brand } = context;
+  checkAccounts(actor, input.accountIds);
+  const post = await findPost(db, actor, brand.id, input.postId, true);
+  ensure(post.revision === input.revision, "stale_revision", 409);
+  const valid = await first(
+    db,
+    "SELECT 1 FROM approvals WHERE post_id=$1 AND revision=$2 AND invalidated_at IS NULL",
+    [post.id, post.revision],
+  );
+  ensure(valid, "approval_missing", 409);
+  const { issues } = await validate(context, post.content);
+  ensure(
+    !issues.some((issue) => input.accountIds.includes(issue.accountId)),
+    "validation_failed",
+    422,
+    issues,
+  );
+  const result = await db.query(
+    `UPDATE post_targets SET state='queued',error_code=NULL,run_at=now(),lease_until=NULL,lease_id=NULL,started_at=NULL
+ WHERE post_id=$1 AND revision=$2 AND state='failed' AND remote_id IS NULL AND checkpoint IS NULL AND account_id=ANY($3) RETURNING id`,
+    [post.id, post.revision, input.accountIds],
+  );
+  ensure(result.rowCount === input.accountIds.length, "not_retryable", 409);
+  await db.query("UPDATE posts SET status='scheduled',updated_at=now() WHERE id=$1", [post.id]);
+  return { postId: post.id, retried: input.accountIds };
+}
+export async function resolve(context: Context, input: Input<"resolve_target">) {
+  const { db, actor, brand } = context;
+  const post = await findPost(db, actor, brand.id, input.postId, true);
+  ensure(post.revision === input.revision, "stale_revision", 409);
+  const published = input.resolution === "published";
+  ensure(!published || input.remoteId, "receipt_required", 422);
+  const updated = await db.query(
+    `UPDATE post_targets SET state=$4,remote_id=$5,published_at=CASE WHEN $4='published' THEN now() END,checkpoint=NULL,error_code='manual_resolution',run_at=NULL WHERE post_id=$1 AND revision=$2 AND id=$3 AND state IN ('uncertain','action_required')`,
+    [
+      post.id,
+      post.revision,
+      input.targetId,
+      published ? "published" : "failed",
+      published ? input.remoteId : null,
+    ],
+  );
+  ensure(updated.rowCount, "not_resolvable", 409);
+  return { targetId: input.targetId, resolution: input.resolution };
+}

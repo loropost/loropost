@@ -1,0 +1,27 @@
+import type { Content, Network } from "../contracts/index";
+import type { Checkpoint } from "./contract";
+export type DeliveryMedia = { id: string; mime: string; key: string; size: number; durationMs: number };
+export type Delivery = {
+  id: string;
+  postId: string;
+  accountId: string;
+  workspaceId: string;
+  brandId: string;
+  network: Network;
+  remoteId: string;
+  grantId: string | null;
+  revision: number;
+  attempt: number;
+  polls: number;
+  simulated: boolean;
+  behavior: string;
+  scheduledAt: Date;
+  runAt: Date;
+  lease: string;
+  operation: "send" | "poll" | "reconcile";
+  checkpoint?: Checkpoint;
+  content: Content;
+  media: DeliveryMedia[];
+  save: (checkpoint: Checkpoint) => Promise<void>;
+  check: () => Promise<void>;
+};

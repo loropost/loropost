@@ -16,7 +16,7 @@ const options = {
   timeout: 45000,
   killSignal: "SIGKILL" as const,
   maxBuffer: 64000,
-  env: { PATH: process.env.PATH, LANG: "C" },
+  env: { PATH: process.env.PATH, LANG: "C", NODE_ENV: process.env.NODE_ENV },
 };
 const put = (key: string, path: string, mime: string, size: number) =>
   storage().send(

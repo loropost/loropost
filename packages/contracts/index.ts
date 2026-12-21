@@ -83,6 +83,7 @@ export const schemas = {
         "uncertain",
         "cancelled",
         "partial",
+        "issues",
       ])
       .optional(),
     order: z.enum(["recent", "time"]).default("time"),
