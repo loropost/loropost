@@ -116,6 +116,8 @@ test("YouTube checks age, receipt expiry and Pacific reporting days independentl
     requested = posts;
     return {
       profileName: "Updated name",
+      profileHandle: "@new-name",
+      profileImage: Buffer.from("photo"),
       checkedVideos: { available: ["available"], missing: ["missing", "recent"] },
       samples: [
         ...daily,
@@ -126,6 +128,17 @@ test("YouTube checks age, receipt expiry and Pacific reporting days independentl
   });
   assert.deepEqual(new Set(requested), new Set(["available", "expired", "missing", "recent"]));
   assert.equal((await target.current())?.name, "Updated name");
+  const synced = await target.current();
+  assert.equal(synced?.profile_handle, "@new-name");
+  assert.equal(synced?.profile_image.toString(), "photo");
+  const account = (await execute(actor, "list_accounts", { brandId })).items[0];
+  assert(account.avatarVersion && account.handle === "@new-name");
+  assert(!("profile_image" in account));
+  await pool().query(
+    "UPDATE social_accounts SET profile_image_at=now()-interval '30 days' WHERE id=$1",
+    [accountId],
+  );
+  assert.equal((await execute(actor, "list_accounts", { brandId })).items[0].avatarVersion, null);
   const report = await execute(actor, "get_timeseries", {
     brandId,
     accountId,
@@ -146,6 +159,7 @@ test("YouTube checks age, receipt expiry and Pacific reporting days independentl
   );
   assert.equal((await receipt(expired)).metrics.length, 0);
   await expireProviderData();
+  assert.equal((await target.current())?.profile_image, null);
   const preserved = await receipt(available);
   assert.equal(preserved.remoteId, "available");
   assert.equal(preserved.metrics[0].value, 42);

@@ -20,15 +20,16 @@ import {
   Spinner,
 } from "./common";
 import { PolicyLinks } from "./policy";
+import { ProfileAvatar, ProfilePicker, type Selection } from "./profile";
+import "./connections.css";
 const ProviderGuides = dynamic(() => import("./guides").then((module) => module.ProviderGuides), {
   loading: () => <Spinner />,
 });
-type Candidate = { id: string; name: string };
 export function Connections() {
   const { brand, accounts, t, notify, liveNetworks, refresh, language, providerGuides } = useStudio();
   const [adding, setAdding] = useState<Network>();
-  const [flow, setFlow] = useState(""),
-    [choices, setChoices] = useState<Candidate[]>([]);
+  const [selection, setSelection] = useState<Selection>();
+  const [selectionError, setSelectionError] = useState("");
   const [error, setError] = useState("");
   const { busy, run } = useAction();
   const brandId = brand.id;
@@ -79,18 +80,46 @@ export function Connections() {
     }
     const pending = params.get("pending");
     if (!pending) return;
-    void send<{ items: Candidate[] }>("/api/connect/choices", { pending, brandId })
-      .then((data) => {
-        setFlow(pending);
-        setChoices(data.items);
+    const controller = new AbortController();
+    void send<Pick<Selection, "network" | "items">>(
+      "/api/connect/choices",
+      { pending, brandId },
+      controller.signal,
+    )
+      .then(({ network, items }) => {
+        if (controller.signal.aborted) return;
+        if (!items.length || !networks.includes(network)) throw new Error("no_accounts");
+        setSelection({ network, items, pending, brandId });
+        setSelectionError("");
       })
-      .catch(() => setError(t("connectFailed")));
+      .catch(() => {
+        if (!controller.signal.aborted) setError(t("connectFailed"));
+      });
+    return () => controller.abort();
   }, [brandId]);
   const finish = () => {
-    setFlow("");
+    setSelection(undefined);
     history.replaceState({}, "", "/#connections");
     refresh();
   };
+  const confirmSelection = (identity: string) =>
+    run(async () => {
+      if (!selection || selection.brandId !== brandId) return;
+      setSelectionError("");
+      try {
+        await send("/api/connect/confirm", { brandId, pending: selection.pending, identity });
+        notify(t("connected"));
+        finish();
+      } catch (error) {
+        setSelectionError(
+          t(
+            error instanceof Error && error.message === "account_already_connected"
+              ? "account_already_connected"
+              : "connectFailed",
+          ),
+        );
+      }
+    });
   const action = (item: Account, operation: "sync_account" | "pause_account" | "disconnect_account") =>
     run(async () => {
       if (
@@ -152,80 +181,128 @@ export function Connections() {
     <div className="flow spacious">
       {error && <div className="error">{error}</div>}
       {!providerGuides && <p>{t(brand.simulated ? "sandboxHelp" : "linkHelp")}</p>}
+      {accounts.length > 0 && (
+        <section aria-labelledby="accounts-title" className="linked-platforms">
+          <header className="linked-heading">
+            <h2 id="accounts-title">{t("connectedAccounts")}</h2>
+            <button
+              type="button"
+              className="icon-btn framed"
+              onClick={refresh}
+              title={t("refresh")}
+              aria-label={t("refresh")}
+            >
+              <RefreshCw size={16} />
+            </button>
+          </header>
+          {capabilities.error && <p className="error">{capabilities.error}</p>}
+          {networks.map((network) => {
+            const members = accounts.filter((account) => account.network === network);
+            if (!members.length) return null;
+            return (
+              <section
+                key={network}
+                className="card platform-group"
+                aria-labelledby={"group-" + network}
+              >
+                <header className="platform-heading">
+                  <NetworkIcon network={network} size={30} />
+                  <h3 id={"group-" + network}>{networkLabels[network]}</h3>
+                  <span className="platform-count">{members.length}</span>
+                  {(brand.simulated || liveNetworks.includes(network)) && (
+                    <button
+                      className="text-btn"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => connect(network)}
+                      aria-label={t("addAccount") + " · " + networkLabels[network]}
+                    >
+                      <Plus size={16} />
+                      {t("addAccount")}
+                    </button>
+                  )}
+                </header>
+                {members.map((item) => (
+                  <div key={item.id} className="connection-row" role="group" aria-label={item.name}>
+                    <ProfileAvatar account={item} brandId={brandId} />
+                    <div className="account-identity">
+                      <b dir="auto">{item.name}</b>
+                      {item.handle && <small dir="auto">{item.handle}</small>}
+                      {accountAccess(item)}
+                    </div>
+                    <div className="account-activity">
+                      <State value={item.state} />
+                      <small>
+                        {brand.simulated
+                          ? t(item.behavior || "success")
+                          : item.syncError
+                            ? t(item.syncError)
+                            : item.lastSyncedAt
+                              ? t("lastSync") +
+                                " · " +
+                                dateLabel(item.lastSyncedAt, language, brand.timezone)
+                              : t("awaitingSync")}
+                      </small>
+                    </div>
+                    <div className="row account-actions">
+                      {["active", "paused"].includes(item.state) ? (
+                        <>
+                          <button
+                            className="icon-btn framed"
+                            aria-label={t("sync")}
+                            title={t("sync")}
+                            disabled={busy || item.state !== "active"}
+                            onClick={() => action(item, "sync_account")}
+                          >
+                            <RefreshCw size={16} />
+                          </button>
+                          <button
+                            className="icon-btn framed"
+                            aria-label={t(item.state === "paused" ? "resume" : "pause")}
+                            title={t(item.state === "paused" ? "resume" : "pause")}
+                            onClick={() => action(item, "pause_account")}
+                            disabled={busy}
+                          >
+                            {item.state === "paused" ? <Play size={16} /> : <Pause size={16} />}
+                          </button>
+                        </>
+                      ) : (
+                        !brand.simulated && (
+                          <button className="secondary" onClick={() => connect(item.network)}>
+                            {t("reconnect")}
+                          </button>
+                        )
+                      )}
+                      <button
+                        className="icon-btn danger"
+                        disabled={busy}
+                        title={t("disconnect")}
+                        aria-label={t("disconnect")}
+                        onClick={() => action(item, "disconnect_account")}
+                      >
+                        <Unplug size={17} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            );
+          })}
+        </section>
+      )}
+      {providerGuides ? <ProviderGuides connect={connect} busy={busy} fallback={cards} /> : cards}
+      {!accounts.length && (
+        <section className="card empty-connections">
+          <h2>{t("noAccounts")}</h2>
+          <p>{t("connectHelp")}</p>
+        </section>
+      )}
       {!brand.simulated && (
-        <div className="choice-stack">
+        <div className="choice-stack connection-policy">
           <PolicyLinks t={t} />
           <small>{t("networkDeletion")}</small>
         </div>
       )}
-
-      {providerGuides ? <ProviderGuides connect={connect} busy={busy} fallback={cards} /> : cards}
-      <section className="card">
-        <div className="section-head">
-          <h2>{t("accounts")}</h2>
-          <button className="icon-btn framed" onClick={refresh} aria-label={t("refresh")}>
-            <RefreshCw size={16} />
-          </button>
-        </div>
-        {!accounts.length && <p className="padded">{t("connectHelp")}</p>}
-        {capabilities.error && <p className="error">{capabilities.error}</p>}
-        {accounts.map((item) => (
-          <div key={item.id} className="connection-row">
-            <NetworkIcon network={item.network} size={36} />
-            <div className="grow">
-              <b>{item.name}</b>
-              <small>
-                {networkLabels[item.network]} ·{" "}
-                {brand.simulated ? t(item.behavior || "success") : t(item.syncError || "lastSync")}
-                {item.lastSyncedAt
-                  ? " · " + dateLabel(item.lastSyncedAt, language, brand.timezone)
-                  : ""}
-              </small>
-              {accountAccess(item)}
-            </div>
-            <State value={item.state} />
-            <div className="row">
-              {["active", "paused"].includes(item.state) ? (
-                <>
-                  <button
-                    className="icon-btn framed"
-                    aria-label={t("sync")}
-                    title={t("sync")}
-                    disabled={busy || item.state !== "active"}
-                    onClick={() => action(item, "sync_account")}
-                  >
-                    <RefreshCw size={16} />
-                  </button>
-                  <button
-                    className="icon-btn framed"
-                    aria-label={t(item.state === "paused" ? "resume" : "pause")}
-                    title={t(item.state === "paused" ? "resume" : "pause")}
-                    onClick={() => action(item, "pause_account")}
-                    disabled={busy}
-                  >
-                    {item.state === "paused" ? <Play size={16} /> : <Pause size={16} />}
-                  </button>
-                </>
-              ) : (
-                !brand.simulated && (
-                  <button className="secondary" onClick={() => connect(item.network)}>
-                    {t("reconnect")}
-                  </button>
-                )
-              )}
-              <button
-                className="icon-btn danger"
-                disabled={busy}
-                title={t("disconnect")}
-                aria-label={t("disconnect")}
-                onClick={() => action(item, "disconnect_account")}
-              >
-                <Unplug size={17} />
-              </button>
-            </div>
-          </div>
-        ))}
-      </section>
       {adding && (
         <Modal
           title={t("addAccount") + " · " + networkLabels[adding]}
@@ -273,31 +350,15 @@ export function Connections() {
           </form>
         </Modal>
       )}
-      {flow && (
-        <Modal title={t("selectAccount")} close={finish}>
-          <div className="modal-body flow">
-            {choices.map((item) => (
-              <button
-                key={item.id}
-                className="choice"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await send("/api/connect/confirm", { brandId, pending: flow, identity: item.id });
-                    notify(t("connected"));
-                    finish();
-                  })
-                }
-              >
-                <span>
-                  <b>{item.name}</b>
-                  <small>{item.id}</small>
-                </span>
-                <Plus size={16} />
-              </button>
-            ))}
-          </div>
-        </Modal>
+      {selection && selection.brandId === brandId && (
+        <ProfilePicker
+          key={selection.pending}
+          selection={selection}
+          busy={busy}
+          close={finish}
+          confirm={confirmSelection}
+          error={selectionError}
+        />
       )}
     </div>
   );

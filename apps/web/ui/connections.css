@@ -1,0 +1,409 @@
+.linked-platforms {
+  display: grid;
+  gap: 14px;
+}
+.linked-heading,
+.platform-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.linked-heading {
+  justify-content: space-between;
+}
+.linked-heading h2 {
+  font-size: 19px;
+}
+.platform-group {
+  container-type: inline-size;
+  overflow: clip;
+}
+.platform-heading {
+  padding: 15px 21px;
+  background: var(--well);
+}
+.platform-heading h3 {
+  font-size: 17px;
+}
+.platform-heading button {
+  margin-left: auto;
+  font-size: 13px;
+}
+.platform-count {
+  min-width: 24px;
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--segment-bg);
+  padding: 3px 7px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.connection-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 22px;
+  border-top: 1px solid var(--line);
+}
+.account-identity > b,
+.picker-option b {
+  display: block;
+  line-height: 1.35;
+  font-size: 15px;
+  font-weight: 680;
+  overflow-wrap: anywhere;
+}
+.account-identity > small,
+.picker-option small {
+  margin-top: 1px;
+  display: block;
+  font-size: 13px;
+}
+.account-identity summary {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.account-activity {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+}
+.account-actions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.account-actions .icon-btn {
+  width: 36px;
+  height: 36px;
+}
+.account-actions .danger {
+  margin-left: 4px;
+}
+.account-portrait {
+  --side: 46px;
+  width: var(--side);
+  height: var(--side);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--mint);
+  color: var(--green);
+  font-size: calc(var(--side) * 0.35);
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  overflow: hidden;
+  isolation: isolate;
+}
+.account-portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.account-portrait > span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.empty-connections {
+  padding: 22px;
+}
+.empty-connections h2 {
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+.connection-policy {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.connection-policy .row {
+  gap: 6px 16px;
+}
+@container (max-width:680px) {
+  .platform-heading {
+    padding: 13px 15px;
+    flex-wrap: wrap;
+    gap: 9px;
+  }
+  .connection-row {
+    padding: 16px;
+    grid-template-columns: auto 1fr auto;
+    gap: 12px;
+    align-items: start;
+  }
+  .account-activity {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .account-actions {
+    grid-column: 3;
+    grid-row: 1/3;
+    align-self: center;
+  }
+}
+@container (max-width:490px) {
+  .connection-row {
+    grid-template-columns: auto 1fr;
+    gap: 10px 12px;
+  }
+  .account-actions {
+    grid-row: 3;
+    grid-column: 1/-1;
+    justify-content: flex-end;
+    border-top: 1px solid var(--subtle-line);
+    padding-top: 10px;
+  }
+  .account-actions .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .platform-heading h3 {
+    font-size: 15px;
+  }
+  .platform-heading button {
+    font-size: 12px;
+    padding: 4px 0;
+  }
+  .account-activity {
+    grid-column: 2;
+  }
+}
+@container (max-width:325px) {
+  .platform-heading button {
+    width: 100%;
+    justify-content: center;
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+}
+
+/* Confirming one channel and choosing among several Pages share the same destination and action. */
+dialog:has(.profile-picker) {
+  width: min(448px, 94vw);
+}
+dialog:has(.profile-picker) .modal-head {
+  border: 0;
+  padding: 19px 20px 9px 24px;
+}
+dialog:has(.profile-picker) h2 {
+  font-size: 18px;
+  white-space: normal;
+}
+.profile-picker {
+  display: grid;
+  gap: 18px;
+  padding: 12px 24px 24px;
+}
+.picker-highlight {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.picker-portrait {
+  position: relative;
+  width: 96px;
+  margin: 13px auto 23px;
+  z-index: 0;
+}
+.picker-portrait::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -15px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--mint) 61%, transparent 62%);
+  border: 1px solid color-mix(in srgb, var(--green) 12%, transparent);
+}
+.picker-portrait .account-portrait {
+  --side: 96px;
+  outline: 3px solid var(--surface);
+  box-shadow: 0 6px 14px #042c2415;
+}
+.picker-portrait .network {
+  position: absolute;
+  right: -3px;
+  bottom: -1px;
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.picker-highlight h3 {
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+}
+.picker-highlight p {
+  margin-top: 3px;
+  font-size: 14px;
+}
+.picker-reference {
+  margin: 9px auto 0;
+}
+.picker-reference summary {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 500;
+  list-style: none;
+  padding: 2px 6px;
+}
+.picker-reference summary::-webkit-details-marker {
+  display: none;
+}
+.picker-reference summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-1px) rotate(45deg);
+}
+.picker-reference[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.picker-reference summary:hover {
+  color: var(--green);
+}
+.picker-reference code {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.picker-destination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 19px;
+  background: var(--soft);
+  color: var(--ink);
+  padding: 14px 16px;
+  border-radius: 14px;
+}
+.picker-destination > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.picker-destination > span:first-child {
+  flex-shrink: 0;
+}
+.picker-destination > span:last-child {
+  display: grid;
+  gap: 1px;
+  line-height: 1.4;
+}
+.picker-destination > svg {
+  color: var(--muted);
+}
+.picker-destination small {
+  font-size: 11px;
+  font-weight: 500;
+}
+.picker-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: 10px;
+}
+.picker-actions button {
+  min-height: 44px;
+  white-space: normal;
+  padding: 11px 9px;
+  justify-content: center;
+}
+.picker-list {
+  display: grid;
+  gap: 9px;
+  max-height: 38dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.picker-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+}
+.picker-option input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.picker-option:hover {
+  border-color: var(--highlight-line);
+}
+.picker-option:has(input:checked) {
+  background: var(--selected-bg);
+  border-color: var(--selected-line);
+}
+.picker-option:has(input:focus-visible) {
+  outline: 3px solid var(--highlight-line);
+  outline-offset: 1px;
+}
+.picker-radio {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--field-line);
+  border-radius: 50%;
+  color: transparent;
+}
+.picker-option input:checked ~ .picker-radio {
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--on-green);
+}
+@media (max-width: 420px) {
+  .profile-picker {
+    padding: 10px 16px 16px;
+    gap: 15px;
+  }
+  dialog:has(.profile-picker) .modal-head {
+    padding: 13px 14px 8px 17px;
+  }
+  .picker-portrait {
+    width: 84px;
+  }
+  .picker-portrait .account-portrait {
+    --side: 84px;
+  }
+  .picker-destination {
+    gap: 11px;
+    padding: 13px 12px;
+  }
+  .picker-actions button {
+    font-size: 13px;
+  }
+  .picker-list .account-portrait {
+    --side: 36px;
+  }
+  .picker-option {
+    padding: 10px;
+    gap: 9px;
+  }
+}
+@media (max-width: 355px) {
+  .picker-actions {
+    grid-template-columns: 1fr;
+  }
+  .picker-actions .primary {
+    grid-row: 1;
+  }
+}

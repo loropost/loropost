@@ -2,6 +2,14 @@ import { z } from "zod";
 import { Temporal } from "@js-temporal/polyfill";
 import type { Collection, Observation, SyncAccount } from "../core/analytics";
 import { accessToken } from "./tokens";
+import {
+  channelPhoto,
+  channelSnippet,
+  pagePicture,
+  photoField,
+  profileHandle,
+  thumbnail,
+} from "./profile";
 import { bearer, request, query, graph, tiktok, youtube, identifier, ProviderError } from "./http";
 type Results = Collection;
 type Entry = { id?: string; title?: string; format?: string };
@@ -51,10 +59,17 @@ async function instagramStats(account: SyncAccount, token: string) {
   const { options, add, optional, output } = collector(token);
   const path = graph("instagram", identifier.parse(account.remoteId));
   const profile = await request(
-    z.object({ followers_count: count, media_count: count }),
-    query(path, { fields: "followers_count,media_count" }),
+    z.object({
+      followers_count: count,
+      media_count: count,
+      profile_picture_url: photoField,
+      username: z.string().optional(),
+    }),
+    query(path, { fields: "followers_count,media_count,username,profile_picture_url" }),
     options,
   );
+  output.profileName = profileHandle(profile.username);
+  output.profileImage = await thumbnail("instagram", profile.profile_picture_url);
   add({}, { followers: profile.followers_count, posts: profile.media_count });
   const media = await request(
     z.object({
@@ -100,9 +115,20 @@ async function facebookStats(account: SyncAccount, token: string) {
   const { options, add, optional, output } = collector(token);
   const path = graph("facebook", identifier.parse(account.remoteId));
   const profile = await request(
-    z.object({ followers_count: count }),
-    query(path, { fields: "followers_count" }),
+    z.object({
+      followers_count: count,
+      picture: pagePicture,
+      username: z.string().nullish(),
+      name: z.string().optional(),
+    }),
+    query(path, { fields: "followers_count,name,username,picture.type(large)" }),
     options,
+  );
+  output.profileName = profile.name;
+  output.profileHandle = profileHandle(profile.username);
+  output.profileImage = await thumbnail(
+    "facebook",
+    profile.picture?.data.is_silhouette ? null : profile.picture?.data.url,
   );
   add({}, { followers: profile.followers_count });
   const summary = z.object({ summary: z.object({ total_count: count }).optional() }).optional();
@@ -165,17 +191,23 @@ async function tiktokStats(account: SyncAccount, token: string) {
       data: z.object({
         user: z.object({
           open_id: identifier,
+          display_name: z.string().optional(),
+          avatar_url: photoField,
           follower_count: count,
           likes_count: count,
           video_count: count,
         }),
       }),
     }),
-    query(tiktok("user/info"), { fields: "open_id,follower_count,likes_count,video_count" }),
+    query(tiktok("user/info"), {
+      fields: "open_id,display_name,avatar_url,follower_count,likes_count,video_count",
+    }),
     options,
   );
   const user = profile.data.user;
   if (user.open_id !== account.remoteId) throw new ProviderError("reconnect");
+  output.profileName = user.display_name;
+  output.profileImage = await thumbnail("tiktok", user.avatar_url);
   add({}, { followers: user.follower_count, likes: user.likes_count, videos: user.video_count });
   await optional(async () => {
     const result = await request(
@@ -222,7 +254,7 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
       items: z.array(
         z.object({
           id: identifier,
-          snippet: z.object({ title: z.string().min(1) }),
+          snippet: channelSnippet,
           statistics: z.object({
             subscriberCount: count,
             viewCount: count,
@@ -239,6 +271,9 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
   const channel = profile.items.find((item) => item.id === account.remoteId);
   if (!channel) throw new ProviderError("reconnect");
   output.profileName = channel.snippet.title;
+  if (channel.snippet.customUrl?.startsWith("@"))
+    output.profileHandle = profileHandle(channel.snippet.customUrl);
+  output.profileImage = await thumbnail("youtube", channelPhoto(channel.snippet));
   add(
     {},
     {

@@ -6,6 +6,7 @@ import { first, pool, closeDb } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { nonce, seal, unseal } from "../../packages/core/security";
 import { startConnection, callback, selectConnection } from "../../packages/providers/accounts";
+import sharp from "sharp";
 import { accessToken } from "../../packages/providers/tokens";
 import { live } from "../../packages/providers/live";
 import { receiveEvent } from "../../packages/providers/webhooks";
@@ -42,15 +43,24 @@ test("OAuth state is single use, encrypted refreshes serialize and disconnect re
   const start = await startConnection(actor, { brandId, network: "instagram" });
   const state = new URL(start.url).searchParams.get("state")!;
   const params = new URLSearchParams({ code: nonce(), state });
+  const photo = await sharp({ create: { width: 256, height: 256, channels: 3, background: "#124366" } })
+    .png()
+    .toBuffer();
   const routes: unknown[] = [
     { access_token: nonce() },
     { access_token: token, expires_in: 30 },
-    { user_id: "account", username: "studio" },
+    {
+      user_id: "account",
+      username: "studio",
+      profile_picture_url: "https://cdninstagram.com/test.png",
+    },
     { access_token: newToken, expires_in: 5184000 },
   ];
   let calls = 0;
   globalThis.fetch = async (input) => {
     const url = new URL(String(input));
+    if (url.hostname === "cdninstagram.com")
+      return new Response(new Uint8Array(photo), { headers: { "Content-Type": "image/png" } });
     assert(["graph.instagram.com", "api.instagram.com"].includes(url.hostname));
     calls++;
     assert(routes.length);
@@ -60,7 +70,16 @@ test("OAuth state is single use, encrypted refreshes serialize and disconnect re
   await assert.rejects(callback(actor, "instagram", params), /invalid_state/);
   assert.equal(calls, 3);
   const choices = await selectConnection(actor, { pending, brandId }, false);
-  assert.deepEqual(choices, { items: [{ id: "account", name: "@studio" }] });
+  assert.equal(choices.network, "instagram");
+  const avatar = choices.items?.[0].avatar;
+  assert.ok(avatar);
+  assert.deepEqual(choices, {
+    network: "instagram",
+    items: [{ id: "account", name: "@studio", avatar }],
+  });
+  const metadata = await sharp(Buffer.from(avatar, "base64")).metadata();
+  assert.equal(metadata.format, "webp");
+  assert.equal(metadata.width, 192);
   const { accountId } = await selectConnection(actor, { pending, brandId, identity: "account" }, true);
   await assert.rejects(
     selectConnection(actor, { pending, brandId, identity: "account" }, true),
@@ -72,6 +91,12 @@ test("OAuth state is single use, encrypted refreshes serialize and disconnect re
     [accountId],
   );
   assert(stateRow && !stateRow.credentials.includes(token));
+  assert.equal(
+    (
+      await first(pool(), "SELECT profile_image FROM social_accounts WHERE id=$1", [accountId])
+    )?.profile_image.toString("base64"),
+    avatar,
+  );
   const who = {
     network: "instagram" as const,
     grantId: stateRow.grant_id,
@@ -101,10 +126,15 @@ test("OAuth state is single use, encrypted refreshes serialize and disconnect re
     receiveEvent("instagram", body, new Headers()),
     receiveEvent("instagram", body, new Headers()),
   ]);
-  const row = await first(pool(), "SELECT state,remote_id,grant_id FROM social_accounts WHERE id=$1", [
-    accountId,
-  ]);
+  const row = await first(
+    pool(),
+    "SELECT state,remote_id,grant_id,profile_image,profile_handle,profile_image_at FROM social_accounts WHERE id=$1",
+    [accountId],
+  );
   assert.equal(row?.state, "disconnected");
+  assert.equal(row?.profile_image, null);
+  assert.equal(row?.profile_image_at, null);
+  assert.equal(row?.profile_handle, null);
   assert.notEqual(row?.remote_id, "account");
   assert.equal(row?.grant_id, null);
   await assert.rejects(accessToken(who), /reconnect/);

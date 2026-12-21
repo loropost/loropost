@@ -20,6 +20,14 @@ The checks inspect local configuration, policy acceptance, active grants and rec
 
 The server reads `DEPLOYMENT_MODE`. An unset value defaults to `self-hosted` for existing installations. Only the installation owner in an unrestricted browser session can use the guides. In `cloud` mode the owner and other users see the account connection flow for preconfigured integrations. The guide endpoint returns 404 and the dashboard skips setup checks. An invalid mode disables guide access and fails configuration validation. The flag separates onboarding flows. It does not provision a hosted service.
 
+## Identifying the right account
+
+After authorization, check the profile, platform and destination brand. Open **View account ID** to verify a single account against its provider identifier. For multiple Pages, select one before pressing **Connect account**. Connections lists each platform with its accounts. An expired authorization can be renewed on its own row. After a disconnect, use the platform's connect action again.
+
+For eligible profiles LoroPost uses the photo provided by the existing profile request. See [YouTube channel snippets](https://developers.google.com/youtube/v3/docs/channels#snippet), [TikTok user info](https://developers.tiktok.com/doc/tiktok-api-v2-get-user-info), [Instagram profiles](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user) and [Facebook Pages](https://developers.facebook.com/docs/graph-api/reference/page/). No additional permissions are requested for photos. Initials appear when a network omits its image or returns an unsupported image.
+
+The server retrieves eligible thumbnails without forwarding provider credentials, strips metadata and keeps a small WebP. The selection expires after ten minutes. The dashboard reads connected thumbnails through a session restricted to the workspace, brand and account. The worker refreshes them with profile data. Disconnect clears them immediately and stale thumbnails expire after 29 days. Apply migration 017 with the worker before updating the dashboard.
+
 ## Preparation
 
 1. Set a single `APP_URL` origin without a trailing slash. Use a private S3 bucket. Set a public HTTPS S3 endpoint for presigned PUT and GET requests and limit CORS to your web origin.

@@ -18,7 +18,15 @@ const sync = {
   syncError: text.nullable(),
 };
 const accounts = z.strictObject({
-  items: z.array(z.strictObject({ id, ...sync, behavior: text.nullable() })),
+  items: z.array(
+    z.strictObject({
+      id,
+      ...sync,
+      behavior: text.nullable(),
+      handle: text.nullish(),
+      avatarVersion: date.nullish(),
+    }),
+  ),
 });
 const accessState = z.enum(["granted", "missing", "unverified", "simulated", "unavailable"]);
 const capability = z.strictObject({

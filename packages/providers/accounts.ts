@@ -37,7 +37,16 @@ import {
   type Credentials,
   credentials,
 } from "./http";
-type Candidate = { id: string; name: string; auth: Credentials };
+import {
+  channelPhoto,
+  channelSnippet,
+  pagePicture,
+  photoField,
+  profileHandle,
+  thumbnail,
+} from "./profile";
+type Candidate = { id: string; name: string; auth: Credentials; handle?: string; avatar?: string };
+type RemoteCandidate = Candidate & { photo?: string | null };
 type Pending = {
   brandId: string;
   network: Network;
@@ -141,7 +150,11 @@ export async function startConnection(actor: Actor, input: unknown) {
   });
   return { url: url.href };
 }
-export async function redeem(provider: Network, code: string, verifier: string): Promise<Candidate[]> {
+export async function redeem(
+  provider: Network,
+  code: string,
+  verifier: string,
+): Promise<RemoteCandidate[]> {
   const { id, secret } = client(provider);
   const fields = {
     code,
@@ -175,14 +188,16 @@ export async function redeem(provider: Network, code: string, verifier: string):
             .transform((value) => String(value)),
         ]),
         username: z.string().min(1),
+        profile_picture_url: photoField,
       }),
-      query(graph("instagram", "me"), { fields: "user_id,username" }),
+      query(graph("instagram", "me"), { fields: "user_id,username,profile_picture_url" }),
       { headers: bearer(long.access_token) },
     );
     return [
       {
         id: profile.user_id,
         name: "@" + profile.username,
+        photo: profile.profile_picture_url,
         auth: credentials(
           { ...long, permissions: long.permissions ?? short.permissions ?? short.scope },
           scopes,
@@ -229,10 +244,15 @@ export async function redeem(provider: Network, code: string, verifier: string):
             name: z.string(),
             access_token: z.string(),
             tasks: z.array(z.string()),
+            picture: pagePicture,
+            username: z.string().nullish(),
           }),
         ),
       }),
-      query(graph("facebook", "me/accounts"), { fields: "id,name,access_token,tasks", limit: "100" }),
+      query(graph("facebook", "me/accounts"), {
+        fields: "id,name,username,picture.type(large),access_token,tasks",
+        limit: "100",
+      }),
       session,
     );
     return pages.data
@@ -245,6 +265,8 @@ export async function redeem(provider: Network, code: string, verifier: string):
       .map((page) => ({
         id: page.id,
         name: page.name,
+        handle: profileHandle(page.username),
+        photo: page.picture?.data.is_silhouette ? null : page.picture?.data.url,
         auth: { token: page.access_token, subject: owner.id, scopes: granted, scopesVerified: true },
       }));
   }
@@ -258,13 +280,19 @@ export async function redeem(provider: Network, code: string, verifier: string):
     ensure(auth.refresh && auth.scopes.includes(scopes[0]), "permission_denied", 403);
     const channels = await request(
       z.object({
-        items: z.array(z.object({ id: identifier, snippet: z.object({ title: z.string() }) })),
+        items: z.array(z.object({ id: identifier, snippet: channelSnippet })),
       }),
       query(youtube("channels"), { part: "snippet", mine: "true" }),
       { headers: bearer(auth.token) },
     );
     ensure(channels.items.length === 1, "choose_one_channel", 422);
-    return channels.items.map((item) => ({ id: item.id, name: item.snippet.title, auth }));
+    return channels.items.map(({ id, snippet }) => ({
+      id,
+      name: snippet.title,
+      auth,
+      photo: channelPhoto(snippet),
+      handle: snippet.customUrl?.startsWith("@") ? profileHandle(snippet.customUrl) : undefined,
+    }));
   }
   const response = await request(
     tokenResponse,
@@ -274,11 +302,39 @@ export async function redeem(provider: Network, code: string, verifier: string):
   const auth = credentials(response, scopes);
   ensure(auth.scopes.includes(scopes.at(-1)!), "permission_denied", 403);
   const profile = await request(
-    z.object({ data: z.object({ user: z.object({ open_id: identifier, display_name: z.string() }) }) }),
-    query(tiktok("user/info"), { fields: "open_id,display_name" }),
+    z.object({
+      data: z.object({
+        user: z.object({ open_id: identifier, display_name: z.string(), avatar_url: photoField }),
+      }),
+    }),
+    query(tiktok("user/info"), { fields: "open_id,display_name,avatar_url" }),
     { headers: bearer(auth.token) },
   );
-  return [{ id: profile.data.user.open_id, name: profile.data.user.display_name, auth }];
+  return [
+    {
+      id: profile.data.user.open_id,
+      name: profile.data.user.display_name,
+      photo: profile.data.user.avatar_url,
+      auth,
+    },
+  ];
+}
+
+// Convert only eligible choices, outside any database transaction. A large Page
+// list shares a time budget and no more than four simultaneous downloads.
+async function prepareChoices(provider: Network, remote: RemoteCandidate[]) {
+  const choices: Candidate[] = remote.map(({ id, name, auth, handle }) => ({ id, name, auth, handle }));
+  const deadline = Date.now() + 3200;
+  let next = 0;
+  async function prepare() {
+    while (next < remote.length && Date.now() < deadline) {
+      const index = next++;
+      const bytes = await thumbnail(provider, remote[index].photo, Math.max(1, deadline - Date.now()));
+      if (bytes) choices[index].avatar = bytes.toString("base64");
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, choices.length) }, prepare));
+  return choices;
 }
 export async function callback(actor: Actor, provider: Network, params: URLSearchParams) {
   const state = z.string().min(20).max(256).parse(params.get("state"));
@@ -288,7 +344,7 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
   });
   ensure(pending.network === provider, "invalid_state", 400);
   const code = z.string().min(1).max(8192).parse(params.get("code"));
-  const candidates = await redeem(provider, code, pending.verifier!);
+  const candidates = await prepareChoices(provider, await redeem(provider, code, pending.verifier!));
   ensure(candidates.length > 0, "no_accounts", 403);
   const key = nonce();
   await storeFlow(actor, "selection", key, { ...pending, verifier: undefined, candidates });
@@ -309,7 +365,15 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     ensure(context.brandId === brandId && context.candidates, "invalid_state", 400);
     ensure(!brand.simulated, "invalid_brand", 400);
     if (!confirm)
-      return { items: context.candidates.map((item) => ({ id: item.id, name: item.name })) };
+      return {
+        network: context.network,
+        items: context.candidates.map(({ id, name, handle, avatar }) => ({
+          id,
+          name,
+          ...(handle && { handle }),
+          ...(avatar && { avatar }),
+        })),
+      };
     const chosen = context.candidates.find((item) => item.id === identity);
     ensure(chosen);
     const provider = context.network;
@@ -343,9 +407,21 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     ]);
     const row = await first(
       db,
-      `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at) VALUES($1,$2,$3,$4,$5,$6,now())
- ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,state='active',next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL WHERE social_accounts.brand_id=excluded.brand_id RETURNING id`,
-      [actor.workspaceId, brandId, grantId, provider, chosen.id, chosen.name.slice(0, 128)],
+      `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at,profile_handle,profile_image,profile_image_at)
+ VALUES($1,$2,$3,$4,$5,$6,now(),$7,$8,CASE WHEN $8::bytea IS NOT NULL THEN now() END)
+ ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,state='active',next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL,
+ profile_handle=excluded.profile_handle,profile_image=excluded.profile_image,profile_image_at=excluded.profile_image_at
+ WHERE social_accounts.brand_id=excluded.brand_id RETURNING id`,
+      [
+        actor.workspaceId,
+        brandId,
+        grantId,
+        provider,
+        chosen.id,
+        chosen.name.slice(0, 128),
+        chosen.handle ?? null,
+        chosen.avatar ? Buffer.from(chosen.avatar, "base64") : null,
+      ],
     );
     ensure(row, "account_already_connected", 409);
     await audit(db, actor, "connect_" + provider, row.id);

@@ -30,7 +30,17 @@ export async function testDatabase() {
   let created = false;
   const close = async () => {
     try {
-      if (created) await admin.query("DROP DATABASE " + name + " WITH (FORCE)");
+      if (created) {
+        // The pool can finish closing before Postgres has released its last socket.
+        // Let those sessions drain before forcing cleanup of a stuck test.
+        const drop = "DROP DATABASE " + name;
+        try {
+          await admin.query(drop);
+        } catch (error) {
+          if (!(error instanceof pg.DatabaseError) || error.code !== "55006") throw error;
+          await admin.query(drop + " WITH (FORCE)");
+        }
+      }
     } finally {
       await admin.end();
     }

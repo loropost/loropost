@@ -307,6 +307,8 @@ export type Brand = { id: string; name: string; timezone: string; simulated: boo
 export type Account = {
   id: string;
   name: string;
+  handle?: string | null;
+  avatarVersion?: string | null;
   network: Network;
   state: string;
   behavior?: string;

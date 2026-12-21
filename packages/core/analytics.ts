@@ -27,6 +27,8 @@ export type Collection = {
   samples: Observation[];
   warning?: string;
   profileName?: string;
+  profileHandle?: string;
+  profileImage?: Buffer | null;
   checkedVideos?: { available: string[]; missing: string[] };
 };
 export type Collect = (account: SyncAccount, posts: string[]) => Promise<Collection>;
@@ -65,12 +67,6 @@ async function postsToCheck(account: SyncAccount): Promise<string[]> {
 }
 
 async function confirmYouTube(db: Db, account: SyncAccount, report: Collection) {
-  if (report.profileName) {
-    await db.query(
-      "UPDATE social_accounts SET name=$2,profile_checked_at=clock_timestamp() WHERE id=$1",
-      [account.id, report.profileName.slice(0, 128)],
-    );
-  }
   const checked = report.checkedVideos;
   if (!checked) return;
   if (checked.available.length)
@@ -119,8 +115,25 @@ export async function syncOne(collect?: Collect) {
         ))
       )
         return;
-      if (account.network === "youtube" && !account.simulated)
-        await confirmYouTube(db, account, report);
+      if (!account.simulated) {
+        // The lease above prevents late profile responses undoing a disconnect.
+        if (report.profileName || report.profileImage !== undefined) {
+          await db.query(
+            `UPDATE social_accounts SET name=coalesce($2,name),profile_handle=$3,profile_checked_at=clock_timestamp(),
+              profile_image=CASE WHEN $4 THEN $5::bytea ELSE profile_image END,
+              profile_image_at=CASE WHEN NOT $4 THEN profile_image_at WHEN $5::bytea IS NOT NULL THEN clock_timestamp() END
+             WHERE id=$1`,
+            [
+              account.id,
+              report.profileName?.trim().slice(0, 128) || null,
+              report.profileHandle ?? null,
+              report.profileImage !== undefined,
+              report.profileImage ?? null,
+            ],
+          );
+        }
+        if (account.network === "youtube") await confirmYouTube(db, account, report);
+      }
       await saveMetrics(db, account, samples);
       await db.query(
         `UPDATE social_accounts SET last_synced_at=now(),sync_error=$2,next_sync_at=least(next_sync_at,now()+interval '6 hours'),

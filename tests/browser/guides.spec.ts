@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import sharp from "sharp";
+import { postcards } from "../../packages/core/postcards";
 import { root, secret, standalone } from "./standalone";
 
 const guides = "/api/connect/guides";
@@ -277,6 +279,150 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
       expect(await result.text()).not.toContain("LIVE_PROVIDERS");
     }
     expect((await app.db.query("SELECT 1 FROM provider_guide_progress")).rowCount).toBe(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("profile previews distinguish channels and group private thumbnails by platform", async ({
+  page,
+}) => {
+  const app = await standalone(false, false, { localYouTube: true });
+  const failures: string[] = [];
+  page.on("pageerror", (error) => failures.push(error.name));
+  try {
+    await begin(page, app.setupCode, false, true);
+    const { id: brandId, workspace_id: workspaceId } = (
+      await app.db.query("SELECT id,workspace_id FROM brands")
+    ).rows[0];
+    const photos = await Promise.all(
+      (await postcards()).slice(0, 3).map((image) => sharp(image).resize(192).webp().toBuffer()),
+    );
+    const sample = {
+      name: "Palm Atlas",
+      id: "channel_A",
+      handle: "@palmatlas",
+      avatar: photos[0].toString("base64"),
+    };
+    const confirmation: string[] = [];
+    const pending = secret();
+    const route = "/?pending=" + pending + "#connections";
+    let response: {
+      network: string;
+      items: { name: string; id: string; handle?: string; avatar?: string }[];
+    } = { network: "youtube", items: [sample] };
+    await page.route("**/api/connect/choices", async (route) => route.fulfill({ json: response }));
+    await page.route("**/api/connect/confirm", async (route) => {
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({ pending, brandId, identity: body.identity });
+      confirmation.push(body.identity);
+      await route.fulfill({ json: { accountId: randomUUID() } });
+    });
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Conexiones", exact: true })).toBeVisible();
+    await page.goto(route);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Confirmar conexión");
+    await expect(dialog.getByText(sample.handle)).toBeVisible();
+    const photo = dialog.locator(".picker-portrait img");
+    await expect(photo).toBeVisible();
+    await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(192);
+    await expect(dialog.getByText(sample.id)).toBeHidden();
+    await expect(dialog.locator(".picker-destination")).toContainText("Palm Atlas");
+    await capture(page, "profile-picker");
+    await page.setViewportSize({ width: 320, height: 680 });
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await dialog.getByText("Ver identificador").click();
+    await expect(dialog.getByText(sample.id)).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancelar" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(confirmation).toEqual([]);
+    await page.goto(route);
+    await dialog.getByRole("button", { name: "Conectar canal" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(confirmation).toEqual(["channel_A"]);
+    const viewers = [
+      ["youtube", "Palm Atlas", "@palmatlas"],
+      ["youtube", "Palm Atlas Films", "@palmatlasfilms"],
+      ["instagram", "@sunsetstudio", null],
+      ["facebook", "Ocean Avenue", null],
+    ];
+    for (const [index, [network, name, handle]] of viewers.entries()) {
+      await app.db.query(
+        `WITH added AS (
+      INSERT INTO oauth_grants(workspace_id,brand_id,provider,identity,credentials,scopes)
+        VALUES($1,$2,$3,$4,'fixture','{}') RETURNING id)
+        INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_handle,profile_image,profile_image_at,profile_checked_at,last_synced_at,next_sync_at)
+        SELECT $1,$2,id,$3,$4,$5,$6,$7,CASE WHEN $7::bytea IS NOT NULL THEN now() END,now(),now(),now()+interval '1 day' FROM added`,
+        [workspaceId, brandId, network, "profile" + index, name, handle, photos[index] ?? null],
+      );
+    }
+    await page.setViewportSize({ width: 1440, height: 1040 });
+    await page.reload();
+    const groups = page.locator(".platform-group");
+    await expect(groups).toHaveCount(3);
+    const youtube = page.getByRole("region", { name: "YouTube", exact: true });
+    await expect(youtube.locator(".connection-row")).toHaveCount(2);
+    await expect(youtube).toContainText("@palmatlasfilms");
+    await expect(
+      page.getByRole("region", { name: "Facebook", exact: true }).locator(".account-portrait"),
+    ).toHaveText("OA");
+    const avatar = youtube.locator(".account-portrait img").first();
+    await avatar.scrollIntoViewIfNeeded();
+    await expect.poll(() => avatar.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(192);
+    const src = await avatar.getAttribute("src");
+    expect(src).toMatch(/^\/api\/connect\/avatar\?/);
+    const url = new URL(src!, root);
+    const stored = await page.request.get(url.href);
+    expect(stored.status()).toBe(200);
+    expect(stored.headers()["content-type"]).toBe("image/webp");
+    expect(stored.headers()["cache-control"]).toContain("no-store");
+    expect((await fetch(url)).status).toBe(401);
+    const other = await page.request.post(root + "/api/v1/create_brand", {
+      headers: origin,
+      data: { name: "Other", requestId: randomUUID(), timezone: "UTC", simulated: false },
+    });
+    const wrongBrand = new URL(url);
+    wrongBrand.searchParams.set("brandId", (await other.json()).id);
+    expect((await page.request.get(wrongBrand.href)).status()).toBe(404);
+    await capture(page, "profile-groups");
+    await page.getByRole("switch", { name: "Modo oscuro" }).click();
+    for (const width of [768, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(groups).toHaveCount(3);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(
+        await groups.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+      ).toBe(true);
+      if (width === 390) await capture(page, "profile-groups-mobile");
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    response = {
+      network: "facebook",
+      items: Array.from({ length: 7 }, (_, i) => ({
+        id: "page_" + i,
+        name: "Ocean Avenue " + i,
+        avatar: photos[i]?.toString("base64"),
+      })),
+    };
+    await page.goto(route);
+    const connect = dialog.getByRole("button", { name: "Conectar cuenta" });
+    await expect(connect).toBeDisabled();
+    await dialog.getByRole("radio").first().check();
+    await expect(connect).toBeEnabled();
+    await capture(page, "profile-pages");
+    await dialog.getByRole("searchbox").fill("Avenue 2");
+    await expect(connect).toBeDisabled();
+    await dialog.getByRole("radio").check();
+    await connect.click();
+    await expect(dialog).toHaveCount(0);
+    expect(confirmation).toEqual(["channel_A", "page_2"]);
+    await app.db.query(
+      "UPDATE social_accounts SET profile_image_at=now()-interval '30 days' WHERE id=$1",
+      [url.searchParams.get("accountId")],
+    );
+    expect((await page.request.get(url.href)).status()).toBe(404);
+    expect(failures).toEqual([]);
   } finally {
     await app.close();
   }

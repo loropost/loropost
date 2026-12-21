@@ -7,6 +7,12 @@ export async function accountList(db: Db, actor: Actor, brandId: string) {
   return (
     await db.query(
       `SELECT id,name,network,state,behavior,last_synced_at AS "lastSyncedAt",sync_error AS "syncError"
+ ${
+   actor.kind === "session"
+     ? `, CASE WHEN state<>'disconnected' AND profile_checked_at>now()-interval '29 days' THEN profile_handle END AS handle,
+   CASE WHEN state<>'disconnected' AND profile_image_at>now()-interval '29 days' THEN profile_image_at END AS "avatarVersion"`
+     : ""
+ }
  FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND ($3::uuid[] IS NULL OR id=ANY($3)) ORDER BY created_at,id`,
       [actor.workspaceId, brandId, actor.accountIds],
     )

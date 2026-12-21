@@ -145,7 +145,7 @@ export async function disconnect(db: Db, id: string, external = false) {
   }
   const tombstone = "disconnected-" + nonce();
   await db.query(
-    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL,profile_checked_at=NULL,sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1",
+    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL,profile_checked_at=NULL,profile_handle=NULL,profile_image=NULL,profile_image_at=NULL,sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1",
     [id, tombstone],
   );
   await db.query("DELETE FROM metric_samples WHERE account_id=$1", [id]);
@@ -172,6 +172,10 @@ export async function retryRevocation() {
   return true;
 }
 export async function expireProviderData() {
+  await pool().query(`UPDATE social_accounts SET profile_image=NULL,profile_image_at=NULL
+    WHERE profile_image_at < now()-interval '29 days'`);
+  await pool().query(`UPDATE social_accounts SET profile_handle=NULL WHERE profile_handle IS NOT NULL
+    AND profile_checked_at < now()-interval '29 days'`);
   // Never retain unrefreshed YouTube observations past the local retention window.
   await pool().query(
     `DELETE FROM metric_samples WHERE source='youtube' AND collected_at<now()-interval '29 days'`,

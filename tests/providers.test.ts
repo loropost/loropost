@@ -298,7 +298,7 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
       items: [
         {
           id: "mine",
-          snippet: { title: "Official channel" },
+          snippet: { title: "Official channel", customUrl: "@official-channel" },
           statistics: { subscriberCount: "500", hiddenSubscriberCount: true, viewCount: "501" },
           contentDetails: { relatedPlaylists: { uploads: "list" } },
         },
@@ -319,6 +319,7 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
   ]);
   const result = await collectNetwork(account, token, ["clip"]);
   assert.equal(result.profileName, "Official channel");
+  assert.equal(result.profileHandle, "@official-channel");
   assert.deepEqual(result.checkedVideos, { available: ["clip"], missing: [] });
   assert(!result.samples.some((row) => row.metric === "subscribers" || row.remoteId === "other"));
   assert(result.samples.some((row) => row.remoteId === "clip" && row.value === 0));
@@ -331,4 +332,47 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
   const ig = await collectNetwork({ ...account, network: "instagram" }, token, []);
   assert(ig.samples.some((row) => row.metric === "likes" && row.value === 0));
   assert(!ig.samples.some((row) => row.metric === "reach"));
+});
+
+test("profile photos are bounded, re-encoded and fetched without account credentials", async () => {
+  const { thumbnail, profileHandle, photoUrl } = await import("../packages/providers/profile");
+  const { default: sharp } = await import("sharp");
+  const address = "https://yt3.ggpht.com/fixture";
+  const image = await sharp({ create: { width: 220, height: 260, channels: 3, background: "#6cd8de" } })
+    .withMetadata()
+    .jpeg()
+    .toBuffer();
+  const calls = mock([
+    new Response(new Uint8Array(image), { headers: { "Content-Type": "image/jpeg" } }),
+    new Response("redirect", { status: 302, headers: { location: "https://example.invalid" } }),
+    new Response("<svg/>", { headers: { "Content-Type": "image/png" } }),
+    new Response(new Uint8Array(525000), { headers: { "Content-Type": "image/png" } }),
+  ]);
+  assert.equal(profileHandle("@loro-studio"), "@loro-studio");
+  assert.equal(profileHandle("a/b"), undefined);
+  assert.ok(photoUrl("tiktok", "https://p19-sign.tiktokcdn-us.com/image"));
+  assert.ok(photoUrl("facebook", "https://scontent.xx.fbcdn.net/sample"));
+  for (const url of [
+    "https://example.invalid/x",
+    "https://yt3.ggpht.com.invalid/x",
+    "http://yt3.ggpht.com/x",
+    address + "?access_token=x",
+    "https://a@yt3.ggpht.com/x",
+    "https://yt3.ggpht.com:8080/x",
+  ])
+    assert.equal(await thumbnail("youtube", url), null);
+  const bytes = await thumbnail("youtube", address);
+  assert.ok(bytes && bytes.length <= 24576);
+  const meta = await sharp(bytes).metadata();
+  assert.equal(meta.format, "webp");
+  assert.equal(meta.exif, undefined);
+  assert.equal(meta.height, 192);
+  assert.equal(meta.width, 192);
+  for (let i = 0; i < 3; i++) assert.equal(await thumbnail("youtube", address), undefined);
+  assert.equal(calls.length, 4);
+  for (const { options } of calls) {
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "manual");
+    assert.equal(new Headers(options.headers).has("authorization"), false);
+  }
 });

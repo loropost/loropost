@@ -689,14 +689,6 @@
   align-items: flex-start;
   gap: 15px;
 }
-.connection-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 17px 22px;
-  border-top: 1px solid var(--line);
-}
 .account-permissions {
   margin-top: 5px;
 }
@@ -706,9 +698,6 @@
 .account-permissions button {
   text-align: left;
   overflow-wrap: anywhere;
-}
-.connection-row .grow {
-  min-width: 120px;
 }
 .factor-qr {
   max-width: 100%;
@@ -927,10 +916,6 @@ details .secret {
   .segmented button {
     padding: 8px 9px;
     font-size: 12px;
-  }
-  .connection-row {
-    padding: 14px;
-    gap: 12px;
   }
   .media-grid {
     grid-template-columns: repeat(2, 1fr);
