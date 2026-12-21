@@ -18,6 +18,11 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - Operator telemetry, original-media budgets, content export, deletion ledger, encrypted local snapshots and quarantined restoration.
 - Docker Compose startup, two Railway service definitions, isolated integration and browser tests and reproducible load checks.
 
+### Reliability and security
+
+- Recheck the approved time before continuing an upload or publishing a prepared container. A late restart can still collect a receipt.
+- Keep sign-in and setup disabled until the page can handle the credentials. Require the exact policy selection before enabling submission and use POST for all HTML forms.
+
 ### Installation fixes
 
 - A clean Compose build now exports the worker image once. The migration service uses that same local image.

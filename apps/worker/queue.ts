@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { deliveryWindowMs } from "../../packages/core/runtime";
 import { pool, first, transaction } from "../../packages/db/index";
-import { demoEnabled, liveNetworks, ensure, unseal, seal } from "../../packages/core/security";
+import {
+  AppError,
+  demoEnabled,
+  liveNetworks,
+  ensure,
+  unseal,
+  seal,
+} from "../../packages/core/security";
 import { simulated } from "../../packages/providers/simulated";
 import type { Checkpoint, Receipt, Publisher } from "../../packages/providers/contract";
 import type { Delivery } from "../../packages/providers/delivery";
@@ -51,9 +58,11 @@ async function claim(options: Options) {
     const enabled = row.simulated
       ? demoEnabled()
       : liveNetworks().includes(row.network) && !!options.live;
-    const late =
-      operation === "send" &&
-      (!row.requestedAt || now.getTime() - row.requestedAt.getTime() > maxDelay);
+    const expired = (time: number, windowMs: number) =>
+      !row.requestedAt ||
+      time - row.requestedAt.getTime() > windowMs ||
+      (row.nativeAt != null && time >= row.nativeAt.getTime());
+    const late = operation === "send" && expired(now.getTime(), maxDelay);
     if (!row.approved || !enabled || late) {
       const reason = !row.approved ? "approval_revoked" : !enabled ? "provider_disabled" : "too_late";
       await db.query(
@@ -100,10 +109,10 @@ async function claim(options: Options) {
         ensure(saved.rowCount, "lease_lost", 409);
         task.checkpoint = checkpoint;
       },
-      async check() {
+      async check(intent = "write") {
+        const windowMs = deliveryWindowMs();
         ensure(
-          deliveryWindowMs() !== null &&
-            (row.simulated ? demoEnabled() : liveNetworks().includes(row.network)),
+          windowMs !== null && (row.simulated ? demoEnabled() : liveNetworks().includes(row.network)),
           "provider_disabled",
           409,
         );
@@ -121,6 +130,9 @@ async function claim(options: Options) {
           "lease_lost",
           409,
         );
+        // A provider can finish preparing media long after the worker's first claim.
+        if (intent === "write")
+          ensure(!expired(options.now?.valueOf() ?? Date.now(), windowMs), "too_late", 409);
       },
     };
     return task;
@@ -209,14 +221,17 @@ export async function deliverOne(options: Options = {}) {
   try {
     let result: Receipt;
     try {
-      await task.check();
+      await task.check(task.operation === "send" ? "write" : "read");
       result =
         task.operation === "reconcile" ? await publisher.reconcile(task) : await publisher.send(task);
-    } catch {
+    } catch (error) {
+      if (error instanceof AppError && error.code === "too_late")
+        result = { state: "action_required", reason: "too_late" };
       // After a lost reply only a read-only reconciliation may succeed.
-      result = await publisher
-        .reconcile(task)
-        .catch(() => ({ state: "uncertain" as const, reason: "no_receipt" }));
+      else
+        result = await publisher
+          .reconcile(task)
+          .catch(() => ({ state: "uncertain" as const, reason: "no_receipt" }));
     }
     await finish(task, result, options.now ?? new Date());
     return true;

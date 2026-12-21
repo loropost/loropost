@@ -19,6 +19,10 @@ export const messages = {
   signOut: ["Sign out", "Cerrar sesión"],
   welcome: ["Welcome back", "Te damos la bienvenida"],
   setup: ["Create your workspace", "Crea tu espacio"],
+  scriptsRequired: [
+    "Enable JavaScript to sign in securely.",
+    "Activa JavaScript para acceder de forma segura.",
+  ],
   setupText: [
     "Use the one-time setup code from your installation.",
     "Usa el código de un solo uso de tu instalación.",

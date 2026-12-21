@@ -8,7 +8,10 @@ const Policies = createContext<OperatorPolicy | null>(null);
 export function PolicyProvider({ policy, children }: { policy: OperatorPolicy; children: ReactNode }) {
   return <Policies.Provider value={policy}>{children}</Policies.Provider>;
 }
-export function PolicyLinks({ t, signIn = false }: { t: Translator; signIn?: boolean }) {
+export const useOperatorPolicy = () => useContext(Policies);
+
+type Consent = { accepted?: string; change: (value: string | undefined) => void };
+export function PolicyLinks({ t, consent }: { t: Translator; consent?: Consent }) {
   const policy = useContext(Policies);
   if (!policy) return null;
   const { privacy, terms, deletion, youtube, fingerprint } = policy;
@@ -46,13 +49,20 @@ export function PolicyLinks({ t, signIn = false }: { t: Translator; signIn?: boo
           </>
         )}
       </div>
-      {signIn && fingerprint && (
+      {consent && fingerprint && (
         <label className="check">
-          <input type="checkbox" required name="acceptedPolicy" value={fingerprint} />
+          <input
+            type="checkbox"
+            required
+            name="acceptedPolicy"
+            value={fingerprint}
+            checked={consent.accepted === fingerprint}
+            onChange={(event) => consent.change(event.currentTarget.checked ? fingerprint : undefined)}
+          />
           {t("acceptPolicy")}
         </label>
       )}
-      {!signIn && youtube && !fingerprint && (
+      {!consent && youtube && !fingerprint && (
         <small className="warning">{t("operator_policies_required")}</small>
       )}
     </div>

@@ -1,6 +1,6 @@
 # Implementation and verification
 
-Development preview, checked 2026-12-21. The results below cover [application revision 4cfc941](https://github.com/loropost/loropost/commit/4cfc9410b02a2727858dfbac92ff9da089718ca9) with isolated data. Real social accounts were never used in these checks.
+Development preview, checked 2026-12-21. The following checks use isolated data and include the resumed-delivery deadline and setup form changes in this revision. Real social accounts were never used in these checks.
 
 ## Local verification
 
@@ -8,7 +8,7 @@ Development preview, checked 2026-12-21. The results below cover [application re
 | --- | --- |
 | Locked install, TypeScript, formatting, generated OpenAPI and license notices | Passed |
 | Configuration, connector, time zone, security and SDK unit tests | 23 passed |
-| PostgreSQL and S3 integration suite | 29 passed |
+| PostgreSQL and S3 integration suite | 30 passed |
 | Browser scenarios against the production build | 6 passed |
 | Same six scenarios against the Compose images | 6 passed |
 | Same six scenarios against both Railway Dockerfiles on local Docker | 6 passed |
@@ -18,24 +18,24 @@ Development preview, checked 2026-12-21. The results below cover [application re
 
 A separate installation from a fresh public checkout exposed a duplicate image export when both the migrator and worker were building the same tag. The corrected Compose configuration builds the worker image once. With fresh image names, credentials, volumes and isolated ports, startup, simulated scheduling and a complete stop and restart passed. Replaying a two-destination schedule produced one calendar record, two distinct receipts and two accepted sends after the restart.
 
-The browser runs repeat the same six scenarios. They cover owner setup, two-step authentication, recovery codes, browser revocation, operator consent, mobile editing and upload safety, a repeated local time, bulk review, CSV import, analytics export, brand switches, the independent SDK and MCP access. The mobile composer test uses simulated destinations. It checks account-specific text and time handling. It does not certify real provider format acceptance.
+The browser runs repeat the same six scenarios. The policy test also verifies that credentials remain disabled before scripts load, the form uses POST and withdrawing consent disables submission. Five consecutive local runs of this scenario passed on the optimized server. They cover owner setup, two-step authentication, recovery codes, browser revocation, operator consent, mobile editing and upload safety, a repeated local time, bulk review, CSV import, analytics export, brand switches, the independent SDK and MCP access. The mobile composer test uses simulated destinations. It checks account-specific text and time handling. It does not certify real provider format acceptance.
 
 The MCP scenario uploads a short video, creates and schedules a draft, restarts the worker, then observes one confirmed delivery and one simulated failure. Retrying just the failed account produces two receipts from two accepted sends. The successful account has one attempt and the second has two. Another read-only client cannot issue the publish operation. The server rejects a reused OAuth code.
 
-The integration suite covers concurrent work, interrupted replies, target-level revocation, provider cooldowns, stale revisions, media immutability, encryption-key rotation, restoration with later erasures and scope isolation. See the [release checks](acceptance.md).
+The integration suite covers concurrent work, interrupted replies, target-level revocation, provider cooldowns, stale revisions, media immutability, encryption-key rotation, restoration with later erasures and scope isolation. An Instagram simulation checks a delayed container after two hours and stops before requesting publication. A separate Facebook simulation confirms a previously submitted post after the same delay. See the [release checks](acceptance.md).
 
 ## Local load samples
 
-Two independent Node processes ran four consumers each against PostgreSQL in Docker. A burst of 250 posts to four simulated destinations yielded 502 and 498 claims. The run produced **1,000 confirmed targets, 1,000 receipts and zero duplicate sends**. Median delay to first attempt was 1.11 seconds, p95 was 1.71 seconds and the maximum was 1.77 seconds. Provider throughput and processing delay are outside this test.
+Two independent Node processes ran four consumers each against PostgreSQL in Docker. A burst of 250 posts to four simulated destinations yielded 501 and 499 claims. The run produced **1,000 confirmed targets, 1,000 receipts and zero duplicate sends**. Median delay to first attempt was 1.21 seconds, p95 was 1.87 seconds and the maximum was 1.92 seconds. Provider throughput and processing delay are outside this test.
 
-A separate loopback HTTP run used 2,000 historical posts, 8,000 targets, four concurrent clients and 160 authenticated requests. Each route was warmed once. Overall throughput in this run was 356 requests per second.
+A separate loopback HTTP run used 2,000 historical posts, 8,000 targets, four concurrent clients and 160 authenticated requests. Each route was warmed once. Overall throughput in this run was 419 requests per second.
 
 | Operation | Requests | Median | p95 |
 | --- | ---: | ---: | ---: |
-| `get_overview` | 40 | 12.02 ms | 22.05 ms |
-| `get_calendar` | 40 | 8.94 ms | 17.22 ms |
-| `get_analytics` | 40 | 8.85 ms | 18.76 ms |
-| `get_top_posts` | 40 | 7.72 ms | 20.59 ms |
+| `get_overview` | 40 | 10.33 ms | 14.25 ms |
+| `get_calendar` | 40 | 8.51 ms | 12.37 ms |
+| `get_analytics` | 40 | 8.44 ms | 13.70 ms |
+| `get_top_posts` | 40 | 7.57 ms | 13.13 ms |
 
 Host Node.js was 26.12.1 with pnpm 11.25.0, Docker 28.5.1 and Compose 2.40.3. Packaged services use Node.js 24. Load, storage, network and host resources vary. These numbers describe individual local runs. They do not predict hosted performance or guarantee exactly-once behavior on third-party APIs.
 

@@ -154,6 +154,7 @@ export function FactorPanel({ state }: { state: ReturnType<typeof useFactorStatu
             </div>
           ) : (
             <form
+              method="post"
               key={step}
               className="modal-body flow"
               onSubmit={(event) => {

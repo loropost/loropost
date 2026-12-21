@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AppError } from "../core/security";
 import type { Checkpoint, Receipt } from "./contract";
 import type { Delivery } from "./delivery";
 import { identifier, query, graph, bearer, request, form, graphVersion, ProviderError } from "./http";
@@ -186,6 +187,7 @@ export async function facebook(task: Delivery, token: string, recover = false): 
     form({ upload_phase: "start" }, token),
   );
   const id = start.video_id;
+  await task.check();
   await request(done, `https://rupload.facebook.com/video-upload/${graphVersion()}/${id}`, {
     method: "POST",
     headers: { Authorization: "OAuth " + token, file_url: videoUrl },
@@ -211,6 +213,8 @@ export async function facebook(task: Delivery, token: string, recover = false): 
   return waiting(checkpoint, 15);
 }
 export function providerFailure(error: unknown, task: Delivery): Receipt {
+  if (error instanceof AppError && error.code === "too_late")
+    return { state: "action_required", reason: "too_late" };
   if (error instanceof ProviderError) {
     const code = error.kind;
     if (code === "reconnect") return { state: "reconnect", reason: code };

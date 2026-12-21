@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Check, FlaskConical, Radio, Eye, EyeOff } from "lucide-react";
 import {
   Logo,
@@ -13,7 +13,7 @@ import {
   type Language,
   type Translator,
 } from "./common";
-import { PolicyLinks } from "./policy";
+import { PolicyLinks, useOperatorPolicy } from "./policy";
 import type { Brand } from "@loro/contracts/index";
 export function SignIn({
   t,
@@ -29,12 +29,17 @@ export function SignIn({
   source: string;
 }) {
   const [needsFactor, setNeedsFactor] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [accepted, setAccepted] = useState<string>();
+  const fingerprint = useOperatorPolicy()?.fingerprint;
+  useEffect(() => setReady(true), []);
+  const canSubmit = ready && (!fingerprint || accepted === fingerprint);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [shown, setShown] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !canSubmit) return;
     setError("");
     setBusy(true);
     try {
@@ -59,82 +64,87 @@ export function SignIn({
           <Logo />
           <LanguageSwitch language={language} change={change} />
         </header>
-        <form onSubmit={submit} className="flow">
-          <div>
-            <h1>{t(setup ? "setup" : "welcome")}</h1>
-            <p>{t(setup ? "setupText" : "loginText")}</p>
-          </div>
-          <Group label={t("email")}>
-            <input
-              type="email"
-              name="email"
-              autoComplete="email"
-              required
-              maxLength={254}
-              placeholder="you@studio.com"
-            />
-          </Group>
-          <Group label={t("password")}>
-            <span className="password">
+        <form method="post" action="/api/session" onSubmit={submit}>
+          <noscript>
+            <p className="warning">{t("scriptsRequired")}</p>
+          </noscript>
+          <fieldset className="flow" disabled={!ready}>
+            <div>
+              <h1>{t(setup ? "setup" : "welcome")}</h1>
+              <p>{t(setup ? "setupText" : "loginText")}</p>
+            </div>
+            <Group label={t("email")}>
               <input
-                name="password"
-                type={shown ? "text" : "password"}
-                minLength={12}
-                maxLength={256}
-                placeholder={t("minPassword")}
+                type="email"
+                name="email"
+                autoComplete="email"
                 required
-                autoComplete={setup ? "new-password" : "current-password"}
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setShown(!shown)}
-                aria-label={t("password")}
-                aria-pressed={shown}
-              >
-                {shown ? <EyeOff size={17} /> : <Eye size={17} />}
-              </button>
-            </span>
-          </Group>
-          {needsFactor && !setup && (
-            <>
-              <p>{t("factorOnHint")}</p>
-              <Group label={t("factorCode")}>
-                <input
-                  name="factor"
-                  required
-                  autoFocus
-                  autoComplete="one-time-code"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  minLength={6}
-                  maxLength={64}
-                />
-              </Group>
-            </>
-          )}
-          {setup && (
-            <Group label={t("code")}>
-              <input
-                name="code"
-                type="password"
-                autoComplete="off"
-                maxLength={256}
-                required
-                placeholder=".local/setup-code"
+                maxLength={254}
+                placeholder="you@studio.com"
               />
             </Group>
-          )}
-          <PolicyLinks t={t} signIn />
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
-          <button type="submit" className="primary big" disabled={busy}>
-            {t(setup ? "create" : "signIn")}
-            {busy ? <Spinner /> : <ArrowRight size={18} />}
-          </button>
+            <Group label={t("password")}>
+              <span className="password">
+                <input
+                  name="password"
+                  type={shown ? "text" : "password"}
+                  minLength={12}
+                  maxLength={256}
+                  placeholder={t("minPassword")}
+                  required
+                  autoComplete={setup ? "new-password" : "current-password"}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setShown(!shown)}
+                  aria-label={t("password")}
+                  aria-pressed={shown}
+                >
+                  {shown ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </span>
+            </Group>
+            {needsFactor && !setup && (
+              <>
+                <p>{t("factorOnHint")}</p>
+                <Group label={t("factorCode")}>
+                  <input
+                    name="factor"
+                    required
+                    autoFocus
+                    autoComplete="one-time-code"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    minLength={6}
+                    maxLength={64}
+                  />
+                </Group>
+              </>
+            )}
+            {setup && (
+              <Group label={t("code")}>
+                <input
+                  name="code"
+                  type="password"
+                  autoComplete="off"
+                  maxLength={256}
+                  required
+                  placeholder=".local/setup-code"
+                />
+              </Group>
+            )}
+            <PolicyLinks t={t} consent={{ accepted, change: setAccepted }} />
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="primary big" disabled={!canSubmit || busy}>
+              {t(setup ? "create" : "signIn")}
+              {busy ? <Spinner /> : <ArrowRight size={18} />}
+            </button>
+          </fieldset>
         </form>
         <footer>
           <a href={source} rel="noreferrer" target="_blank">
@@ -191,7 +201,7 @@ export function BrandForm({
     }
   }
   return (
-    <form className="flow" onSubmit={submit}>
+    <form method="post" className="flow" onSubmit={submit}>
       <p>{t("setupBody")}</p>
       <Group label={t("brandName")}>
         <input required name="name" maxLength={70} placeholder="Senda Studio" />

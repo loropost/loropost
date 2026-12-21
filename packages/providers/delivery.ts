@@ -25,5 +25,6 @@ export type Delivery = {
   content: Content;
   media: DeliveryMedia[];
   save: (checkpoint: Checkpoint) => Promise<void>;
-  check: () => Promise<void>;
+  // A poll can lead to another upload or a final publish. Only receipt lookups are read-only.
+  check: (intent?: "read" | "write") => Promise<void>;
 };

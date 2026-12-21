@@ -219,6 +219,7 @@ export function Connections() {
           close={() => setAdding(undefined)}
         >
           <form
+            method="post"
             className="modal-body flow"
             onSubmit={(event) => {
               event.preventDefault();

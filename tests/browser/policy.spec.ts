@@ -3,6 +3,7 @@ import { root, secret, standalone } from "./standalone";
 
 test("the configured operator pages require an explicit acceptance of the current text", async ({
   page,
+  browser,
 }) => {
   const app = await standalone(true);
   try {
@@ -19,6 +20,21 @@ test("the configured operator pages require an explicit acceptance of the curren
       });
       expect(response.status()).toBe(422);
       expect((await response.json()).error).toBe("policy_consent_required");
+    }
+    const staticPage = await browser.newPage({ javaScriptEnabled: false, locale: "en-GB" });
+    try {
+      await staticPage.goto(root);
+      const form = staticPage.locator("form");
+      await expect(form).toHaveAttribute("method", "post");
+      await expect(form).toHaveAttribute("action", "/api/session");
+      await expect(form.locator("input[name=password]")).toBeDisabled();
+      await expect(form.locator("input[name=code]")).toBeDisabled();
+      await expect(form.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+      const notice = form.locator("noscript p");
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveText("Enable JavaScript to sign in securely.");
+    } finally {
+      await staticPage.close();
     }
     await page.goto("/");
     for (const [name, path] of [
@@ -37,10 +53,19 @@ test("the configured operator pages require an explicit acceptance of the curren
     const agree = page.getByRole("checkbox", { name: /I agree to the privacy/ });
     await expect(agree).not.toBeChecked();
     const create = page.getByRole("button", { name: "Create", exact: true });
-    await create.click();
+    await expect(create).toBeDisabled();
     expect((await app.db.query("SELECT 1 FROM users")).rowCount).toBe(0);
     await agree.check();
+    await expect(create).toBeEnabled();
+    await agree.uncheck();
+    await expect(create).toBeDisabled();
+    await agree.check();
+    const completion = page.waitForResponse(
+      (response) => response.url() === root + "/api/session" && response.request().method() === "POST",
+    );
     await create.click();
+    expect((await completion).status()).toBe(200);
+    await expect(page).toHaveURL(root + "/");
     await expect(page.getByPlaceholder("Senda Studio")).toBeVisible();
     expect((await app.db.query("SELECT 1 FROM policy_acceptances")).rowCount).toBe(1);
   } finally {

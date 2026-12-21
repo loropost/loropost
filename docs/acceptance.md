@@ -13,5 +13,7 @@ All ordinary tests use a local, simulated workspace. A successful response to an
 9. Discover input and output schemas for all 27 public tools. Check serialized and structured results against each other. A read-only client can inspect a draft with misleading instructions in its title but cannot publish it. A stale revision must ask the caller to refresh its preview.
 10. At mobile width, hold a media upload and a draft save in progress. Review waits for verified files and shows the saved account variants. Choose the second occurrence of a repeated local time, reopen it, reschedule, cancel and publish a new revision. Check exactly one receipt per destination.
 11. Simulate a provider cooldown longer than the initial send window. The worker must stop for review. A new approved retry can reset the window for one destination. Revoke a separate retry key before execution and verify that only its pending destination is cancelled.
+12. Restart two hours after an Instagram container was created. Read its status, retain the checkpoint and require review without requesting publication. In a separate case, confirm an already accepted Facebook post after the same delay.
+13. Open setup with scripts disabled. The credentials and submit control must be unavailable. With scripts enabled, accepting and withdrawing consent must toggle submission. Verify the setup request uses POST and the address stays free of credentials.
 
 Production verification requires explicitly authorized accounts, provider approvals and a separate pilot.

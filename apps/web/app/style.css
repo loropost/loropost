@@ -403,6 +403,11 @@ button .spinner {
   margin: 60px auto;
   width: 100%;
   max-width: 396px;
+}
+.sign-content fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
   gap: 21px;
 }
 .sign-content h1 {

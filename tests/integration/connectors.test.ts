@@ -4,7 +4,7 @@ import { randomUUID, createHmac } from "node:crypto";
 import { fixture } from "./fixture";
 import { first, pool, closeDb } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
-import { nonce, unseal } from "../../packages/core/security";
+import { nonce, seal, unseal } from "../../packages/core/security";
 import { startConnection, callback, selectConnection } from "../../packages/providers/accounts";
 import { accessToken } from "../../packages/providers/tokens";
 import { live } from "../../packages/providers/live";
@@ -180,7 +180,8 @@ test("a real adapter with mock transport checkpoints a page receipt without retr
   await execute(actor, "publish_now", { brandId, postId, revision: 1, requestId: randomUUID() });
   await deliverOne({ live, workspaceId });
   assert.equal((await execute(actor, "get_post", { postId, brandId })).state, "processing");
-  await deliverOne({ live, workspaceId, now: new Date(Date.now() + 61000) });
+  // A confirmed receipt remains observable even after the publication window closes.
+  await deliverOne({ live, workspaceId, now: new Date(Date.now() + 7200000) });
   assert.equal((await execute(actor, "get_post", { postId, brandId })).state, "published");
   assert.equal(sent, 1);
   const second = await execute(actor, "create_draft", {
@@ -217,4 +218,88 @@ test("a real adapter with mock transport checkpoints a page receipt without retr
   await execute(actor, "disconnect_account", { brandId, accountId, requestId: randomUUID() });
   const result = await execute(actor, "get_post_results", { postId, brandId });
   assert(!JSON.stringify(result).includes('"receipt"'));
+});
+
+test("an Instagram container that finishes after the deadline never turns into a late publication", async (t) => {
+  const context = await fixture();
+  const environment = { ...process.env },
+    originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    process.env = environment;
+    await context.dispose();
+  });
+  const { actor, workspaceId, brandId } = context;
+  const accountId = await context.addAccount("success", "instagram");
+  const mediaId = randomUUID(),
+    grantId = randomUUID();
+  const scopes = ["instagram_business_basic", "instagram_business_content_publish"];
+  const auth = { token: nonce(), scopes, scopesVerified: true };
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  await pool().query(
+    "INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,scopes_verified) VALUES($1,$2,$3,'instagram','creator',$4,$5,true)",
+    [grantId, workspaceId, brandId, seal(auth, "grant:" + grantId), scopes],
+  );
+  await pool().query("UPDATE social_accounts SET remote_id='creator',grant_id=$1 WHERE id=$2", [
+    grantId,
+    accountId,
+  ]);
+  await pool().query(
+    "INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,size_bytes,mime,status,duration_ms,width,height) VALUES($1,$2,$3,'reel.mp4',$4,4096,'video/mp4','ready',5000,720,1280)",
+    [mediaId, workspaceId, brandId, "verified/" + mediaId],
+  );
+  Object.assign(process.env, {
+    LIVE_PROVIDERS: "instagram",
+    S3_PUBLIC_ENDPOINT: "https://storage.example.invalid",
+    MAX_LATE_SECONDS: "3600",
+    DISABLE_DELIVERIES: "false",
+  });
+  let containers = 0,
+    checks = 0,
+    publishes = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "graph.instagram.com");
+    if (url.pathname.endsWith("/creator/media")) {
+      containers++;
+      return Response.json({ id: "container" });
+    }
+    if (url.pathname.endsWith("/container")) {
+      checks++;
+      return Response.json({ status_code: "FINISHED" });
+    }
+    if (url.pathname.endsWith("/creator/media_publish")) {
+      publishes++;
+      return Response.json({ id: "receipt" });
+    }
+    assert.equal(init.method ?? "GET", "GET");
+    return Response.json({ permalink: "https://www.instagram.com/reel/receipt/" });
+  };
+  const submit = async () => {
+    const { postId } = await execute(actor, "create_draft", {
+      brandId,
+      requestId: randomUUID(),
+      content: { text: "Time-sensitive reel", mediaIds: [mediaId], targets: [{ accountId }] },
+    });
+    const query = { brandId, postId };
+    await execute(actor, "publish_now", { ...query, revision: 1, requestId: randomUUID() });
+    assert.equal(await deliverOne({ live, workspaceId, now: new Date(Date.now() + 1000) }), true);
+    assert.equal((await execute(actor, "get_post", query)).state, "processing");
+    return query;
+  };
+  const late = await submit();
+  const afterRestart = { live, workspaceId, now: new Date(Date.now() + 7200000) };
+  assert.equal(await deliverOne(afterRestart), true);
+  assert.equal(await deliverOne(afterRestart), false);
+  assert.deepEqual({ containers, checks, publishes }, { containers: 1, checks: 1, publishes: 0 });
+  const blocked = (await execute(actor, "get_post", late)).targets[0];
+  assert.equal(blocked.state, "action_required");
+  assert.equal(blocked.errorCode, "too_late");
+  assert.equal(blocked.attempt, 1);
+  const saved = await first(pool(), "SELECT checkpoint FROM post_targets WHERE id=$1", [blocked.id]);
+  assert.equal(unseal<{ id: string }>(saved!.checkpoint, "delivery:" + blocked.id).id, "container");
+  const timely = await submit();
+  assert.equal(await deliverOne({ live, workspaceId, now: new Date(Date.now() + 90000) }), true);
+  assert.equal((await execute(actor, "get_post", timely)).state, "published");
+  assert.deepEqual({ containers, checks, publishes }, { containers: 2, checks: 2, publishes: 1 });
 });

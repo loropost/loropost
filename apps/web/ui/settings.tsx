@@ -42,6 +42,7 @@ export function Settings() {
       {tab === "brand" ? (
         <div className="settings-grid">
           <form
+            method="post"
             key={brand.id}
             className="card padded flow"
             onSubmit={(event) => {
@@ -160,6 +161,7 @@ export function Settings() {
             </div>
           ) : (
             <form
+              method="post"
               className="modal-body flow"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -248,6 +250,7 @@ function PasswordForm({ needsFactor }: { needsFactor?: boolean }) {
   const { run, busy } = useAction();
   return (
     <form
+      method="post"
       className="card padded flow"
       onSubmit={(event) => {
         event.preventDefault();
