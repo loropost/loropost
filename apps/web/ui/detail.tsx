@@ -332,7 +332,11 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                     </button>
                   )}
                 {(editable ||
-                  post.targets.some((target) => target.nativeAt && target.state === "processing")) &&
+                  post.targets.some(
+                    (target) =>
+                      target.nativeAt &&
+                      ["processing", "uncertain", "action_required"].includes(target.state),
+                  )) &&
                   post.status === "scheduled" && (
                     <>
                       {editable && (

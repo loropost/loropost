@@ -290,11 +290,22 @@ test("slow destinations poll a single receipt and revoked scheduling credentials
     at: new Date(Date.now() + 60000).toISOString(),
     timezone: "UTC",
   });
+  await pool().query("UPDATE access_grants SET expires_at=now()-interval '1 minute' WHERE id=$1", [
+    issued.id,
+  ]);
+  await assert.rejects(authenticate(issued.token, "mcp"), /unauthorized/);
+  const permissions = await execute(actor, "list_access", {});
+  assert.equal(permissions.items.length, 1);
+  assert.equal(permissions.items[0].expired, true);
+  assert.equal(permissions.items[0].pending, 1);
+  assert.equal(permissions.items[0].accounts.length, 1);
   await execute(actor, "revoke_access", { requestId: randomUUID(), grantId: issued.id });
+  assert.equal((await execute(actor, "list_access", {})).items.length, 0);
   assert.equal(await drain(1, { workspaceId }), 1);
   const get = async (postId: string) => execute(actor, "get_post", { brandId, postId });
   assert.equal((await get(firstDraft.postId)).state, "processing");
-  assert.equal(await drain(2, { workspaceId, now: new Date(Date.now() + 120000) }), 2);
+  assert.equal((await get(secondDraft.postId)).status, "cancelled");
+  assert.equal(await drain(2, { workspaceId, now: new Date(Date.now() + 120000) }), 1);
   assert.equal((await get(firstDraft.postId)).state, "published");
   assert.equal((await get(secondDraft.postId)).targets[0].errorCode, "approval_revoked");
   const stats = await first(

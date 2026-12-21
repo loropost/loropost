@@ -26,7 +26,22 @@ test("the owner can enroll locally, sign in with a single recovery code and remo
         })
       ).status(),
     ).toBe(200);
+    const another = await fetch(root + "/api/session", {
+      method: "POST",
+      headers: { origin: root, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "login", email, password }),
+    });
+    expect(another.status).toBe(200);
+    const cookie = another.headers.get("set-cookie")!.split(";")[0];
     await page.goto("/#settings");
+    await page.getByRole("button", { name: "API & MCP access" }).click();
+    await expect(page.locator(".session-entry")).toHaveCount(2);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator(".session-entry").getByRole("button", { name: "Sign out" }).click();
+    await expect(page.locator(".session-entry")).toHaveCount(1);
+    expect((await fetch(root + "/api/session", { headers: { cookie } })).status).toBe(401);
+    expect((await page.request.get(root + "/api/session")).status()).toBe(200);
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
     const modal = page.getByRole("dialog");
     await page.getByRole("button", { name: "Set up authenticator" }).click();
     await modal.getByLabel("Current password").fill(password);

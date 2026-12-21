@@ -2,11 +2,10 @@
 import { FactorPanel, FactorInput, useFactorStatus } from "./factors";
 import { Health } from "./monitoring";
 import { useState } from "react";
-import { KeyRound, Copy, ShieldCheck, Plus, Pause, Play } from "lucide-react";
+import { KeyRound, Copy, Plus, Pause, Play } from "lucide-react";
 import {
   useStudio,
   useAction,
-  useQuery,
   api,
   send,
   requestId,
@@ -14,21 +13,10 @@ import {
   Group,
   ZoneSelect,
   LanguageSwitch,
-  dateLabel,
-  Spinner,
 } from "./common";
-type Grant = {
-  id: string;
-  label: string;
-  kind: string;
-  scopes: string[];
-  audience: string;
-  brandId: string;
-  expiresAt: string;
-};
-type Audit = { id: string; label: string; action: string; outcome: string; createdAt: string };
+import { AccessList, Activity, Sessions } from "./owner-access";
 export function Settings() {
-  const { brand, brands, accounts, overview, t, language, setLanguage, notify, refresh, newBrand } =
+  const { brand, accounts, overview, t, language, setLanguage, notify, refresh, newBrand } =
     useStudio();
   const [tab, setTab] = useState<"brand" | "access" | "activity" | "monitoring">("brand");
   const [creating, setCreating] = useState(false),
@@ -37,8 +25,6 @@ export function Settings() {
   const security = useFactorStatus();
   const [token, setToken] = useState("");
   const { busy, run } = useAction();
-  const grants = useQuery<{ items: Grant[] }>("list_access", {}, tab === "access");
-  const events = useQuery<{ items: Audit[] }>("get_audit", { limit: 50 }, tab === "activity");
   const close = () => {
     setCreating(false);
     setLimited(false);
@@ -142,67 +128,11 @@ export function Settings() {
             <code>MCP · /mcp</code>
             <code>API · /api/v1</code>
           </div>
-          {grants.error ? (
-            <p className="error">{grants.error}</p>
-          ) : !grants.data ? (
-            <Spinner />
-          ) : !grants.data.items.length ? (
-            <p>{t("noKeys")}</p>
-          ) : (
-            grants.data.items.map((item) => (
-              <div key={item.id} className="connection-row">
-                <ShieldCheck size={18} />
-                <div className="grow">
-                  <b>{item.label}</b>
-                  <small>
-                    {brands.find((b) => b.id === item.brandId)?.name} · {item.audience.toUpperCase()} ·{" "}
-                    {item.scopes.join(", ")}
-                  </small>
-                  <small>
-                    {t("expires")} · {dateLabel(item.expiresAt, language, brand.timezone)}
-                  </small>
-                </div>
-                <button
-                  className="secondary danger"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      if (confirm(t("revokeConfirm"))) {
-                        await api("revoke_access", { grantId: item.id, requestId: requestId() });
-                        refresh();
-                      }
-                    })
-                  }
-                >
-                  {t("revoke")}
-                </button>
-              </div>
-            ))
-          )}
+          <AccessList />
+          <Sessions />
         </section>
       ) : (
-        <section className="card">
-          <div className="section-head">
-            <h2>{t("activity")}</h2>
-          </div>
-          {events.error ? (
-            <p className="error">{events.error}</p>
-          ) : !events.data ? (
-            <Spinner />
-          ) : (
-            events.data.items.map((item) => (
-              <div className="connection-row" key={item.id}>
-                <div className="grow">
-                  <b>{item.action}</b>
-                  <small>
-                    {item.label} · {item.outcome}
-                  </small>
-                </div>
-                <small>{dateLabel(item.createdAt, language, brand.timezone)}</small>
-              </div>
-            ))
-          )}
-        </section>
+        <Activity />
       )}
       {creating && (
         <Modal title={t("newKey")} close={close}>

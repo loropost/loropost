@@ -143,6 +143,12 @@ test("native YouTube requires verified update access, checks the exact booking a
   await assert.rejects(execute(actor, "cancel_schedule", cancel), /remote_schedule_changed/);
   assert.equal(changes, 0);
   assert.equal((await status()).state, "processing");
+  // A paused or revoked grant can move a remote reservation to manual review.
+  await pool().query(
+    "UPDATE post_targets SET state='action_required',error_code='approval_revoked' WHERE post_id=$1 AND revision=2",
+    [postId],
+  );
+  assert.equal((await status()).state, "action_required");
   remoteTime = at;
   await execute(actor, "cancel_schedule", cancel);
   await execute(actor, "cancel_schedule", cancel);

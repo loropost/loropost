@@ -254,13 +254,45 @@ const handlers: Handlers = {
     );
     return creatorInfo(token);
   },
-  async list_access({ db, actor }) {
+  async list_access({ db, actor }, { limit, offset }) {
     const rows = await db.query(
-      `SELECT id,label,kind,scopes,brand_id AS "brandId",account_ids AS "accountIds",audience,expires_at AS "expiresAt",created_at AS "createdAt"
- FROM access_grants WHERE workspace_id=$1 AND user_id=$2 AND kind<>'session' AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 100`,
-      [actor.workspaceId, actor.userId],
+      `SELECT g.id,g.label,g.kind,g.scopes,g.brand_id AS "brandId",g.audience,
+    g.expires_at AS "expiresAt",g.created_at AS "createdAt",g.expires_at<=now() AS expired,
+    CASE WHEN g.account_ids IS NOT NULL THEN ARRAY(
+      SELECT a.network||' · '||a.name FROM social_accounts a
+      WHERE a.workspace_id=g.workspace_id AND a.brand_id=g.brand_id AND a.id=ANY(g.account_ids) ORDER BY a.created_at,a.id
+    ) END AS accounts,approved.pending
+    FROM access_grants g CROSS JOIN LATERAL (
+     SELECT count(*)::int AS pending FROM approvals ok
+     WHERE ok.grant_id=g.id AND ok.invalidated_at IS NULL AND EXISTS (
+       SELECT 1 FROM post_targets t WHERE t.post_id=ok.post_id AND t.revision=ok.revision
+       AND t.state IN ('queued','sending','processing'))
+    ) approved
+    WHERE g.workspace_id=$1 AND g.user_id=$2 AND g.kind<>'session' AND g.revoked_at IS NULL
+    AND (g.expires_at>now() OR approved.pending>0)
+    ORDER BY g.created_at DESC,g.id LIMIT $3 OFFSET $4`,
+      [actor.workspaceId, actor.userId, limit + 1, offset],
     );
-    return { items: rows.rows };
+    return { items: rows.rows.slice(0, limit), hasMore: rows.rows.length > limit };
+  },
+  async list_sessions({ db, actor }, { limit, offset }) {
+    const rows = await db.query(
+      `SELECT id,id=$3 AS current,expires_at AS "expiresAt",created_at AS "createdAt"
+      FROM access_grants WHERE workspace_id=$1 AND user_id=$2 AND kind='session' AND revoked_at IS NULL AND expires_at>now()
+      ORDER BY (id=$3) DESC,created_at DESC,id LIMIT $4 OFFSET $5`,
+      [actor.workspaceId, actor.userId, actor.grantId, limit + 1, offset],
+    );
+    return { items: rows.rows.slice(0, limit), hasMore: rows.rows.length > limit };
+  },
+  async end_session({ db, actor }, input) {
+    ensure(actor.grantId !== input.grantId, "invalid_input", 422);
+    const row = await first(
+      db,
+      `UPDATE access_grants SET revoked_at=now() WHERE id=$1 AND workspace_id=$2 AND user_id=$3 AND kind='session' AND revoked_at IS NULL RETURNING id`,
+      [input.grantId, actor.workspaceId, actor.userId],
+    );
+    ensure(row);
+    return { id: row.id, revoked: true };
   },
   async create_access({ db, actor, brand }, input) {
     if (input.accountIds) {
@@ -288,6 +320,34 @@ const handlers: Handlers = {
       [input.grantId, actor.workspaceId, actor.userId],
     );
     ensure(row);
+    // Lock posts before targets to match the editor and batch scheduler. Never
+    // rewrite provider work already in progress or awaiting reconciliation.
+    const posts = await db.query(
+      `SELECT p.id FROM approvals ok JOIN posts p ON p.id=ok.post_id AND p.revision=ok.revision
+      WHERE ok.grant_id=$1 AND ok.invalidated_at IS NULL AND p.status='scheduled'
+      AND EXISTS(SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state='queued')
+      ORDER BY p.id FOR UPDATE OF p`,
+      [row.id],
+    );
+    if (posts.rows.length) {
+      const ids = posts.rows.map((post) => post.id);
+      await db.query(
+        `UPDATE post_targets t SET state='cancelled',error_code='approval_revoked',run_at=NULL,native_at=NULL
+        FROM approvals ok WHERE ok.post_id=ANY($1) AND ok.grant_id=$2 AND ok.invalidated_at IS NULL
+        AND ok.post_id=t.post_id AND ok.revision=t.revision AND t.state='queued' AND t.checkpoint IS NULL`,
+        [ids, row.id],
+      );
+      await db.query(
+        `UPDATE posts p SET updated_at=clock_timestamp(),status=CASE WHEN NOT EXISTS(
+        SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state<>'cancelled'
+      ) THEN 'cancelled' ELSE p.status END WHERE p.id=ANY($1)`,
+        [ids],
+      );
+      await db.query(
+        `UPDATE approvals SET invalidated_at=now() WHERE post_id=ANY($1) AND grant_id=$2 AND invalidated_at IS NULL`,
+        [ids, row.id],
+      );
+    }
     return { id: row.id, revoked: true };
   },
   get_operations({ db, actor, brand }) {
@@ -296,9 +356,9 @@ const handlers: Handlers = {
   async get_audit({ db, actor }, input) {
     const rows = await db.query(
       `SELECT e.id,e.action,e.subject_id AS "subjectId",e.outcome,e.created_at AS "createdAt",g.label FROM audit_events e LEFT JOIN access_grants g ON g.id=e.grant_id WHERE e.workspace_id=$1 ORDER BY e.created_at DESC,e.id DESC LIMIT $2 OFFSET $3`,
-      [actor.workspaceId, input.limit, input.offset],
+      [actor.workspaceId, input.limit + 1, input.offset],
     );
-    return { items: rows.rows };
+    return { items: rows.rows.slice(0, input.limit), hasMore: rows.rows.length > input.limit };
   },
 };
 export async function execute<K extends Operation>(actor: Actor, operation: K, raw: unknown) {
@@ -311,6 +371,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       postId?: string;
       accountId?: string;
       mediaId?: string;
+      grantId?: string;
     };
     const result = await transaction(async (db) => {
       const brand = await lockGrant(db, actor, data.brandId);
@@ -343,7 +404,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
           db,
           actor,
           operation,
-          data.postId || data.accountId || data.mediaId || data.brandId,
+          data.postId || data.accountId || data.mediaId || data.grantId || data.brandId,
         );
       return response;
     });

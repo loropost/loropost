@@ -26,6 +26,10 @@ An owner can download each brand from **Settings → Brand**. The private NDJSON
 
 Only an owner can delete a local draft or a cancelled item. The server checks its current revision and every past delivery. A send attempt, remote evidence or active reservation prevents erasure through this action. Deleting a draft erases its revision history while keeping the media library intact. Remove unused media separately. Audit records and a deletion ledger retain IDs without draft content. Preserve later erasures separately from old archives.
 
+## Review access
+
+Use **Settings → API & MCP access** to inspect the scope, account list, expiration and pending local approvals for each credential. Expired keys remain visible while they have active work. Revoking a key cancels local queued targets for that key. Look up any in-flight sends or native reservations with the provider before retrying or replacing them. Ending another browser session invalidates that browser's future requests. Session sign-out preserves approvals the owner has already given. Change the password and review all grants if access is unexpected.
+
 ## Secure the owner account
 
 1. Open **Settings → Brand → Set up authenticator** and verify your current password. In the next five minutes, scan the QR code with a trusted authenticator app or enter the setup key manually. The server renders the QR code locally. Confirm one six-digit code to enable the factor.

@@ -202,7 +202,7 @@ async function stopPending({ db }: Context, id: string, revision: number, explic
     rows.rows.length === 1 &&
     single.native_at &&
     single.checkpoint &&
-    single.state === "processing"
+    ["processing", "action_required", "uncertain"].includes(single.state)
   ) {
     await cancelNative(db, single as Parameters<typeof cancelNative>[1]);
   } else
