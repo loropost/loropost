@@ -2,6 +2,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { NextRequest } from "next/server";
+import { responseFor } from "@loro/contracts/responses";
+import { recoveryAction } from "@loro/contracts/recovery";
 import { operations } from "@loro/contracts/discovery";
 import { isOperation } from "@loro/contracts/index";
 import { ensure, origin, publicError } from "@loro/core/security";
@@ -33,13 +35,27 @@ export async function POST(request: NextRequest) {
         ensure(isOperation(name) && available.some((tool) => tool.name === name), "forbidden", 403);
         const result = await execute(actor, name, params.arguments ?? {});
         const text = JSON.stringify(result);
-        return { content: [{ type: "text", text }], structuredContent: JSON.parse(text) };
+        const structuredContent = JSON.parse(text);
+        // Keep internal values out of the protocol even if a future operation changes its result.
+        ensure(
+          responseFor(name)?.safeParse(structuredContent).success,
+          "response_contract_failed",
+          500,
+        );
+        return { content: [{ type: "text", text }], structuredContent };
       } catch (error) {
         const value = publicError(error);
         return {
           isError: true,
           content: [
-            { type: "text", text: JSON.stringify({ error: value.code, fields: value.fields }) },
+            {
+              type: "text",
+              text: JSON.stringify({
+                error: value.code,
+                fields: value.fields,
+                nextAction: recoveryAction(value.code),
+              }),
+            },
           ],
         };
       }

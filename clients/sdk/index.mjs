@@ -30,13 +30,24 @@ export const operations = Object.freeze([
   "export_analytics",
 ]);
 
+export const recoveryActions = Object.freeze([
+  "review_permissions",
+  "review_input",
+  "refresh_preview",
+  "open_dashboard",
+  "check_delivery",
+  "check_upload",
+  "check_request",
+  "retry_later",
+]);
 export class LoroPostError extends Error {
-  constructor(code, status = 0, retryAfterSeconds) {
+  constructor(code, status = 0, retryAfterSeconds, nextAction) {
     super(code);
     this.name = "LoroPostError";
     this.code = code;
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
+    if (recoveryActions.includes(nextAction)) this.nextAction = nextAction;
   }
 }
 function requireValue(condition, code) {
@@ -119,6 +130,7 @@ export function createClient({
         code,
         response.status,
         after && /^\d{1,5}$/.test(after) ? Number(after) : undefined,
+        body?.nextAction,
       );
     }
     requireValue(body && typeof body === "object" && !Array.isArray(body), "invalid_response");

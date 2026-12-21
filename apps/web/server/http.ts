@@ -1,4 +1,5 @@
 import { AppError, ensure, origin, authenticate, limit, publicError } from "@loro/core/security";
+import { recoveryAction } from "@loro/contracts/recovery";
 import { NextRequest, NextResponse } from "next/server";
 export const cookieName = () => (origin().startsWith("https://") ? "__Host-loropost" : "loropost");
 export function reply(value: unknown, status = 200) {
@@ -6,7 +7,10 @@ export function reply(value: unknown, status = 200) {
 }
 export function failure(error: unknown) {
   const result = publicError(error);
-  const response = reply({ error: result.code, fields: result.fields }, result.status);
+  const response = reply(
+    { error: result.code, fields: result.fields, nextAction: recoveryAction(result.code) },
+    result.status,
+  );
   if (result.status === 429) response.headers.set("Retry-After", "60");
   return response;
 }

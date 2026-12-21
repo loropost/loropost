@@ -66,7 +66,7 @@ This example stops before scheduling. Validate the preview and obtain approval f
 
 ## Errors and recovery
 
-All methods return promises. `LoroPostError` exposes `code`, `status` and an optional `retryAfterSeconds`. A status of zero means the client did not receive a usable response. The default request timeout is 30 seconds. Upload PUTs get ten minutes. Pass an `AbortSignal` in the options to set a shorter deadline.
+All methods return promises. `LoroPostError` exposes `code`, `status` and optional `retryAfterSeconds` and `nextAction` fields. Only known [recovery suggestions](https://github.com/loropost/loropost/blob/main/docs/mcp.md#interpret-results-and-errors) pass through to the SDK. No action runs automatically. A status of zero means the client did not receive a usable response. The default request timeout is 30 seconds. Upload PUTs get ten minutes. Pass an `AbortSignal` in the options to set a shorter deadline.
 
 A failed request may have reached the server. There are no automatic write retries. Reuse the same request ID, key and body for the same operation. Check the media library before starting another upload after an uncertain completion. Use `create_upload` and `complete_upload` separately if you need to checkpoint the media ID before transferring the file. Keep signed URLs and credentials out of logs. Follow `get_post_results` for the status of each delivery.
 

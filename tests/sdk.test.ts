@@ -4,11 +4,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   createClient,
   operations,
+  recoveryActions,
   LoroPostError,
   type Requests,
   type Results,
 } from "../clients/sdk/index.mjs";
 import { permissions, type Operation } from "../packages/contracts/index";
+import { recoveryActions as serverActions } from "../packages/contracts/recovery";
 import type { z } from "zod";
 import type { schemas } from "../packages/contracts/index";
 const token = "lp_" + randomBytes(32).toString("base64url");
@@ -42,6 +44,7 @@ test("the independent SDK exposes the same public operations and compatible requ
     (name) => permissions[name as Operation] !== "admin",
   );
   assert.deepEqual([...operations].sort(), expected.sort());
+  assert.deepEqual(recoveryActions, serverActions);
 });
 test("the SDK sends bearer credentials only to the API and raw file bytes only to pinned storage", async (t) => {
   const client = createClient(config);
@@ -114,7 +117,7 @@ test("SDK errors contain safe codes and retry delays with no automatic retries",
   t.mock.method(globalThis, "fetch", async () => {
     if (++calls === 1)
       return Response.json(
-        { error: "rate_limited", fields: { token } },
+        { error: "rate_limited", fields: { token }, nextAction: "retry_later" },
         { status: 429, headers: { "Retry-After": "60" } },
       );
     throw new Error("transport details " + token);
@@ -123,7 +126,12 @@ test("SDK errors contain safe codes and retry delays with no automatic retries",
     status: 429,
     code: "rate_limited",
     retryAfterSeconds: 60,
+    nextAction: "retry_later",
   });
+  assert.equal(
+    new LoroPostError("unknown", 400, undefined, token as "check_upload").nextAction,
+    undefined,
+  );
   await assert.rejects(
     client.call("list_brands", {}),
     (error) =>

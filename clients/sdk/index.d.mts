@@ -252,8 +252,20 @@ export type Results = {
 };
 export type Operation = keyof Requests;
 export const operations: readonly Operation[];
+export const recoveryActions: readonly [
+  "review_permissions",
+  "review_input",
+  "refresh_preview",
+  "open_dashboard",
+  "check_delivery",
+  "check_upload",
+  "check_request",
+  "retry_later",
+];
+export type RecoveryAction = (typeof recoveryActions)[number];
 export class LoroPostError extends Error {
-  constructor(code: string, status?: number, retryAfterSeconds?: number);
+  constructor(code: string, status?: number, retryAfterSeconds?: number, nextAction?: RecoveryAction);
+  readonly nextAction?: RecoveryAction;
   readonly code: string;
   readonly status: number;
   readonly retryAfterSeconds?: number;

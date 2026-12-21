@@ -1,8 +1,19 @@
 import { writeFile } from "node:fs/promises";
 import { z } from "zod";
+import { recoveryActions } from "../packages/contracts/recovery";
 import { responseFor } from "../packages/contracts/responses";
 import { operations } from "../packages/contracts/discovery";
-const schemas: Record<string, unknown> = {};
+const schemas: Record<string, unknown> = {
+  OperationError: {
+    type: "object",
+    properties: {
+      error: { type: "string" },
+      fields: {},
+      nextAction: { type: "string", enum: recoveryActions },
+    },
+    required: ["error"],
+  },
+};
 const names = new Map<z.ZodType, string>();
 function result(name: string) {
   const type = responseFor(name);
@@ -43,11 +54,7 @@ const paths = Object.fromEntries(
               description: "Operation failed",
               content: {
                 "application/json": {
-                  schema: {
-                    type: "object",
-                    properties: { error: { type: "string" }, fields: {} },
-                    required: ["error"],
-                  },
+                  schema: { $ref: "#/components/schemas/OperationError" },
                 },
               },
             },
