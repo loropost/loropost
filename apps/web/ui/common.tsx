@@ -1,0 +1,318 @@
+"use client";
+import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from "react";
+import { X, LoaderCircle, Globe2, Image as ImageIcon } from "lucide-react";
+import type { Brand, Account, Operation, Network, Post, Asset } from "@loro/contracts/index";
+import { messages } from "./messages";
+export type Language = "en" | "es";
+export type Translator = (key: string) => string;
+export type Page = "home" | "calendar" | "library" | "analytics" | "connections" | "settings";
+export type Editor = { post?: Post; date?: string; asset?: Asset };
+export type Overview = {
+  workerOnline: boolean;
+  paused: boolean;
+  scheduled: number;
+  published: number;
+  issues: number;
+  drafts: number;
+  queueAgeSeconds: number;
+};
+export type StudioContext = {
+  language: Language;
+  t: Translator;
+  setLanguage: (locale: Language) => void;
+  email: string;
+  brand: Brand;
+  brands: Brand[];
+  accounts: Account[];
+  overview: Overview;
+  liveNetworks: Network[];
+  demoEnabled: boolean;
+  navigate: (page: Page) => void;
+  edit: (editor: Editor) => void;
+  inspect: (id: string) => void;
+  notify: (message: string, error?: boolean) => void;
+  refresh: () => void;
+  version: number;
+  chooseBrand: (id: string) => void;
+  newBrand: () => void;
+  logout: () => void;
+};
+export const Context = createContext<StudioContext | null>(null);
+export const useStudio = () => useContext(Context)!;
+export function translator(language: Language): Translator {
+  return (key) =>
+    Object.hasOwn(messages, key)
+      ? messages[key as keyof typeof messages][language === "es" ? 1 : 0]
+      : key.replaceAll("_", " ");
+}
+export class ApiError extends Error {
+  constructor(
+    public code: string,
+    public fields?: unknown,
+  ) {
+    super(code);
+  }
+}
+export async function send<T>(path: string, input: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
+  const data = await response.json().catch(() => ({ error: "network_error" }));
+  if (!response.ok) {
+    if (response.status === 401 && path.startsWith("/api/v1/")) window.location.reload();
+    throw new ApiError(data.error || "network_error", data.fields);
+  }
+  return data;
+}
+export function api<T = Record<string, unknown>>(
+  operation: Operation,
+  input: unknown = {},
+  signal?: AbortSignal,
+) {
+  return send<T>("/api/v1/" + operation, input, signal);
+}
+export const requestId = () => crypto.randomUUID();
+export function useQuery<T>(operation: Operation, input: unknown, enabled = true) {
+  const { version, t } = useStudio();
+  const serialized = JSON.stringify(input);
+  const [state, setState] = useState<{ data?: T; key: string; error?: string }>({ key: "" });
+  const key = operation + serialized;
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    void api<T>(operation, JSON.parse(serialized), controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setState({ data, key });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setState({ error: error instanceof ApiError ? error.code : "network_error", key });
+      });
+    return () => controller.abort();
+  }, [version, operation, serialized, key, enabled]);
+  return {
+    data: enabled && state.key === key ? state.data : undefined,
+    error: enabled && state.key === key && state.error ? t(state.error) : undefined,
+  };
+}
+export function useAction() {
+  const { notify, t } = useStudio();
+  const [busy, setBusy] = useState(false),
+    pending = useRef(false);
+  async function run(work: () => Promise<void>) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      notify(t(error instanceof Error ? error.message : "network_error"), true);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return { run, busy };
+}
+export function Logo() {
+  return (
+    <span className="logo">
+      <img alt="" src="/icon.svg" width="38" height="38" />
+      LoroPost
+    </span>
+  );
+}
+export function LanguageSwitch({
+  language,
+  change,
+}: {
+  language: Language;
+  change: (locale: Language) => void;
+}) {
+  return (
+    <button
+      className="quiet language"
+      type="button"
+      onClick={() => change(language === "en" ? "es" : "en")}
+    >
+      <Globe2 size={16} />
+      {language === "en" ? "Español" : "English"}
+    </button>
+  );
+}
+export function Modal({
+  title,
+  children,
+  close,
+  wide = false,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+  wide?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { t } = useStudio();
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      aria-label={title}
+      className={wide ? "wide" : ""}
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="modal-head">
+        <h2>{title}</h2>
+        <button className="icon-btn" type="button" aria-label={t("close")} onClick={close}>
+          <X size={20} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+export function Spinner() {
+  return (
+    <span className="spinner" role="status">
+      <LoaderCircle size={20} />
+    </span>
+  );
+}
+export function Empty({
+  icon,
+  title,
+  detail,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  detail?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="empty">
+      <span>{icon}</span>
+      <h3>{title}</h3>
+      {detail && <p>{detail}</p>}
+      {children}
+    </div>
+  );
+}
+export function State({ value }: { value: string }) {
+  const { t } = useStudio();
+  return (
+    <span className={"state " + value}>
+      <i />
+      {t(value)}
+    </span>
+  );
+}
+export const networks: Network[] = ["instagram", "facebook", "youtube", "tiktok"];
+export const networkLabels = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  youtube: "YouTube",
+  tiktok: "TikTok",
+};
+export function NetworkIcon({ network, size = 24 }: { network: Network; size?: number }) {
+  return (
+    <span
+      className={"network " + network}
+      style={{ width: size, height: size }}
+      role="img"
+      title={networkLabels[network]}
+      aria-label={networkLabels[network]}
+    >
+      <svg viewBox="0 0 24 24" fill="white" width="76%" height="76%">
+        {network === "instagram" ? (
+          <>
+            <rect
+              x="3"
+              y="3"
+              width="18"
+              height="18"
+              rx="5.5"
+              stroke="white"
+              strokeWidth="2.1"
+              fill="none"
+            />
+            <circle cx="12" cy="12" r="4.3" stroke="white" strokeWidth="2.1" fill="none" />
+            <circle cx="17.5" cy="6.6" r="1.25" />
+          </>
+        ) : network === "facebook" ? (
+          <path d="M14 24V14.6h3.3l.6-3.9H14V8.1c0-1.2.6-2.1 2.2-2.1h1.9V2.6c-1-.2-2.1-.3-3-.3-3.3 0-5.5 2-5.5 5.6v2.8H6v3.9h3.6V24Z" />
+        ) : network === "youtube" ? (
+          <path
+            fillRule="evenodd"
+            d="M5 4.5a54 54 0 0 1 14 0c2 .2 3.2 1.4 3.5 3.5.4 3 .4 5 0 8-.3 2-1.5 3.3-3.5 3.5a54 54 0 0 1-14 0C3 19.3 1.8 18 1.5 16a31 31 0 0 1 0-8C1.8 6 3 4.7 5 4.5ZM10 8v8l6.5-4Z"
+          />
+        ) : (
+          <path d="M14 2h3.3c.4 2.7 1.9 4.4 4.7 4.9v3.6c-1.7 0-3.5-.7-5-1.8v7c0 8.9-13.6 9.1-13.6.1 0-4.1 3.3-7.3 7.6-6.7v3.8c-5.2-.8-5.2 6.5-.8 6.1 1.7-.1 2.8-1.5 2.8-3.2V2Z" />
+        )}
+      </svg>
+    </span>
+  );
+}
+export function dateLabel(
+  instant: string | Date,
+  language: Language,
+  timezone: string,
+  options: Intl.DateTimeFormatOptions = {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  },
+) {
+  return new Intl.DateTimeFormat(language === "es" ? "es-ES" : "en-GB", {
+    timeZone: timezone,
+    ...options,
+  }).format(new Date(instant));
+}
+export function MediaThumb({ id, large = false }: { id?: string; large?: boolean }) {
+  return id ? (
+    <img alt="" className={large ? "thumb large" : "thumb"} src={"/api/media/" + id} loading="lazy" />
+  ) : (
+    <span className="thumb placeholder">
+      <ImageIcon size={20} />
+    </span>
+  );
+}
+export function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+export function ZoneSelect({
+  value,
+  change,
+  t,
+}: {
+  value: string;
+  change: (zone: string) => void;
+  t: Translator;
+}) {
+  const zones = Array.from(new Set([value, "UTC", ...Intl.supportedValuesOf("timeZone")]));
+  return (
+    <Group label={t("timezone")}>
+      <select value={value} onChange={(event) => change(event.target.value)}>
+        {zones.map((zone) => (
+          <option key={zone}>{zone}</option>
+        ))}
+      </select>
+    </Group>
+  );
+}

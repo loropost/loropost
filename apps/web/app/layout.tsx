@@ -1,0 +1,22 @@
+import type { Metadata } from "next";
+import { cookies, headers } from "next/headers";
+import "@fontsource-variable/inter/index.css";
+import "@fontsource-variable/manrope/index.css";
+import "./style.css";
+export const metadata: Metadata = {
+  title: "LoroPost",
+  description: "Plan, publish and measure across your social channels.",
+  robots: { index: false, follow: false },
+};
+async function language() {
+  const preference = (await cookies()).get("language")?.value;
+  const locale = preference ?? (await headers()).get("accept-language")?.split(",")[0] ?? "en";
+  return locale.startsWith("es") ? "es" : "en";
+}
+export default async function Layout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang={await language()}>
+      <body>{children}</body>
+    </html>
+  );
+}

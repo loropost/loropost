@@ -1,0 +1,29 @@
+import { fileURLToPath } from "node:url";
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const config = {
+  poweredByHeader: false,
+  devIndicators: false,
+  turbopack: { root },
+  outputFileTracingRoot: root,
+  serverExternalPackages: [
+    "pg",
+    "@aws-sdk/client-s3",
+    "@aws-sdk/s3-request-presigner",
+    "@modelcontextprotocol/sdk",
+  ],
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+        ],
+      },
+    ];
+  },
+};
+export default config;

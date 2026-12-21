@@ -1,0 +1,69 @@
+import { AppError, ensure, origin, authenticate, limit, publicError } from "@loro/core/security";
+import { NextRequest, NextResponse } from "next/server";
+export const cookieName = () => (origin().startsWith("https://") ? "__Host-loropost" : "loropost");
+export function reply(value: unknown, status = 200) {
+  return NextResponse.json(value, { status, headers: { "Cache-Control": "private, no-store" } });
+}
+export function failure(error: unknown) {
+  const result = publicError(error);
+  const response = reply({ error: result.code, fields: result.fields }, result.status);
+  if (result.status === 429) response.headers.set("Retry-After", "60");
+  return response;
+}
+export function checkOrigin(request: Request, strict = false) {
+  const received = request.headers.get("origin");
+  ensure((received === null && !strict) || received === origin(), "invalid_origin", 403);
+  if (strict) ensure(request.headers.get("sec-fetch-site") !== "cross-site", "invalid_origin", 403);
+}
+export async function readBody(request: Request, max = 262144) {
+  ensure(Number(request.headers.get("content-length") || 0) <= max, "body_too_large", 413);
+  const stream = request.body?.getReader();
+  ensure(stream, "invalid_input", 400);
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await stream.read();
+      if (done) break;
+      bytes += value.length;
+      if (bytes > max) {
+        await stream.cancel();
+        throw new AppError("body_too_large", 413);
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    stream.releaseLock();
+  }
+}
+export async function json(request: Request, max?: number) {
+  ensure(
+    request.headers.get("content-type")?.split(";")[0].trim() === "application/json",
+    "json_required",
+    415,
+  );
+  return JSON.parse(await readBody(request, max));
+}
+export async function access(request: NextRequest, channel: "web" | "mcp" | "api" = "api") {
+  const bearer = request.headers.get("authorization");
+  const session = !bearer && channel !== "mcp";
+  checkOrigin(request, session && request.method !== "GET");
+  ensure(channel !== "web" || session, "unauthorized", 401);
+  const token = session
+    ? request.cookies.get(cookieName())?.value
+    : bearer?.match(/^Bearer (\S+)$/i)?.[1];
+  const actor = await authenticate(token, session ? "web" : channel);
+  await limit("access:" + actor.grantId, session ? 600 : 240);
+  return actor;
+}
+export function setSession(response: NextResponse, token: string) {
+  response.cookies.set(cookieName(), token, {
+    httpOnly: true,
+    secure: origin().startsWith("https://"),
+    sameSite: "lax",
+    path: "/",
+    maxAge: token ? 43200 : 0,
+  });
+  return response;
+}

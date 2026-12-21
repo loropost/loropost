@@ -1,0 +1,300 @@
+"use client";
+import { useEffect, useState } from "react";
+import { Copy, Edit3, ExternalLink, CalendarDays, Ban, RotateCcw, RefreshCw } from "lucide-react";
+import { type Target, type Post, effectiveContent } from "@loro/contracts/index";
+import {
+  useStudio,
+  api,
+  requestId,
+  useQuery,
+  useAction,
+  dateLabel,
+  Modal,
+  NetworkIcon,
+  State,
+  MediaThumb,
+  Spinner,
+  Group,
+} from "./common";
+import { initialTime, instant, TimePicker } from "./composer";
+export function Detail({ id, close }: { id: string; close: () => void }) {
+  const { brand, edit, inspect, t, language, refresh, notify } = useStudio();
+  const query = { brandId: brand.id, postId: id };
+  const { data: post, error } = useQuery<Post>("get_post_results", query);
+  const { busy, run } = useAction();
+  const [moving, setMoving] = useState(false),
+    [timing, setTiming] = useState(initialTime(brand.timezone));
+  const [resolve, setResolve] = useState<Target>(),
+    [remoteId, setRemoteId] = useState("");
+  const [issue, setIssue] = useState("");
+  useEffect(() => {
+    if (
+      !post ||
+      !post.targets.some((target) => ["queued", "processing", "sending"].includes(target.state))
+    )
+      return;
+    const timer = setTimeout(
+      refresh,
+      post.scheduledAt && new Date(post.scheduledAt).getTime() - Date.now() > 60000 ? 30000 : 1800,
+    );
+    return () => clearTimeout(timer);
+  }, [post, refresh]);
+  function perform(work: () => Promise<unknown>) {
+    void run(async () => {
+      setIssue("");
+      try {
+        await work();
+        refresh();
+        setResolve(undefined);
+        setMoving(false);
+      } catch (error) {
+        setIssue(t((error as Error).message));
+      }
+    });
+  }
+  const base = { ...query, revision: post?.revision };
+  const editable = post?.targets.every((target) =>
+    ["draft", "queued", "cancelled"].includes(target.state),
+  );
+  return (
+    <Modal title={t("postDetail")} close={close}>
+      <div className="modal-body flow">
+        {error ? (
+          <p className="error">{error}</p>
+        ) : !post ? (
+          <Spinner />
+        ) : resolve ? (
+          <>
+            <h3>{resolve.name}</h3>
+            <div className="notice">{t("resolvedBody")}</div>
+            <Group label={t("remoteId")}>
+              <input
+                value={remoteId}
+                onChange={(event) => setRemoteId(event.target.value)}
+                maxLength={180}
+              />
+            </Group>
+            <div className="actions wrap">
+              <button className="text-btn" onClick={() => setResolve(undefined)}>
+                {t("back")}
+              </button>
+              <button
+                className="secondary"
+                disabled={busy || !!remoteId}
+                onClick={() =>
+                  perform(async () => {
+                    if (window.confirm(t("resolvedBody")))
+                      await api("resolve_target", {
+                        ...base,
+                        requestId: requestId(),
+                        targetId: resolve.id,
+                        resolution: "not_published",
+                      });
+                  })
+                }
+              >
+                {t("not_published")}
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !remoteId.trim()}
+                onClick={() =>
+                  perform(() =>
+                    api("resolve_target", {
+                      ...base,
+                      requestId: requestId(),
+                      targetId: resolve.id,
+                      resolution: "published",
+                      remoteId,
+                    }),
+                  )
+                }
+              >
+                {t("published")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="toolbar-row">
+              <State value={post.state} />
+              <small>
+                {t("revision")} {post.revision}
+              </small>
+              <button aria-label={t("refresh")} className="icon-btn" onClick={refresh}>
+                <RefreshCw size={16} />
+              </button>
+            </div>
+            <div>
+              <h2>{post.content.title}</h2>
+              <p className="multiline">{post.content.text}</p>
+            </div>
+            {post.content.mediaIds.length > 0 && (
+              <div className="row wrap">
+                {post.content.mediaIds.map((id) => (
+                  <a key={id} href={"/api/media/" + id + "?original"} target="_blank" rel="noreferrer">
+                    <MediaThumb id={id} />
+                  </a>
+                ))}
+              </div>
+            )}
+            {post.scheduledAt && (
+              <div className="row">
+                <CalendarDays size={16} />
+                {dateLabel(post.scheduledAt, language, post.timezone)} · {post.timezone}
+              </div>
+            )}
+            <div className="choice-stack">
+              {post.targets.map((target) => {
+                const variant = effectiveContent(
+                  post.content,
+                  post.content.targets.find((item) => item.accountId === target.accountId)!,
+                );
+                return (
+                  <div key={target.id} className="delivery">
+                    <div className="toolbar-row">
+                      <div className="row">
+                        <NetworkIcon network={target.network} size={26} />
+                        <b>{target.name}</b>
+                      </div>
+                      <State value={target.state} />
+                    </div>
+                    {variant.text !== post.content.text && <p>{variant.text}</p>}
+                    {target.errorCode && <small>{t(target.errorCode)}</small>}
+                    {target.remoteId && (
+                      <small>
+                        {t("remoteId")} · {target.remoteId}
+                      </small>
+                    )}
+                    {target.publishedAt && (
+                      <small>{dateLabel(target.publishedAt, language, brand.timezone)}</small>
+                    )}
+                    {target.remoteUrl?.startsWith("https://") && (
+                      <a className="text-btn" target="_blank" rel="noreferrer" href={target.remoteUrl}>
+                        {t("link")}
+                        <ExternalLink size={14} />
+                      </a>
+                    )}
+                    {target.attempts && target.attempts.length > 0 && (
+                      <details>
+                        <summary>
+                          {t("attempts")} · {target.attempt}
+                        </summary>
+                        {target.attempts.map((attempt, index) => (
+                          <small key={index}>
+                            {dateLabel(attempt.startedAt, language, brand.timezone)} ·{" "}
+                            {t(attempt.operation)} · {t(attempt.outcome || "pending")}
+                          </small>
+                        ))}
+                      </details>
+                    )}
+                    {target.state === "failed" && (
+                      <button
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          perform(() =>
+                            api("retry_failed_targets", {
+                              ...base,
+                              requestId: requestId(),
+                              accountIds: [target.accountId],
+                            }),
+                          )
+                        }
+                      >
+                        <RotateCcw size={15} />
+                        {t("retryFailed")}
+                      </button>
+                    )}
+                    {["uncertain", "action_required"].includes(target.state) && (
+                      <button className="secondary" onClick={() => setResolve(target)}>
+                        {t("resolve")}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {moving ? (
+              <>
+                <TimePicker timing={timing} change={setTiming} />
+                <div className="actions">
+                  <button className="secondary" onClick={() => setMoving(false)}>
+                    {t("back")}
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() =>
+                      perform(() =>
+                        api("reschedule_post", {
+                          ...base,
+                          requestId: requestId(),
+                          at: instant(timing),
+                          timezone: timing.zone,
+                        }),
+                      )
+                    }
+                  >
+                    {t("confirm")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="row wrap">
+                {editable && (
+                  <button className="primary" onClick={() => edit({ post })}>
+                    <Edit3 size={15} />
+                    {t("edit")}
+                  </button>
+                )}
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    perform(async () => {
+                      const result = await api<{ postId: string }>("duplicate_post", {
+                        ...query,
+                        requestId: requestId(),
+                      });
+                      notify(t("draftSaved"));
+                      inspect(result.postId);
+                    })
+                  }
+                >
+                  <Copy size={15} />
+                  {t("duplicate")}
+                </button>
+                {editable && post.status === "scheduled" && (
+                  <>
+                    <button className="secondary" onClick={() => setMoving(true)}>
+                      {t("reschedule")}
+                    </button>
+                    <button
+                      className="text-btn danger"
+                      disabled={busy}
+                      onClick={() =>
+                        perform(async () => {
+                          if (window.confirm(t("cancelConfirm")))
+                            await api("cancel_schedule", { ...base, requestId: requestId() });
+                        })
+                      }
+                    >
+                      <Ban size={15} />
+                      {t("cancelSchedule")}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </>
+        )}
+        {issue && (
+          <p role="alert" className="error">
+            {issue}
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}

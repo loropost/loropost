@@ -1,0 +1,278 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { Upload, Images, Check, Plus, Trash2, Play, ExternalLink } from "lucide-react";
+import type { Asset } from "@loro/contracts/index";
+import {
+  api,
+  requestId,
+  useQuery,
+  useStudio,
+  Empty,
+  Spinner,
+  Modal,
+  MediaThumb,
+  State,
+  useAction,
+} from "./common";
+type MediaList = { items: Asset[]; hasMore: boolean };
+export function FileUpload({ onReady }: { onReady?: (asset: Asset) => void }) {
+  const { brand, t, notify, refresh } = useStudio();
+  const picker = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState("");
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  async function upload(files: File[]) {
+    if (!files.length || controller.current) return;
+    controller.current = new AbortController();
+    const signal = controller.current.signal,
+      brandId = brand.id;
+    try {
+      for (const [index, file] of files.entries()) {
+        if (signal.aborted) break;
+        const status = (state: string) =>
+          setProgress(t(state) + " " + (index + 1) + "/" + files.length);
+        status("uploading");
+        const data = await api<{ url: string; headers: Record<string, string>; mediaId: string }>(
+          "create_upload",
+          { brandId, requestId: requestId(), name: file.name, size: file.size, mime: file.type },
+          signal,
+        );
+        const response = await fetch(data.url, {
+          method: "PUT",
+          body: file,
+          headers: data.headers,
+          credentials: "omit",
+          redirect: "error",
+          signal,
+        });
+        if (!response.ok) throw new Error("upload_failed");
+        await api(
+          "complete_upload",
+          { brandId, requestId: requestId(), mediaId: data.mediaId },
+          signal,
+        );
+        refresh();
+        if (onReady) {
+          status("verifying");
+          for (let attempt = 0; attempt < 120 && !signal.aborted; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 1250));
+            const result = await api<MediaList>(
+              "list_media",
+              { brandId, mediaId: data.mediaId },
+              signal,
+            );
+            const asset = result.items[0];
+            if (asset?.status === "invalid") throw new Error(asset.errorCode || "invalid_media");
+            if (asset?.status === "ready") {
+              onReady(asset);
+              break;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted)
+        notify(
+          t(error instanceof Error && !(error instanceof TypeError) ? error.message : "upload_failed"),
+          true,
+        );
+    } finally {
+      controller.current = null;
+      setProgress("");
+      refresh();
+    }
+  }
+  return (
+    <>
+      <input
+        type="file"
+        ref={picker}
+        hidden
+        multiple
+        accept="video/mp4,image/jpeg,image/png"
+        aria-label={t("upload")}
+        onChange={(event) => {
+          void upload(Array.from(event.target.files ?? []));
+          event.target.value = "";
+        }}
+      />
+      <button
+        type="button"
+        className="secondary"
+        disabled={!!progress}
+        onClick={() => picker.current?.click()}
+      >
+        {progress ? <Spinner /> : <Upload size={16} />}
+        {progress || t("upload")}
+      </button>
+    </>
+  );
+}
+export function MediaGrid({
+  selected = [],
+  choose,
+}: {
+  selected?: string[];
+  choose?: (asset: Asset) => void;
+}) {
+  const { brand, t, refresh, edit } = useStudio();
+  const [offset, setOffset] = useState(0),
+    [detail, setDetail] = useState<Asset>();
+  const { data, error } = useQuery<MediaList>("list_media", { brandId: brand.id, limit: 24, offset });
+  const pending = data?.items.some(
+    (item) => item.status === "verifying" || item.status === "uploading",
+  );
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(refresh, 2200);
+    return () => clearTimeout(timer);
+  }, [pending, refresh, data]);
+  const { run, busy } = useAction();
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <Spinner />;
+  return (
+    <>
+      {!data.items.length ? (
+        <Empty icon={<Images />} title={t("emptyLibrary")} detail={t("uploadHelp")} />
+      ) : (
+        <div className={"media-grid" + (choose ? " small" : "")}>
+          {data.items.map((asset) => {
+            const checked = selected.includes(asset.id);
+            return (
+              <button
+                type="button"
+                key={asset.id}
+                className="media-tile"
+                aria-pressed={checked}
+                disabled={!!choose && asset.status !== "ready"}
+                onClick={() => (choose ? choose(asset) : setDetail(asset))}
+              >
+                <div className="media-frame">
+                  {asset.status === "ready" ? (
+                    <MediaThumb large id={asset.id} />
+                  ) : (
+                    <State value={asset.status} />
+                  )}
+                  {asset.durationMs ? (
+                    <span className="duration">
+                      <Play size={11} />
+                      {Math.round(asset.durationMs / 1000)}s
+                    </span>
+                  ) : null}
+                  {checked && (
+                    <span className="checked">
+                      <Check size={16} />
+                    </span>
+                  )}
+                </div>
+                <b className="truncate">{asset.name}</b>
+                {!choose && (
+                  <small>
+                    {asset.width ? asset.width + " × " + asset.height : ""} ·{" "}
+                    {(asset.size / 1048576).toFixed(2)} MB
+                  </small>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {(offset > 0 || data.hasMore) && (
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={!offset}
+            onClick={() => setOffset(offset - 24)}
+          >
+            {t("previous")}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={!data.hasMore}
+            onClick={() => setOffset(offset + 24)}
+          >
+            {t("next")}
+          </button>
+        </div>
+      )}
+      {detail && (
+        <Modal title={detail.name} close={() => setDetail(undefined)}>
+          <div className="modal-body flow">
+            {detail.status === "ready" ? (
+              <AssetPreview asset={detail} />
+            ) : (
+              <p>{t(detail.errorCode || detail.status)}</p>
+            )}
+            <div className="toolbar-row">
+              <button
+                className="icon-btn danger"
+                title={t("delete")}
+                aria-label={t("delete")}
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    if (!window.confirm(t("deleteWarning"))) return;
+                    await api("delete_media", {
+                      brandId: brand.id,
+                      mediaId: detail.id,
+                      requestId: requestId(),
+                    });
+                    setDetail(undefined);
+                    refresh();
+                  })
+                }
+              >
+                <Trash2 size={17} />
+              </button>
+              {detail.status === "ready" && (
+                <>
+                  <a
+                    className="text-btn"
+                    href={"/api/media/" + detail.id + "?original"}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t("original")}
+                    <ExternalLink size={15} />
+                  </a>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setDetail(undefined);
+                      edit({ asset: detail });
+                    }}
+                  >
+                    <Plus size={16} />
+                    {t("useMedia")}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+export function AssetPreview({ asset }: { asset: Asset }) {
+  const src = "/api/media/" + asset.id + "?original";
+  return asset.mime.startsWith("video") ? (
+    <video controls preload="metadata" playsInline className="preview-file" src={src} />
+  ) : (
+    <img className="preview-file" alt={asset.name} src={src} />
+  );
+}
+export function Library() {
+  const { t } = useStudio();
+  return (
+    <div className="flow">
+      <div className="toolbar-row">
+        <p>{t("uploadHelp")}</p>
+        <FileUpload />
+      </div>
+      <MediaGrid />
+    </div>
+  );
+}
