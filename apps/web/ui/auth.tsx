@@ -1,4 +1,5 @@
 "use client";
+import { ThemeSwitch } from "./theme";
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Check, FlaskConical, Radio, Eye, EyeOff } from "lucide-react";
 import {
@@ -62,7 +63,10 @@ export function SignIn({
       <div className="sign-content">
         <header>
           <Logo />
-          <LanguageSwitch language={language} change={change} />
+          <div className="display-controls">
+            <ThemeSwitch t={t} />
+            <LanguageSwitch language={language} change={change} />
+          </div>
         </header>
         <form method="post" action="/api/session" onSubmit={submit}>
           <noscript>

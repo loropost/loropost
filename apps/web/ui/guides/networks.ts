@@ -1,0 +1,346 @@
+import type { Network } from "@loro/contracts/index";
+import type { Language } from "../common";
+
+type ActionLink = { label: string; href: string };
+type Task = { title: string; body: string; links?: ActionLink[] };
+export type GuideContent = {
+  label: string;
+  intro: string;
+  account: string;
+  accountHint: string;
+  access: string;
+  console: ActionLink;
+  docs: string;
+  tasks: Task[];
+  oauth: string;
+  webhook?: string;
+  scopeHelp: string;
+  idName: string;
+  secretName: string;
+  findKeys: string;
+  authorize: string;
+  trouble: string;
+};
+
+export function guideContent(network: Network, language: Language, directPost: boolean): GuideContent {
+  const text = (en: string, es: string) => (language === "es" ? es : en);
+  const meta = { label: "Meta for Developers", href: "https://developers.facebook.com/apps/" };
+  switch (network) {
+    case "instagram":
+      return {
+        label: text("Professional account", "Cuenta profesional"),
+        intro: text(
+          "Connect a Business or Creator profile through Instagram Login.",
+          "Vincula un perfil de empresa o creador con Instagram Login.",
+        ),
+        account: text("An Instagram professional profile", "Un perfil profesional de Instagram"),
+        accountHint: text(
+          "Switch to a professional account in Instagram if your profile is personal. A linked Facebook Page is optional for this login.",
+          "Si tu perfil es personal, cámbialo a profesional en Instagram. Para este método de acceso, vincular una página de Facebook es opcional.",
+        ),
+        access: text(
+          "Access to Meta for Developers and the Instagram account you’ll use for testing.",
+          "Acceso a Meta for Developers y a la cuenta de Instagram que usarás para las pruebas.",
+        ),
+        console: meta,
+        docs: "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login/",
+        tasks: [
+          {
+            title: text("Choose your Meta app", "Elige tu aplicación de Meta"),
+            body: text(
+              "Open My Apps. Select an existing app or click Create App. Choose the Instagram use case, name your app and add a contact email.",
+              "Abre Mis aplicaciones. Selecciona una existente o pulsa Crear aplicación. Elige el caso de uso de Instagram, añade un nombre y un correo de contacto.",
+            ),
+          },
+          {
+            title: text("Set up Instagram Login", "Configura Instagram Login"),
+            body: text(
+              "In the Instagram product, open API setup with Instagram login. Choose Set up Instagram business login and open Business login settings.",
+              "En el producto Instagram, entra en Configuración de la API con inicio de sesión de Instagram. Abre la configuración del inicio de sesión para empresas.",
+            ),
+          },
+          {
+            title: text("Add a test profile", "Añade un perfil de prueba"),
+            body: text(
+              "Add your professional account to the app. If Meta sends a tester invitation, accept it in that profile’s Instagram settings. Other customers’ accounts may require Advanced Access.",
+              "Añade tu cuenta profesional a la aplicación. Si Meta envía una invitación de prueba, acéptala desde los ajustes de ese perfil en Instagram. Para cuentas de terceros, revisa el acceso avanzado.",
+            ),
+          },
+        ],
+        oauth: text(
+          "Paste this into Valid OAuth Redirect URIs in Instagram business login settings.",
+          "Pega esta dirección en URI de redireccionamiento de OAuth válidos del inicio de sesión de Instagram para empresas.",
+        ),
+        webhook: text(
+          "Use this same URL for both the deauthorization callback and the data deletion request callback.",
+          "Usa esta misma URL en los campos de desautorización y de solicitudes de eliminación de datos.",
+        ),
+        scopeHelp: text(
+          "Check these permissions for profile access, publishing and insights in your Instagram use case.",
+          "Revisa estos permisos de perfil, publicación y estadísticas en el caso de uso de Instagram.",
+        ),
+        idName: "Instagram App ID",
+        secretName: "Instagram App Secret",
+        findKeys: text(
+          "In Instagram → API setup with Instagram login, copy the Instagram product’s own ID and secret.",
+          "En Instagram → Configuración de la API con inicio de sesión de Instagram, copia el ID y el secreto específicos del producto Instagram.",
+        ),
+        authorize: text(
+          "Sign in to the professional profile, allow the requested permissions and confirm the @username when you return.",
+          "Entra con el perfil profesional, revisa los permisos y confirma el @usuario al volver.",
+        ),
+        trouble: text(
+          "Wrong profile? Check that you accepted the tester invitation and used the Instagram credentials. Sign in again with the correct account.",
+          "¿Aparece otro perfil? Revisa la invitación de prueba y las credenciales de Instagram. Vuelve a entrar con la cuenta correcta.",
+        ),
+      };
+    case "facebook":
+      return {
+        label: text("Facebook Page", "Página de Facebook"),
+        intro: text(
+          "Choose a Page you manage and give LoroPost permission to publish to it.",
+          "Elige una página que administras y concede a LoroPost permiso para publicar en ella.",
+        ),
+        account: text("A Page you can publish to", "Una página en la que puedas publicar"),
+        accountHint: text(
+          "Sign in with the Facebook profile that manages the Page. Your Page is the destination. Personal timelines are unsupported.",
+          "Entra con el perfil de Facebook que administra la página. El destino será la página. Los perfiles personales quedan fuera de esta integración.",
+        ),
+        access: text(
+          "A Meta developer account and permission to create content on the Page.",
+          "Una cuenta de desarrollador de Meta y permiso para crear contenido en la página.",
+        ),
+        console: meta,
+        docs: "https://developers.facebook.com/docs/pages-api/posts/",
+        tasks: [
+          {
+            title: text("Open or create your Meta app", "Abre o crea tu aplicación de Meta"),
+            body: text(
+              "In My Apps, choose an app that can manage Pages or create one with the Pages use case. Add a name and a contact email.",
+              "En Mis aplicaciones, elige una compatible con la gestión de páginas o crea una con ese caso de uso. Añade el nombre y el correo de contacto.",
+            ),
+          },
+          {
+            title: text("Enable Facebook Login", "Activa el inicio de sesión de Facebook"),
+            body: text(
+              "Add Facebook Login for the web. Under Settings, turn on Client OAuth Login and Web OAuth Login. Keep the redirect settings open.",
+              "Añade el inicio de sesión de Facebook para web. En Configuración, activa el inicio de sesión de cliente y el de navegador mediante OAuth. Deja abiertos los ajustes de redirección.",
+            ),
+          },
+          {
+            title: text("Check Page access", "Revisa el acceso a la página"),
+            body: text(
+              "In development, use a profile with an app role and Page access. Confirm the Page lets that profile create content and view insights. Check review requirements for other users.",
+              "En desarrollo, usa un perfil con rol en la aplicación y acceso a la página. Comprueba que pueda crear contenido y consultar estadísticas. Revisa los requisitos de Meta para otros usuarios.",
+            ),
+          },
+        ],
+        oauth: text(
+          "In Facebook Login → Settings, add this to Valid OAuth Redirect URIs.",
+          "En Inicio de sesión de Facebook → Configuración, añade esta dirección a URI de redireccionamiento de OAuth válidos.",
+        ),
+        webhook: text(
+          "Paste this URL in the deauthorization and data deletion callback fields. Use the callback option for deletion requests.",
+          "Pega la misma URL en los campos de desautorización y eliminación de datos. Para la eliminación, elige la opción de URL de devolución de llamada.",
+        ),
+        scopeHelp: text(
+          "These are the permissions LoroPost requests for Pages. Check access for each format, including video, before publishing.",
+          "Estos son los permisos que solicita LoroPost para páginas. Verifica el acceso a cada formato, incluido el vídeo, antes de publicar.",
+        ),
+        idName: "App ID",
+        secretName: "App Secret",
+        findKeys: text(
+          "Open App settings → Basic in the Meta app. Use its App ID and App Secret.",
+          "En la aplicación de Meta, abre Configuración de la aplicación → Básica. Usa su identificador y su clave secreta.",
+        ),
+        authorize: text(
+          "Sign in to Facebook, allow access to the intended Page and select that Page by name and ID on your return.",
+          "Entra en Facebook, autoriza la página elegida y confirma el nombre y el ID de la página al volver.",
+        ),
+        trouble: text(
+          "Page missing? Check your Page tasks and edit the Pages allowed in Facebook’s business integrations before reconnecting.",
+          "¿No aparece la página? Revisa tus tareas y las páginas autorizadas en Integraciones empresariales de Facebook antes de volver a conectar.",
+        ),
+      };
+    case "youtube":
+      return {
+        label: text("YouTube channel", "Canal de YouTube"),
+        intro: text(
+          "Let your channel share upload access and analytics through Google OAuth.",
+          "Autoriza la subida de vídeos y la consulta de estadísticas del canal con Google OAuth.",
+        ),
+        account: text(
+          "A Google account with a YouTube channel",
+          "Una cuenta de Google con canal de YouTube",
+        ),
+        accountHint: text(
+          "Select one channel on each authorization. Use a test channel while the app is in testing.",
+          "Selecciona un solo canal en cada autorización. Usa un canal de prueba durante la configuración.",
+        ),
+        access: text(
+          "Access to a Google Cloud project, plus public privacy and terms pages for your installation.",
+          "Acceso a un proyecto de Google Cloud y páginas públicas de privacidad y condiciones de tu instalación.",
+        ),
+        console: {
+          label: "Google Cloud",
+          href: "https://console.cloud.google.com/projectselector2/home/dashboard",
+        },
+        docs: "https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps",
+        tasks: [
+          {
+            title: text("Enable both APIs in one project", "Activa las dos API en el mismo proyecto"),
+            body: text(
+              "Create or select a Google Cloud project. Open each API below, check the project name and click Enable.",
+              "Crea o selecciona un proyecto de Google Cloud. Abre cada API, comprueba el nombre del proyecto y pulsa Habilitar.",
+            ),
+            links: [
+              {
+                label: "YouTube Data API v3",
+                href: "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+              },
+              {
+                label: "YouTube Analytics API",
+                href: "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com",
+              },
+            ],
+          },
+          {
+            title: text("Configure consent", "Configura el consentimiento"),
+            body: text(
+              "In Google Auth Platform, complete Branding, choose your audience and add your Google account under Test users if using external testing.",
+              "En Google Auth Platform, completa la información de marca, elige el público y añade tu cuenta en Usuarios de prueba si eliges pruebas externas.",
+            ),
+            links: [
+              { label: "Google Auth Platform", href: "https://console.cloud.google.com/auth/branding" },
+            ],
+          },
+          {
+            title: text("Create the web client", "Crea el cliente web"),
+            body: text(
+              "Go to Clients → Create client → Web application. Keep this window open for the redirect URI.",
+              "Ve a Clientes → Crear cliente → Aplicación web. Deja la ventana abierta para añadir la URI de redirección.",
+            ),
+            links: [
+              {
+                label: text("OAuth clients", "Clientes de OAuth"),
+                href: "https://console.cloud.google.com/auth/clients",
+              },
+            ],
+          },
+        ],
+        oauth: text(
+          "Paste under Authorized redirect URIs in your web client, then save. JavaScript origins are a separate field.",
+          "Pega esta dirección en URI de redireccionamiento autorizados del cliente web y guarda. Los orígenes de JavaScript tienen un campo distinto.",
+        ),
+        scopeHelp: text(
+          "Under Data Access in Google Auth Platform, add the scopes below. Native scheduling adds the video update scope.",
+          "En Acceso a datos de Google Auth Platform, añade los permisos indicados. La programación nativa añade el permiso de actualización de vídeos.",
+        ),
+        idName: "Client ID",
+        secretName: "Client Secret",
+        findKeys: text(
+          "Use the ID and secret from the web client in Google Auth Platform → Clients. Save the secret securely when Google displays it.",
+          "Usa el ID y el secreto del cliente web de Google Auth Platform → Clientes. Guarda el secreto de forma segura cuando Google lo muestre.",
+        ),
+        authorize: text(
+          "Choose one channel, review consent and confirm the channel on your return. Uploads from unverified projects can be restricted to private visibility.",
+          "Elige un canal, revisa el consentimiento y confirma el canal al volver. Los proyectos sin verificar pueden tener las subidas restringidas a privado.",
+        ),
+        trouble: text(
+          "Access blocked? Check test users, both APIs and the exact redirect URI in this project. A testing grant may need reauthorization.",
+          "¿Acceso bloqueado? Comprueba los usuarios de prueba, las dos API y la URI exacta del proyecto. En pruebas puede ser necesario volver a autorizar.",
+        ),
+      };
+    case "tiktok":
+      return {
+        label: directPost ? "Direct Post" : text("Creator inbox", "Bandeja del creador"),
+        intro: directPost
+          ? text(
+              "Connect an eligible creator using TikTok Direct Post.",
+              "Conecta una cuenta de creador apta para Direct Post.",
+            )
+          : text(
+              "Transfer a video to your TikTok inbox, then open TikTok to edit and publish.",
+              "Envía el vídeo a tu bandeja de TikTok y termina de editarlo y publicarlo en la aplicación.",
+            ),
+        account: text("A TikTok developer account", "Una cuenta de TikTok for Developers"),
+        accountHint: text(
+          "Use Sandbox to test with an authorized target user. Review which products and permissions are available for this app.",
+          "Usa Sandbox para probar con un usuario autorizado. Revisa qué productos y permisos están disponibles para la aplicación.",
+        ),
+        access: directPost
+          ? text(
+              "Direct Post needs its own approval and explicit creator choices. Review TikTok’s eligibility rules first.",
+              "Direct Post requiere permisos propios y decisiones explícitas del creador. Revisa primero los requisitos de TikTok.",
+            )
+          : text(
+              "Start with Upload to TikTok. The creator receives a notification and completes the post on their phone.",
+              "Empieza con Upload to TikTok. El creador recibirá una notificación para terminar en el móvil.",
+            ),
+        console: { label: "TikTok for Developers", href: "https://developers.tiktok.com/portal/apps" },
+        docs: directPost
+          ? "https://developers.tiktok.com/doc/content-posting-api-get-started"
+          : "https://developers.tiktok.com/doc/content-posting-api-get-started-upload-content",
+        tasks: [
+          {
+            title: text("Register a web app", "Registra una aplicación web"),
+            body: text(
+              "In Manage apps, select or create an app. Choose the owner, add the website and complete the privacy and terms fields.",
+              "En Manage apps, elige o crea una aplicación. Selecciona el propietario, añade la web y completa los campos de privacidad y condiciones.",
+            ),
+          },
+          {
+            title: text("Add the products", "Añade los productos"),
+            body: directPost
+              ? text(
+                  "Add Login Kit for Web and Content Posting API. Enable Direct Post only for an authorized use case.",
+                  "Añade Login Kit para Web y Content Posting API. Activa Direct Post solo si tu caso está autorizado.",
+                )
+              : text(
+                  "In Products, add Login Kit for Web and Content Posting API. Use Upload to TikTok for inbox delivery.",
+                  "En Products, añade Login Kit para Web y Content Posting API. Usa Upload to TikTok para enviar a la bandeja.",
+                ),
+          },
+          {
+            title: text("Choose your test user", "Elige tu usuario de prueba"),
+            body: text(
+              "Open Sandbox, add a target user and authorize them on TikTok. Stay in the same environment when copying credentials.",
+              "Abre Sandbox, añade un usuario de prueba y autorízalo en TikTok. Mantén el mismo entorno al copiar las credenciales.",
+            ),
+            links: [
+              {
+                label: text("Sandbox guide", "Guía de Sandbox"),
+                href: "https://developers.tiktok.com/doc/add-a-sandbox/",
+              },
+            ],
+          },
+        ],
+        oauth: text(
+          "In Login Kit → Web, register this exact Redirect URI and save it.",
+          "En Login Kit → Web, registra esta dirección exacta en Redirect URI y guarda.",
+        ),
+        webhook: text(
+          "Set the webhook callback for authorization removal to this address.",
+          "Configura esta dirección como URL del webhook para la retirada de autorización.",
+        ),
+        scopeHelp: text(
+          "Request the scopes below in Scopes. Sandbox and production have separate approvals and credentials.",
+          "Solicita los permisos indicados en Scopes. Sandbox y producción tienen credenciales y autorizaciones independientes.",
+        ),
+        idName: "Client key",
+        secretName: "Client secret",
+        findKeys: text(
+          "In your app’s Credentials, use the client key as the ID and the client secret as the secret.",
+          "En Credentials, usa Client key como identificador y Client secret como secreto.",
+        ),
+        authorize: text(
+          "Allow access in TikTok, review the profile name and confirm it in LoroPost. Connecting does not upload a video.",
+          "Autoriza el acceso en TikTok, revisa el nombre del perfil y confírmalo en LoroPost. La conexión no sube ningún vídeo.",
+        ),
+        trouble: text(
+          "Account unavailable? Check the target user, the Sandbox environment and the approved content posting scope.",
+          "¿Cuenta no disponible? Comprueba el usuario de prueba, el entorno Sandbox y el permiso aprobado para enviar vídeos.",
+        ),
+      };
+  }
+}

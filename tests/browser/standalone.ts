@@ -8,30 +8,46 @@ import { mkdirSync } from "node:fs";
 export const root = "http://127.0.0.1:3411";
 import { secret, testDatabase } from "../database";
 export { secret };
-export async function standalone(withPolicies = false, withSite = false) {
+export async function standalone(
+  withPolicies = false,
+  withSite = false,
+  options: { mode?: "self-hosted" | "cloud"; localYouTube?: boolean } = {},
+) {
   const test = await testDatabase();
   const { database, endpoint } = test;
   const db = new pg.Pool({ connectionString: database.href });
   const setupCode = secret();
-  const policies = withPolicies
+  const policies =
+    withPolicies || options.localYouTube
+      ? {
+          PRIVACY_URL: "https://studio.example.invalid/privacy",
+          TERMS_URL: "https://studio.example.invalid/terms",
+          DATA_DELETION_URL: "https://studio.example.invalid/remove",
+        }
+      : {};
+  // Disposable credentials let the browser test exercise the local OAuth start
+  // endpoint. The browser never follows the provider URL or receives a grant.
+  const providers = options.localYouTube
     ? {
-        PRIVACY_URL: "https://studio.example.invalid/privacy",
-        TERMS_URL: "https://studio.example.invalid/terms",
-        DATA_DELETION_URL: "https://studio.example.invalid/remove",
+        LIVE_PROVIDERS: "youtube",
+        YOUTUBE_CLIENT_ID: "local-only.example.invalid",
+        YOUTUBE_CLIENT_SECRET: secret(),
+        DISABLE_DELIVERIES: "true",
       }
-    : {};
+    : { LIVE_PROVIDERS: "" };
   const env = {
     ...test.env,
     ...policies,
     NODE_ENV: "production" as const,
     NEXT_TELEMETRY_DISABLED: "1",
+    DEPLOYMENT_MODE: options.mode ?? "self-hosted",
     PUBLIC_SITE_URL: withSite ? "http://localhost:3411" : "",
     APP_URL: root,
     DATABASE_URL: database.href,
     TOKEN_KEYS: "1:" + secret(),
     BOOTSTRAP_HASH: createHash("sha256").update(setupCode).digest("hex"),
     DEMO_ENABLED: "true",
-    LIVE_PROVIDERS: "",
+    ...providers,
     MCP_CLIENTS: JSON.stringify({ studio: ["http://127.0.0.1:4137/callback"] }),
   };
   mkdirSync(".local", { mode: 0o700, recursive: true });
@@ -53,13 +69,14 @@ export async function standalone(withPolicies = false, withSite = false) {
     const variables = {
       ...policies,
       DATABASE_URL: url.href,
+      DEPLOYMENT_MODE: env.DEPLOYMENT_MODE,
       PUBLIC_SITE_URL: env.PUBLIC_SITE_URL,
       APP_URL: root,
       MCP_CLIENTS: env.MCP_CLIENTS,
       TOKEN_KEYS: env.TOKEN_KEYS,
       BOOTSTRAP_HASH: env.BOOTSTRAP_HASH,
       DEMO_ENABLED: "true",
-      LIVE_PROVIDERS: "",
+      ...providers,
       S3_ENDPOINT: "http://s3:8333",
       S3_PUBLIC_ENDPOINT: endpoint.origin,
       S3_BUCKET: process.env.S3_BUCKET,

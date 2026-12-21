@@ -20,6 +20,12 @@ The repository includes two service configurations, Dockerfiles and a variable r
 
 Use Railway’s [config-as-code reference](https://docs.railway.com/config-as-code/reference) and [Dockerfile guide](https://docs.railway.com/builds/dockerfiles). The service Dockerfiles are generated from the same source as Compose. Run `node scripts/railway.mjs` after changing the root Dockerfile. The worker has a 130-second drain window. For a service managed by Railway use platform and database backups alongside independent bucket copies. The bundled snapshot tool targets local Compose only.
 
+## Guided social setup
+
+Set `DEPLOYMENT_MODE=self-hosted` on Web and Worker for your own installation. After the worker has applied `016_provider_guides.sql`, sign in as the owner and choose **Connections → Start guide**. Open the Railway tab in the server step. Copy names from the guide and paste credentials directly into the services' Variables panels. [Seal each secret](https://docs.railway.com/variables#sealed-variables) and check both services before deploying. Keep a separate private record of the values. Follow the [provider checklist](providers.md#guided-setup) before authorizing a test account.
+
+Use `DEPLOYMENT_MODE=cloud` for a managed deployment where the operator supplies provider registrations. It disables installation guides on the server and keeps account authorization available. Existing self-hosted deployments do not need to add the flag.
+
 ## Optional public website
 
 Attach two hostnames to the same **Web** service. For example, use `APP_URL=https://app.example.org` for the dashboard, OAuth, API and MCP and `PUBLIC_SITE_URL=https://example.org` for the public home. Set both as exact origins without paths or trailing slashes. Leave `PUBLIC_SITE_URL` empty to keep the single-host application. Use distinct hostnames even in local testing and preserve the original `Host` header in your proxy. Keep the bucket's browser allowlist limited to the app origin.

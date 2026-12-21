@@ -10,7 +10,7 @@ Plan one post for several accounts, review each version, and see exactly which d
 
 ![LoroPost dashboard with fictional scheduled posts and delivery counts](docs/images/overview.png)
 
-[Sample analytics](docs/images/analytics.png) · [Mobile dashboard](docs/images/mobile.png) · [Railway guide](docs/railway.md) · [Backup and recovery](docs/operations.md)
+[Dark mode](docs/images/dark.png) · [Setup guide](docs/images/setup-guide.png) · [Sample analytics](docs/images/analytics.png) · [Mobile dashboard](docs/images/mobile.png) · [Railway guide](docs/railway.md) · [Backup and recovery](docs/operations.md)
 
 ## Run locally
 
@@ -28,6 +28,12 @@ Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the
 Already cloned the project? Start with `node scripts/local.mjs` in the repository root. The script keeps an existing `.env`. With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
 
 Use **Calendar → Schedule in bulk** to [import drafts from CSV](docs/import.md), review account-specific content and confirm a batch of up to 50 schedules. Importing a file never schedules it automatically.
+
+## Connect your first account
+
+On a self-hosted installation, sign in as the owner and open **Connections → Start guide** under Instagram, Facebook, YouTube or TikTok. Follow the links to the developer console, copy the exact redirect URI and permissions, then set the credentials on your server. Return to **Check setup** and authorize the account for a live brand. The [five-step guides](docs/providers.md#guided-setup) remember where you left off for each network. You can explore them from a simulated brand without sending anything.
+
+The dashboard starts in light mode. Use the moon or sun next to the language selector to switch themes. The sign-in page and workspace share this browser preference.
 
 ## Operator guides
 

@@ -7,22 +7,23 @@ Development preview, checked 2026-12-21. The following checks use isolated data 
 | Check | Result |
 | --- | --- |
 | Locked install, TypeScript, formatting, generated OpenAPI and license notices | Passed |
-| Configuration, connector, time zone, security and SDK unit tests | 24 passed |
-| PostgreSQL and S3 integration suite | 32 passed |
-| Browser scenarios against the production build | 7 passed |
-| Same seven scenarios against the Compose images | 7 passed |
-| Same seven scenarios against both Railway Dockerfiles on local Docker | 7 passed |
+| Configuration, connector, time zone, security and SDK unit tests | 25 passed |
+| PostgreSQL and S3 integration suite | 34 passed |
+| Browser scenarios against the production build | 11 passed |
+| Same scenarios against the Compose images | 11 passed |
+| Same scenarios against both Railway Dockerfiles on local Docker | 11 passed |
+| Administrative reset checks on each pair of container images | 2 passed per pair |
 | Optional Codex CLI 0.178.0 check | Discovered nine read-only tools and retrieved the single authorized brand |
 | Production package audit | No known vulnerabilities reported by `pnpm audit --prod --audit-level high` during this check |
 | Railway configuration | Both service files passed schema validation. Check the [service settings](railway.md#deployment-settings) when deploying. |
 
 A separate installation from a fresh public checkout exposed a duplicate image export when both the migrator and worker were building the same tag. The corrected Compose configuration builds the worker image once. With fresh image names, credentials, volumes and isolated ports, startup, simulated scheduling and a complete stop and restart passed. Replaying a two-destination schedule produced one calendar record, two distinct receipts and two accepted sends after the restart.
 
-The browser runs repeat the same six scenarios. The policy test also verifies that credentials remain disabled before scripts load, the form uses POST and withdrawing consent disables submission. Five consecutive local runs of this scenario passed on the optimized server. They cover owner setup, two-step authentication, recovery codes, browser revocation, operator consent, mobile editing and upload safety, a repeated local time, bulk review, CSV import, analytics export, brand switches, the independent SDK and MCP access. The mobile composer test uses simulated destinations. It checks account-specific text and time handling. It does not certify real provider format acceptance.
+The browser scenarios cover the four localized setup guides, progress after reload, narrow viewports, a live-brand handoff that verifies the locally generated YouTube authorization URL, and server-side exclusion in managed mode. The test stops before visiting Google. They also check the default light appearance on a dark system, keyboard switching and server-rendered theme persistence. The policy test also verifies that credentials remain disabled before scripts load, the form uses POST and withdrawing consent disables submission. Five consecutive local runs of this scenario passed on the optimized server. They cover owner setup, two-step authentication, recovery codes, browser revocation, operator consent, mobile editing and upload safety, a repeated local time, bulk review, CSV import, analytics export, brand switches, the independent SDK and MCP access. The mobile composer test uses simulated destinations. It checks account-specific text and time handling. It does not certify real provider format acceptance.
 
 The MCP scenario uploads a short video, creates and schedules a draft, restarts the worker, then observes one confirmed delivery and one simulated failure. Retrying just the failed account produces two receipts from two accepted sends. The successful account has one attempt and the second has two. Another read-only client cannot issue the publish operation. The server rejects a reused OAuth code.
 
-The integration suite covers concurrent work, interrupted replies, target-level revocation, provider cooldowns, stale revisions, media immutability, encryption-key rotation, restoration with later erasures and scope isolation. An Instagram simulation checks a delayed container after two hours and stops before requesting publication. A separate Facebook simulation confirms a previously submitted post after the same delay. See the [release checks](acceptance.md).
+Setup tests exercise session and owner checks, redaction of provider credentials, stale worker heartbeats, consent and the exclusion of simulated grants. The integration suite also covers concurrent work, interrupted replies, target-level revocation, provider cooldowns, stale revisions, media immutability, encryption-key rotation, restoration with later erasures and scope isolation. An Instagram simulation checks a delayed container after two hours and stops before requesting publication. A separate Facebook simulation confirms a previously submitted post after the same delay. See the [release checks](acceptance.md).
 
 ## Local load samples
 

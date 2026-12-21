@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { Pause, Play, Plus, Unplug, RefreshCw, ArrowUpRight } from "lucide-react";
 import type { Network, Account } from "@loro/contracts/index";
 import {
@@ -16,11 +17,15 @@ import {
   Group,
   State,
   dateLabel,
+  Spinner,
 } from "./common";
 import { PolicyLinks } from "./policy";
+const ProviderGuides = dynamic(() => import("./guides").then((module) => module.ProviderGuides), {
+  loading: () => <Spinner />,
+});
 type Candidate = { id: string; name: string };
 export function Connections() {
-  const { brand, accounts, t, notify, liveNetworks, refresh, language } = useStudio();
+  const { brand, accounts, t, notify, liveNetworks, refresh, language, providerGuides } = useStudio();
   const [adding, setAdding] = useState<Network>();
   const [flow, setFlow] = useState(""),
     [choices, setChoices] = useState<Candidate[]>([]);
@@ -115,36 +120,40 @@ export function Connections() {
       const { url } = await send<{ url: string }>("/api/connect/start", { network, brandId });
       location.assign(url);
     });
+  const cards = (
+    <div className="connection-grid">
+      {networks.map((network) => {
+        const enabled = brand.simulated || liveNetworks.includes(network);
+        return (
+          <section className="card connection" key={network}>
+            <NetworkIcon network={network} size={38} />
+            <h3>{networkLabels[network]}</h3>
+            <button
+              className="secondary"
+              disabled={!enabled || busy}
+              title={enabled ? t("connect") : t(providerGuides ? "missingKeys" : "unavailable")}
+              onClick={() => connect(network)}
+            >
+              {enabled ? brand.simulated ? <Plus size={15} /> : <ArrowUpRight size={15} /> : null}
+              {t(enabled ? "connect" : providerGuides ? "keysNeeded" : "unavailable")}
+            </button>
+          </section>
+        );
+      })}
+    </div>
+  );
   return (
     <div className="flow spacious">
       {error && <div className="error">{error}</div>}
-      <p>{t(brand.simulated ? "sandboxHelp" : "linkHelp")}</p>
+      {!providerGuides && <p>{t(brand.simulated ? "sandboxHelp" : "linkHelp")}</p>}
       {!brand.simulated && (
         <div className="choice-stack">
           <PolicyLinks t={t} />
           <small>{t("networkDeletion")}</small>
         </div>
       )}
-      <div className="connection-grid">
-        {networks.map((network) => {
-          const enabled = brand.simulated || liveNetworks.includes(network);
-          return (
-            <section className="card connection" key={network}>
-              <NetworkIcon network={network} size={38} />
-              <h3>{networkLabels[network]}</h3>
-              <button
-                className="secondary"
-                disabled={!enabled || busy}
-                title={enabled ? t("connect") : t("missingKeys")}
-                onClick={() => connect(network)}
-              >
-                {enabled ? brand.simulated ? <Plus size={15} /> : <ArrowUpRight size={15} /> : null}
-                {t(enabled ? "connect" : "keysNeeded")}
-              </button>
-            </section>
-          );
-        })}
-      </div>
+
+      {providerGuides ? <ProviderGuides connect={connect} busy={busy} fallback={cards} /> : cards}
       <section className="card">
         <div className="section-head">
           <h2>{t("accounts")}</h2>

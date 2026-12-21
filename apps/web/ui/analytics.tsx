@@ -57,8 +57,8 @@ function Chart({ points }: { points: Observation[] }) {
       <svg viewBox="0 0 670 220" role="img" aria-label={t(points[0].metric)}>
         <defs>
           <linearGradient id="chartFill" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop stopColor="#0caa77" stopOpacity=".22" />
-            <stop offset="1" stopColor="#0caa77" stopOpacity=".01" />
+            <stop stopColor="var(--chart-area)" stopOpacity=".22" />
+            <stop offset="1" stopColor="var(--chart-area)" stopOpacity=".01" />
           </linearGradient>
         </defs>
         {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
@@ -68,7 +68,7 @@ function Chart({ points }: { points: Observation[] }) {
               x2="642"
               y1={23 + fraction * 170}
               y2={23 + fraction * 170}
-              stroke="#e2ece9"
+              stroke="var(--chart-grid)"
               strokeDasharray="4 4"
             />
             <text x="0" y={27 + fraction * 170}>
@@ -88,7 +88,7 @@ function Chart({ points }: { points: Observation[] }) {
               <path
                 d={path}
                 fill="none"
-                stroke="#078761"
+                stroke="var(--chart-line)"
                 strokeWidth="2.8"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -98,7 +98,7 @@ function Chart({ points }: { points: Observation[] }) {
         })}
         {coords.map(({ x, y, point }, index) => (
           <g key={point.period}>
-            <circle r={points.length > 40 ? 2 : 4} fill="#087e5d" cx={x} cy={y}>
+            <circle r={points.length > 40 ? 2 : 4} fill="var(--chart-line)" cx={x} cy={y}>
               <title>
                 {point.period} · {point.value.toLocaleString(language)}
               </title>

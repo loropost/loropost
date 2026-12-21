@@ -11,7 +11,7 @@
 }
 .metric:hover,
 .media-tile:hover {
-  border-color: #a1c9ba;
+  border-color: var(--highlight-line);
   box-shadow: 0 3px 12px #1945350a;
 }
 .metric > span,
@@ -19,7 +19,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #4f625e;
+  color: var(--nav-text);
   font-size: 13px;
   font-weight: 580;
 }
@@ -29,20 +29,20 @@
   flex-shrink: 0;
   justify-content: center;
   border-radius: 11px;
-  background: #e8efff;
-  color: #3c69bb;
+  background: var(--info-bg);
+  color: var(--info);
 }
 .delivered .metric-icon {
   background: var(--mint);
   color: var(--green);
 }
 .drafts .metric-icon {
-  background: #f1ebff;
-  color: #7a54b7;
+  background: var(--violet-bg);
+  color: var(--violet);
 }
 .issues .metric-icon {
-  background: #ffefdd;
-  color: #b86516;
+  background: var(--orange-bg);
+  color: var(--orange);
 }
 .metric strong {
   display: inline-block;
@@ -54,7 +54,7 @@
   position: absolute;
   bottom: 22px;
   right: 20px;
-  color: #9daaa6;
+  color: var(--sub);
 }
 .home-grid,
 .settings-grid {
@@ -120,7 +120,7 @@
   padding: 11px 0 8px;
   gap: 3px;
   border-radius: 13px;
-  background: #f6f8f7;
+  background: var(--bg);
   border: 1px solid transparent;
 }
 .day-strip small {
@@ -138,11 +138,11 @@
   border-radius: 50%;
 }
 .day-strip button:hover {
-  border-color: #8abbab;
+  border-color: var(--highlight-line);
 }
 .day-strip button.is-today {
   background: var(--mint);
-  color: #006149;
+  color: var(--green);
 }
 .metric .delivery-count {
   font-size: 11px;
@@ -160,10 +160,10 @@
 }
 .day-strip button[aria-pressed="true"] {
   background: var(--green);
-  color: white;
+  color: var(--on-green);
 }
 .day-strip button[aria-pressed="true"] small {
-  color: white;
+  color: var(--on-green);
 }
 .post-list {
   padding: 0 22px 8px;
@@ -175,7 +175,7 @@
   text-align: left;
   padding: 16px 0;
   gap: 14px;
-  border-top: 1px solid #ecf0ee;
+  border-top: 1px solid var(--subtle-line);
 }
 .post-row:first-child {
   border-top: none;
@@ -206,7 +206,7 @@
   border-radius: 10px;
   display: inline-grid;
   flex: none;
-  background: #eef3f1;
+  background: var(--soft);
   vertical-align: middle;
 }
 .thumb.large {
@@ -217,7 +217,7 @@
 }
 .thumb.placeholder {
   place-items: center;
-  color: #6b9587;
+  color: var(--muted);
 }
 .network {
   display: inline-grid;
@@ -254,12 +254,12 @@
   padding-left: 4px;
 }
 .social-stack .network {
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px var(--surface);
   margin-left: -4px;
   border-radius: 50%;
 }
 .chevron {
-  color: #8e9e9a;
+  color: var(--sub);
 }
 .account-list {
   padding: 0 22px 12px;
@@ -274,13 +274,13 @@
   font-size: 13px;
 }
 .account-line + .account-line {
-  border-top: 1px solid #edf2ef;
+  border-top: 1px solid var(--subtle-line);
 }
 .account-line > span:nth-child(2) {
   flex: 1;
 }
 .feature-card {
-  background: #d6f5e1 url(/island.svg) no-repeat right -10px top 56%;
+  background: var(--hero-shade) var(--island) no-repeat right -10px top 56%;
   background-size: 50% auto;
   position: relative;
   border-radius: 18px;
@@ -291,14 +291,14 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, #d9f6e5 48%, transparent 73%);
+  background: linear-gradient(90deg, var(--hero-shade) 48%, transparent 73%);
 }
 .feature-card h2,
 .feature-card button {
   position: relative;
 }
 .feature-card h2 {
-  color: #0a4736;
+  color: var(--hero-heading);
   margin-bottom: 16px;
 }
 .empty {
@@ -336,8 +336,8 @@
   line-height: 1.55;
   padding: 4px 9px;
   width: fit-content;
-  color: #566266;
-  background: #eff2f2;
+  color: var(--chip);
+  background: var(--chip-bg);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -350,31 +350,31 @@
 .state.active,
 .state.published,
 .state.ready {
-  background: #e2f6ec;
-  color: #107855;
+  background: var(--mint);
+  color: var(--green);
 }
 .state.queued,
 .state.processing,
 .state.sending,
 .state.verifying {
-  color: #345da8;
-  background: #edf3ff;
+  color: var(--info);
+  background: var(--info-bg);
 }
 .state.uncertain,
 .state.failed,
 .state.reconnect,
 .state.invalid {
-  color: #ae3e31;
-  background: #ffede9;
+  color: var(--danger);
+  background: var(--error-bg);
 }
 .state.partial,
 .state.action_required,
 .state.paused {
-  color: #96570c;
-  background: #fff3d9;
+  color: var(--caution);
+  background: var(--caution-bg);
 }
 .segmented {
-  background: #e9efec;
+  background: var(--segment-bg);
   border-radius: 11px;
   gap: 2px;
   padding: 4px;
@@ -385,7 +385,7 @@
   color: var(--muted);
 }
 .segmented button[aria-pressed="true"] {
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 1px 5px #122c2311;
   color: var(--green);
 }
@@ -429,8 +429,8 @@
   min-height: 47vh;
 }
 .date-cell.outside {
-  background: #f7f9f8;
-  color: #899894;
+  background: var(--well);
+  color: var(--sub);
 }
 .date-number {
   display: flex;
@@ -451,7 +451,7 @@
 }
 .current .date-number b {
   background: var(--green);
-  color: white;
+  color: var(--on-green);
 }
 .date-number:hover svg,
 .date-number:focus-visible svg {
@@ -460,8 +460,8 @@
 .event {
   width: 100%;
   border-radius: 7px;
-  color: #214b3b;
-  background: #eff4f1;
+  color: var(--event);
+  background: var(--event-bg);
   padding: 7px;
   text-align: left;
   font-size: 11px;
@@ -480,22 +480,22 @@
   box-shadow: inset 0 0 0 1px currentColor;
 }
 .event.queued {
-  background: #edf3ff;
-  color: #314f8b;
+  background: var(--info-bg);
+  color: var(--info);
 }
 .event.published {
   background: var(--mint);
-  color: #095941;
+  color: var(--green);
 }
 .event.failed,
 .event.uncertain,
 .event.action_required {
-  color: #963125;
-  background: #fff0eb;
+  color: var(--danger);
+  background: var(--error-bg);
 }
 .event.partial {
-  background: #fff5da;
-  color: #7e4c00;
+  background: var(--caution-bg);
+  color: var(--caution);
 }
 .event.cancelled {
   color: var(--muted);
@@ -510,7 +510,7 @@
   grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
 }
 .media-tile {
-  background: white;
+  background: var(--surface);
   border-radius: 15px;
   text-align: left;
   padding: 8px 8px 15px;
@@ -559,6 +559,7 @@
 }
 .checked {
   right: 7px;
+  color: var(--on-green);
   top: 7px;
   background: var(--green);
 }
@@ -748,8 +749,8 @@ details .secret {
 }
 .metric-options button[aria-pressed="true"] {
   color: var(--green);
-  background: #effaf5;
-  border-color: #94d1b6;
+  background: var(--selected-bg);
+  border-color: var(--selected-line);
 }
 .metric-options b {
   display: block;
@@ -762,7 +763,7 @@ details .secret {
   overflow: visible;
 }
 .chart text {
-  fill: #73847e;
+  fill: var(--sub);
   font-size: 10px;
 }
 .chart details {
@@ -985,7 +986,7 @@ details .secret {
 .batch-actions {
   position: sticky;
   bottom: 0;
-  background: white;
+  background: var(--surface);
   z-index: 1;
   padding: 13px 0;
   border-top: 1px solid var(--line);

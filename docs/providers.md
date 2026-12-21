@@ -4,6 +4,22 @@ Each operator supplies their own app registrations and authorizations. The publi
 
 Before an authorization test, configure the [operator policies and upload notices](operator-policies.md). YouTube connections require accepted `PRIVACY_URL` and `TERMS_URL` pages. Read the [analytics and retention guide](analytics.md) before comparing provider numbers.
 
+## Guided setup
+
+On a self-hosted installation, sign in to the dashboard as the installation owner. Open **Connections** and choose **Start guide** on a network. You can open a guide from either a simulated or a live brand. **Continue guide** returns to the last step saved for that owner, workspace and network. A progress marker is a bookmark. Authorization status comes from live account grants.
+
+![YouTube setup guide with links to the API library and OAuth client settings](images/setup-guide.png)
+
+1. Check account eligibility, the dashboard origin and any public media requirements.
+2. Open the linked provider console. Create or choose the app and add the products and test accounts indicated.
+3. Copy the redirect URI exactly, including the scheme and path. Register any required callbacks and check the scopes. The values come from the same functions used to start authorization. The guide reflects YouTube native scheduling and TikTok inbox or Direct Post mode.
+4. Choose Railway, Docker Compose or another host. Copy the **names** of the variables. Enter their values directly on the host. Review the existing `LIVE_PROVIDERS` list on both services before enabling another provider. For the first live pilot, pause local sends and check the queue. The pause also affects simulated deliveries.
+5. Redeploy, check the status and choose or create a live brand. **Connect** starts sign-in at the provider. Confirm the exact channel or Page on return. A simulated brand and its posts stay separate.
+
+The checks inspect local configuration, policy acceptance, active grants and recent worker reports. They cannot verify that DNS, provider-side redirects or secrets work, guarantee app review, or prove that a particular format can be published. Opening a guide makes no provider request. It cannot change credentials, enable a network, resume deliveries or publish content.
+
+The server reads `DEPLOYMENT_MODE`. An unset value defaults to `self-hosted` for existing installations. Only the installation owner in an unrestricted browser session can use the guides. In `cloud` mode the owner and other users see the account connection flow for preconfigured integrations. The guide endpoint returns 404 and the dashboard skips setup checks. An invalid mode disables guide access and fails configuration validation. The flag separates onboarding flows. It does not provision a hosted service.
+
 ## Preparation
 
 1. Set a single `APP_URL` origin without a trailing slash. Use a private S3 bucket. Set a public HTTPS S3 endpoint for presigned PUT and GET requests and limit CORS to your web origin.

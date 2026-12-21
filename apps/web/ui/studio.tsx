@@ -1,4 +1,5 @@
 "use client";
+import { ThemeSwitch } from "./theme";
 import { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
@@ -75,8 +76,14 @@ const icons = {
   settings: Settings2,
 };
 type Catalog = { items: Brand[]; demoEnabled: boolean; liveNetworks: Network[] };
-type Props = { initialLanguage: Language; email?: string; setup: boolean; source: string };
-export function Studio({ initialLanguage, email, setup, source }: Props) {
+type Props = {
+  providerGuides: boolean;
+  initialLanguage: Language;
+  email?: string;
+  setup: boolean;
+  source: string;
+};
+export function Studio({ initialLanguage, email, setup, source, providerGuides }: Props) {
   const [language, setLocale] = useState(initialLanguage);
   const t = translator(language);
   function change(next: Language) {
@@ -89,14 +96,24 @@ export function Studio({ initialLanguage, email, setup, source }: Props) {
       (location.protocol === "https:" ? "; Secure" : "");
   }
   if (!email) return <SignIn t={t} setup={setup} language={language} change={change} source={source} />;
-  return <Dashboard email={email} language={language} change={change} source={source} />;
+  return (
+    <Dashboard
+      providerGuides={providerGuides}
+      email={email}
+      language={language}
+      change={change}
+      source={source}
+    />
+  );
 }
 function Dashboard({
+  providerGuides,
   email,
   language,
   change,
   source,
 }: {
+  providerGuides: boolean;
   email: string;
   language: Language;
   change: (locale: Language) => void;
@@ -211,7 +228,10 @@ function Dashboard({
         <div className="card setup-card">
           <header>
             <Logo />
-            <LanguageSwitch language={language} change={change} />
+            <div className="display-controls">
+              <ThemeSwitch t={t} />
+              <LanguageSwitch language={language} change={change} />
+            </div>
           </header>
           <h1>{t("setupBrand")}</h1>
           <BrandForm done={chooseBrand} t={t} demoEnabled={catalog.demoEnabled} />
@@ -234,6 +254,7 @@ function Dashboard({
     brands: catalog.items,
     accounts,
     overview,
+    providerGuides,
     liveNetworks: catalog.liveNetworks,
     demoEnabled: catalog.demoEnabled,
     navigate,
@@ -252,6 +273,7 @@ function Dashboard({
     newBrand: () => setCreating(true),
     logout,
   };
+  const today = new Date();
   const View = pages[page];
   const params = new URLSearchParams(query);
   async function authorize(allow: boolean) {
@@ -379,12 +401,15 @@ function Dashboard({
                 <Menu />
               </button>
               <span className="date">
-                {dateLabel(new Date(), language, brand.timezone, {
+                {dateLabel(today, language, brand.timezone, {
                   weekday: "long",
                   year: "numeric",
                   month: "long",
                   day: "numeric",
                 })}
+              </span>
+              <span className="short-date">
+                {dateLabel(today, language, brand.timezone, { day: "numeric", month: "short" })}
               </span>
               {brand.simulated && (
                 <span className="demo-badge" title={t("sandboxHelp")}>
@@ -394,6 +419,7 @@ function Dashboard({
             </div>
             <div>
               <span className="zone">{brand.timezone.replaceAll("_", " ")}</span>
+              <ThemeSwitch t={t} />
               <button
                 className="quiet"
                 onClick={() => change(language === "en" ? "es" : "en")}

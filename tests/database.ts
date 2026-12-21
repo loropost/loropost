@@ -46,6 +46,7 @@ export async function testDatabase() {
       DISABLE_DELIVERIES: "false",
       MAX_LATE_SECONDS: "3600",
       LIVE_PROVIDERS: "",
+      DEPLOYMENT_MODE: "self-hosted",
       PUBLIC_SITE_URL: "",
       PRIVACY_URL: "",
       TERMS_URL: "",

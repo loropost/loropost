@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { network } from "../contracts/index";
 import { AppError, keys, liveNetworks, origin } from "./security";
+import { deploymentMode } from "./deployment";
 import { siteOrigins } from "./public-site";
 import { publicLink } from "./policies";
 import { storageEndpoint } from "./storage-endpoint";
@@ -78,6 +79,7 @@ export function configurationIssues(service: Service = "all") {
     const value = process.env[name];
     if (value !== undefined && value !== "true" && value !== "false") issues.add(name);
   }
+  check("DEPLOYMENT_MODE", () => ["self-hosted", "cloud"].includes(deploymentMode()));
   check("APP_URL", origin);
   check("DATABASE_URL", () => {
     const url = new URL(process.env.DATABASE_URL || "");

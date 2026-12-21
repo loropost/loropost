@@ -72,7 +72,7 @@ export function providerScopes(network: Network) {
       ];
   }
 }
-const redirect = (provider: Network) => origin() + "/api/connect/callback/" + provider;
+export const redirectUri = (provider: Network) => origin() + "/api/connect/callback/" + provider;
 async function storeFlow(actor: Actor, purpose: string, key: string, data: Pending) {
   const id = digest(key);
   await transaction(async (db) => {
@@ -119,7 +119,7 @@ export async function startConnection(actor: Actor, input: unknown) {
   const url = query(providers[provider], {
     [provider === "tiktok" ? "client_key" : "client_id"]: id,
     response_type: "code",
-    redirect_uri: redirect(provider),
+    redirect_uri: redirectUri(provider),
     state,
     scope: providerScopes(provider).join(provider === "youtube" ? " " : ","),
   });
@@ -145,7 +145,7 @@ export async function redeem(provider: Network, code: string, verifier: string):
   const { id, secret } = client(provider);
   const fields = {
     code,
-    redirect_uri: redirect(provider),
+    redirect_uri: redirectUri(provider),
     grant_type: "authorization_code",
     client_secret: secret,
   };

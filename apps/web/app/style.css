@@ -1,16 +1,6 @@
+@import "./theme.css";
 @import "./panels.css";
 :root {
-  --ink: #172e2b;
-  --muted: #60716f;
-  --sub: #8b9b97;
-  --bg: #f6f8f7;
-  --line: #e1e8e5;
-  --green: #00694e;
-  --hover: #00563d;
-  --mint: #e1f6ec;
-  --soft: #f0f5f3;
-  --danger: #b5352c;
-  --shadow: 0 2px 3px #153d2a03, 0 1px 2px #153d2a04;
   --title: "Manrope Variable", "Inter Variable", sans-serif;
   --rail: 244px;
 }
@@ -111,9 +101,9 @@ input:not([type="checkbox"], [type="radio"]),
 select,
 textarea {
   width: 100%;
-  border: 1px solid #d5e0dc;
+  border: 1px solid var(--field-line);
   border-radius: 10px;
-  background: white;
+  background: var(--surface);
   color: var(--ink);
   padding: 11px 13px;
   outline: none;
@@ -125,7 +115,7 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: #209a72 !important;
-  box-shadow: 0 0 0 3px #d9f6e8 !important;
+  box-shadow: 0 0 0 3px var(--focus-ring) !important;
 }
 input[type="checkbox"],
 input[type="radio"] {
@@ -137,7 +127,7 @@ input[type="radio"] {
 }
 input::placeholder,
 textarea::placeholder {
-  color: #869591;
+  color: var(--sub);
 }
 textarea {
   resize: vertical;
@@ -148,7 +138,7 @@ select {
 }
 code {
   font-size: 12px;
-  color: #11463e;
+  color: var(--code);
   background: var(--soft);
   border-radius: 7px;
   padding: 5px 9px;
@@ -206,7 +196,7 @@ summary {
   min-height: 40px;
 }
 .primary {
-  color: white;
+  color: var(--on-green);
   background: var(--green);
   box-shadow: 0 2px 3px #00684d20;
   border: 1px solid #00553d66;
@@ -217,8 +207,8 @@ summary {
 }
 .secondary,
 .framed {
-  border: 1px solid #dbe3e0;
-  background: white;
+  border: 1px solid var(--control-line);
+  background: var(--surface);
   box-shadow: var(--shadow);
 }
 .secondary:hover:not(:disabled),
@@ -263,16 +253,16 @@ summary {
   gap: 9px;
   border-radius: 10px;
   padding: 12px 15px;
-  background: #fff0ee;
+  background: var(--error-bg);
   line-height: 1.5;
   font-size: 13px;
 }
 .notice {
-  color: #86510d;
-  background: #fff6dd;
+  color: var(--caution);
+  background: var(--caution-bg);
 }
 .warning {
-  color: #8e5309;
+  color: var(--caution);
 }
 .actions {
   justify-content: flex-end;
@@ -331,7 +321,7 @@ summary {
   padding: 4px 0;
 }
 .card {
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: var(--shadow);
@@ -382,7 +372,7 @@ button .spinner {
   letter-spacing: -1.22px;
   font-size: 25px;
   font-weight: 850;
-  color: #0c332c;
+  color: var(--wordmark);
   white-space: nowrap;
 }
 .sign-in {
@@ -391,7 +381,7 @@ button .spinner {
   min-height: 100dvh;
   padding: 20px;
   gap: 20px;
-  background: #fff;
+  background: var(--surface);
 }
 .sign-content {
   display: flex;
@@ -435,7 +425,7 @@ button .spinner {
 .poster {
   border-radius: 26px;
   overflow: hidden;
-  background: #d3f5d9 url(/island.svg) no-repeat center 64%;
+  background: var(--hero) var(--island) no-repeat center 64%;
   background-size: cover;
   position: relative;
 }
@@ -443,7 +433,7 @@ button .spinner {
   position: absolute;
   top: 7%;
   left: 8%;
-  color: #0d493b;
+  color: var(--hero-heading);
   letter-spacing: -0.055em;
   font-size: clamp(30px, 3.8vw, 72px);
   line-height: 1.08;
@@ -453,7 +443,7 @@ button .spinner {
   color: var(--green);
 }
 .setup {
-  background: radial-gradient(ellipse at 75% 100%, #e0f9ee, transparent 58%), var(--bg);
+  background: radial-gradient(ellipse at 75% 100%, var(--setup-glow), transparent 58%), var(--bg);
 }
 .setup-card {
   width: min(100%, 520px);
@@ -464,7 +454,7 @@ button .spinner {
   margin: 32px 0 6px;
 }
 .choice {
-  background: #fff;
+  background: var(--surface);
   text-align: left;
   border: 1px solid var(--line);
   padding: 13px;
@@ -485,11 +475,11 @@ button .spinner {
   margin-top: 3px;
 }
 .choice:hover {
-  background: #f8fcfb;
+  background: var(--well);
 }
 .choice[aria-pressed="true"] {
-  border-color: #239e77;
-  background: #edfaf4;
+  border-color: var(--selected-line);
+  background: var(--selected-bg);
   color: var(--green);
 }
 .checkbox {
@@ -498,12 +488,12 @@ button .spinner {
   width: 17px;
   height: 17px;
   border-radius: 5px;
-  border: 1px solid #b9cec6;
+  border: 1px solid var(--field-line);
 }
 [aria-pressed="true"] .checkbox {
   background: var(--green);
   border-color: var(--green);
-  color: white;
+  color: var(--on-green);
 }
 .rail {
   display: flex;
@@ -511,7 +501,7 @@ button .spinner {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--rail);
-  background: #fff;
+  background: var(--surface);
   border-right: 1px solid var(--line);
   padding: 26px 18px 19px;
   z-index: 5;
@@ -536,7 +526,7 @@ button .spinner {
   border-radius: 12px;
   padding: 10px;
   width: 100%;
-  background: #fbfcfc;
+  background: var(--well);
   font-weight: 650;
   font-size: 13px;
 }
@@ -568,7 +558,7 @@ button .spinner {
   position: absolute;
   inset: calc(100% + 6px) 0 auto;
   z-index: 10;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 14px 26px #0f332520;
   border-radius: 13px;
@@ -604,7 +594,7 @@ button .spinner {
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.11em;
-  color: #80918e;
+  color: var(--sub);
   margin: 29px 13px 10px;
 }
 .rail nav a {
@@ -613,7 +603,7 @@ button .spinner {
   align-items: center;
   font-size: 14px;
   padding: 12px 14px;
-  color: #526462;
+  color: var(--nav-text);
   font-weight: 520;
   border-radius: 10px;
   margin-bottom: 4px;
@@ -628,7 +618,7 @@ button .spinner {
 }
 .rail nav a small {
   margin-left: auto;
-  background: #f0f3f2;
+  background: var(--soft);
   border-radius: 6px;
   padding: 1px 6px;
   font-weight: 600;
@@ -660,16 +650,16 @@ i.paused {
   height: 7px;
   border-radius: 50%;
   background: #1db47e;
-  box-shadow: 0 0 0 3px #e6f8ef;
+  box-shadow: 0 0 0 3px var(--mint);
   margin: 0 4px;
 }
 i.offline {
   background: #dd5941;
-  box-shadow: 0 0 0 3px #fdeee9;
+  box-shadow: 0 0 0 3px var(--error-bg);
 }
 i.paused {
   background: #ffac27;
-  box-shadow: 0 0 0 3px #fff1d2;
+  box-shadow: 0 0 0 3px var(--caution-bg);
 }
 .profile {
   display: flex;
@@ -695,7 +685,7 @@ i.paused {
   padding: 0 clamp(20px, 3vw, 54px);
   height: 68px;
   border-bottom: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface);
 }
 .toolbar .date:first-letter,
 .calendar h2:first-letter,
@@ -709,12 +699,12 @@ i.paused {
   font-size: 12px;
 }
 .demo-badge {
-  color: #79500f;
+  color: var(--badge);
   font-size: 11px;
   font-weight: 650;
   border-radius: 7px;
   padding: 3px 8px;
-  background: #fff0ca;
+  background: var(--badge-bg);
 }
 .container {
   max-width: 1520px;
@@ -739,7 +729,7 @@ i.paused {
   right: 24px;
   bottom: 24px;
   z-index: 100;
-  background: #123d32;
+  background: var(--flash);
   color: white;
   padding: 13px 17px;
   border-radius: 13px;
@@ -761,7 +751,7 @@ body:has(dialog[open]) {
   overflow: hidden;
 }
 dialog {
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   border: none;
   border-radius: 22px;
@@ -776,13 +766,13 @@ dialog.wide {
   width: min(900px, 94vw);
 }
 dialog::backdrop {
-  background: #0d282654;
+  background: var(--backdrop);
   backdrop-filter: blur(4px);
 }
 .modal-head {
   padding: 18px 24px;
   border-bottom: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
   position: sticky;
   top: 0;
   z-index: 2;
@@ -821,7 +811,7 @@ dialog::backdrop {
     display: inline-flex !important;
   }
   .scrim {
-    background: #0b241e66;
+    background: var(--scrim);
     z-index: 4;
   }
   .poster {

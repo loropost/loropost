@@ -1,4 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 940" fill="none">
+<svg id="night" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 940" fill="none">
+<style>
+/* Select the nighttime palette only when the dashboard requests #night. */
+:target #sky stop:first-child {stop-color:#112738}
+:target #sky stop:last-child {stop-color:#346965}
+:target [fill="#ffda66"]{fill:#fff0c1}
+:target [fill="#fffcdf"]{fill:#568880;opacity:.5}
+:target [fill="#59be95"]{fill:#1e605d}
+:target [fill="#128d74"]{fill:#154943}
+:target [fill="#80d7bc"]{fill:#326e74}
+:target [fill="#b5f3d9"]{fill:#69a6a4}
+:target [fill="#095447"]{fill:#89cdbe}
+:target [fill="#09634f"]{fill:#0c3934}
+:target [fill="#085541"]{fill:#082d2b}
+:target [fill="#12aa6c"]{fill:#157252}
+:target [fill="#0a5349"]{fill:#0b3737}
+:target [fill="#1bc681"]{fill:#1a9466}
+:target [fill="#7cd46a"]{fill:#46ad7a}
+</style>
 <defs><linearGradient id="sky" x2="0.35" y2="1"><stop stop-color="#b6efd3"/><stop offset="1" stop-color="#fff5c3"/></linearGradient><clipPath id="body"><path d="M288 748V453c0-162 282-211 282 18v52c0 143-112 225-282 225Z"/></clipPath></defs>
 <path fill="url(#sky)" d="M0 0h760v940H0z"/>
 <circle cx="421" cy="511" r="220" fill="#ffda66"/>

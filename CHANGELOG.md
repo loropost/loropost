@@ -13,6 +13,9 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Interfaces and operations
 
+- English and Spanish [setup guides](docs/providers.md#guided-setup) for Instagram, Facebook Pages, YouTube and TikTok, with saved progress, copyable callbacks, local checks and a live-brand handoff. Access is limited to the self-hosted installation owner. Set `DEPLOYMENT_MODE=cloud` to disable the guides and their server endpoint.
+- Light by default, with a persistent dark mode switch beside the language selector across sign-in, brand setup and the dashboard.
+
 - Optional English and Spanish public home with three responsive product previews on a separate hostname. Configure `PUBLIC_SITE_URL` on the existing web service.
 
 - HTTP API, OpenAPI schemas, Streamable HTTP MCP with scoped keys and pre-registered OAuth clients, and an independent JavaScript client with TypeScript declarations.
@@ -33,4 +36,4 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Upgrade notes
 
-Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `015_retry_authorization.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.
+Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `016_provider_guides.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
+import { ThemeProvider } from "../ui/theme";
 import "./style.css";
 export const metadata: Metadata = {
   title: "LoroPost",
@@ -14,9 +15,12 @@ async function language() {
   return locale.startsWith("es") ? "es" : "en";
 }
 export default async function Layout({ children }: { children: React.ReactNode }) {
+  const theme = (await cookies()).get("theme")?.value === "dark" ? "dark" : "light";
   return (
-    <html lang={await language()}>
-      <body>{children}</body>
+    <html lang={await language()} data-theme={theme}>
+      <body>
+        <ThemeProvider initial={theme}>{children}</ThemeProvider>
+      </body>
     </html>
   );
 }

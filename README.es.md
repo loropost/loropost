@@ -10,6 +10,8 @@ Gestiona varias marcas desde un mismo calendario. Puedes preparar una publicaci�
 
 ![Resumen de una marca ficticia con seis publicaciones programadas, tres borradores y una incidencia](docs/images/overview-es.png)
 
+[Guías de configuración en modo oscuro](docs/images/guides-es.png)
+
 ## Arranque rápido
 
 Necesitas Git, Node.js 24 LTS y Docker con Compose. Abre una terminal y ejecuta estos comandos desde el directorio donde quieras instalar el proyecto.
@@ -27,6 +29,8 @@ Si ya tienes el repositorio, comienza en su carpeta y omite los dos primeros com
 2. En la terminal de tu equipo, ejecuta `cat .local/setup-code`. Copia el código de un solo uso en **Código de instalación**. Crea la cuenta propietaria con un correo y una contraseña de 12 caracteres como mínimo. Guarda el código y los secretos fuera de cualquier chat o repositorio.
 3. Elige un nombre de marca y tu zona horaria. Selecciona **Cuentas simuladas** y marca **Empezar con cuatro cuentas simuladas** si quieres un calendario con ejemplos y 90 días de estadísticas ficticias. Deja la casilla vacía si prefieres empezar desde cero.
 4. En **Ajustes → Marca**, activa la verificación en dos pasos y guarda los códigos de recuperación por separado.
+
+El panel se abre en modo claro. Pulsa la luna junto al idioma para activar el **modo oscuro**. El sol vuelve al modo claro. El navegador recuerda tu elección al volver a entrar.
 
 ## Prueba una publicación
 
@@ -59,6 +63,15 @@ docker compose -f compose.yaml -f infra/compose-app.yaml --profile app stop
 Las programaciones locales necesitan el publicador en marcha. Apagar el equipo interrumpe los envíos locales. Una programación que YouTube ya haya aceptado puede ejecutarse aunque el equipo esté apagado. Antes de actualizar, haz una [copia y un ensayo de restauración](docs/operations.md).
 
 ## Pasar a cuentas reales
+
+En tu propia instalación, entra como propietario y abre **Conexiones → Empezar guía** en Instagram, Facebook, YouTube o TikTok. Puedes empezar desde una marca simulada. Cada red recuerda el último paso y permite retomarlo con **Continuar guía**.
+
+1. Comprueba qué cuenta necesitas y abre la consola de desarrollo desde la guía.
+2. Crea o elige la aplicación de la red. Copia la dirección de retorno, los permisos y las demás direcciones que muestra LoroPost.
+3. Sigue las instrucciones para Railway, Docker Compose u otro servidor. Guarda las credenciales directamente en el servidor. El panel solo muestra si están presentes.
+4. Tras desplegar, pulsa **Comprobar estado**. Elige o crea una marca real, pulsa **Conectar** y revisa la cuenta al volver. Solo la autorización con la red verifica las credenciales.
+
+Los pasos de instalación son exclusivos del propietario en `DEPLOYMENT_MODE=self-hosted`, el valor predeterminado. El modo gestionado `cloud` mantiene la conexión de cuentas con las aplicaciones ya configuradas por el operador. La [guía del servidor](docs/providers.md#guided-setup) explica los límites de las comprobaciones.
 
 Prepara un dominio HTTPS y un almacenamiento privado con enlaces firmados. Revisa los [permisos por red](docs/providers.md) y las [políticas de tu instalación](docs/operator-policies.md). En TikTok, el modo inicial envía el vídeo a la bandeja del creador para terminar en la aplicación. La publicación directa requiere acceso y consentimiento específicos. En YouTube, la programación nativa es opcional.
 

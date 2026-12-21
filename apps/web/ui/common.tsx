@@ -36,6 +36,7 @@ export type StudioContext = {
   brands: Brand[];
   accounts: Account[];
   overview: Overview;
+  providerGuides: boolean;
   liveNetworks: Network[];
   demoEnabled: boolean;
   navigate: (page: Page) => void;

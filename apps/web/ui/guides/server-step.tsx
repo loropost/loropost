@@ -1,0 +1,191 @@
+"use client";
+import { useState } from "react";
+import { LockKeyhole, Server, ShieldCheck } from "lucide-react";
+import type { NetworkSetup, SetupReport } from "../../server/provider-setup";
+import type { GuideContent } from "./networks";
+import { CheckRow, CopyField, Outbound, ReviewButton, useText } from "./controls";
+
+type Props = {
+  report: SetupReport;
+  item: NetworkSetup;
+  content: GuideContent;
+  busy: boolean;
+  recheck: () => void;
+};
+export function ServerStep({ report, item, content, busy, recheck }: Props) {
+  const text = useText();
+  const [host, setHost] = useState<"railway" | "compose" | "other">(
+    report.railway ? "railway" : "compose",
+  );
+  const prefix = item.network.toUpperCase();
+  const next = [...new Set([...report.live, item.network])].join(",");
+  const youtube = item.network === "youtube";
+  const keyRows = [
+    { label: content.idName, key: prefix + "_CLIENT_ID", ready: item.clientId },
+    { label: content.secretName, key: prefix + "_CLIENT_SECRET", ready: item.clientSecret },
+  ];
+  return (
+    <div className="guide-stack">
+      <p>{content.findKeys}</p>
+      <div className="guide-hosts" role="group" aria-label={text("Hosting", "Alojamiento")}>
+        {(["railway", "compose", "other"] as const).map((value) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={host === value}
+            onClick={() => setHost(value)}
+          >
+            {value === "railway"
+              ? "Railway"
+              : value === "compose"
+                ? "Docker Compose"
+                : text("Other", "Otro")}
+          </button>
+        ))}
+      </div>
+      <div className="guide-hint">
+        <Server size={18} />
+        <div>
+          {host === "railway" ? (
+            <>
+              <p>
+                {text(
+                  "Open Web → Variables in your project and add each name below with its value. Repeat in Worker. Seal the secret in each service and deploy both together.",
+                  "En tu proyecto, ve a Web → Variables y añade cada nombre con su valor. Repite en Worker. Sella el secreto en ambos servicios y despliega los dos juntos.",
+                )}
+              </p>
+              <div className="guide-links">
+                <Outbound href="https://railway.com/dashboard">
+                  {text("Open Railway", "Abrir Railway")}
+                </Outbound>
+                <Outbound href="https://docs.railway.com/variables#sealed-variables">
+                  {text("How to seal a variable", "Cómo sellar una variable")}
+                </Outbound>
+              </div>
+            </>
+          ) : host === "compose" ? (
+            <p>
+              {text(
+                "Edit the private .env file in the project root. Find each name below and put the value after =. Keep one line per name. Save and recreate the services with pnpm run up.",
+                "Edita el archivo privado .env en la raíz del proyecto. Busca cada nombre y escribe su valor después de =. Deja una línea por variable. Guarda y recrea los servicios con pnpm run up.",
+              )}
+            </p>
+          ) : (
+            <p>
+              {text(
+                "Set these variables in the secret store used by the web and worker processes. Restart both with the same configuration.",
+                "Guarda las variables en el gestor de secretos que usan la web y el publicador. Reinicia ambos con la misma configuración.",
+              )}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="guide-section">
+        <h4>{text("1. Match the two credentials", "1. Asigna las dos credenciales")}</h4>
+        <p>
+          {text(
+            "Copy the variable names here. Paste each value directly in your server’s settings.",
+            "Aquí puedes copiar los nombres de las variables. Pega cada valor directamente en la configuración del servidor.",
+          )}
+        </p>
+        {keyRows.map((row) => (
+          <CopyField
+            key={row.key}
+            title={row.label}
+            value={row.key}
+            compact
+            detail={
+              row.ready
+                ? text("Present on Web", "Presente en Web")
+                : text("Pending on Web", "Pendiente en Web")
+            }
+          />
+        ))}
+        <small className="guide-note">
+          <LockKeyhole size={15} />
+          {text(
+            "LoroPost never displays your secret. Keep it out of chat, Git and browser code.",
+            "LoroPost nunca muestra el secreto. Mantenlo fuera del chat, de Git y del código del navegador.",
+          )}
+        </small>
+      </div>
+      {youtube && (
+        <div className="guide-section">
+          <h4>{text("Operator pages on Web", "Páginas del operador en Web")}</h4>
+          <p>
+            {text(
+              "Set these names to the public HTTPS pages for your installation. Sign out and in to accept the current policies after you deploy.",
+              "Asigna a estas variables las páginas HTTPS públicas de tu instalación. Tras desplegar, cierra la sesión y vuelve a entrar para aceptar las políticas actualizadas.",
+            )}
+          </p>
+          <CopyField
+            title={text("Privacy policy", "Política de privacidad")}
+            value="PRIVACY_URL"
+            detail={report.policy.privacy || text("Missing", "Pendiente")}
+            compact
+          />
+          <CopyField
+            title={text("Terms of use", "Condiciones de uso")}
+            value="TERMS_URL"
+            detail={report.policy.terms || text("Missing", "Pendiente")}
+            compact
+          />
+        </div>
+      )}
+      <div className="guide-section">
+        <h4>{text("2. Enable the provider", "2. Habilita la red")}</h4>
+        <p>
+          {text(
+            "Update LIVE_PROVIDERS on Web and Worker. This value keeps the providers currently enabled on Web. Compare the worker’s list before saving.",
+            "Actualiza LIVE_PROVIDERS en Web y Worker. Este valor conserva las redes activas en Web. Compara la lista del publicador antes de guardar.",
+          )}
+        </p>
+        <CopyField title="LIVE_PROVIDERS" value={next} compact />
+        <div className="guide-hint caution">
+          <ShieldCheck size={18} />
+          <p>
+            {report.live.length === 0
+              ? text(
+                  "Before your first live connection, set DISABLE_DELIVERIES=true on Worker. This pauses all local sends, including demos. Resume only after checking access and the queue.",
+                  "Antes de activar tu primera red real, define DISABLE_DELIVERIES=true en Worker. Se pausarán todos los envíos locales, incluidas las demos. Reanúdalos tras revisar los permisos y la cola.",
+                )
+              : text(
+                  "DISABLE_DELIVERIES affects every brand. Check scheduled work before changing it. Connecting an account does not publish anything.",
+                  "DISABLE_DELIVERIES afecta a todas las marcas. Revisa la cola antes de cambiarlo. Conectar una cuenta no publica nada.",
+                )}
+          </p>
+        </div>
+      </div>
+      <div className="guide-section">
+        <h4>{text("3. Verify after deploying", "3. Comprueba el despliegue")}</h4>
+        <CheckRow
+          ready={item.clientId && item.clientSecret}
+          title={text("Both credential fields are present", "Ambas credenciales presentes en Web")}
+        />
+        <CheckRow
+          ready={item.enabled}
+          title={text("Provider enabled on Web", "Red habilitada en Web")}
+        />
+        <CheckRow
+          ready={item.workerReady}
+          title={text("Worker reports this provider", "El publicador reconoce la red")}
+          detail={
+            !report.workerOnline
+              ? text(
+                  "No recent worker heartbeat. Check that Worker is running.",
+                  "No hay señal reciente. Comprueba que Worker esté en marcha.",
+                )
+              : undefined
+          }
+        />
+        <p>
+          {text(
+            "These checks run locally. Only signing in with the provider validates the credentials.",
+            "Estas comprobaciones son locales. El proveedor valida las credenciales cuando inicias sesión.",
+          )}
+        </p>
+        <ReviewButton busy={busy} recheck={recheck} />
+      </div>
+    </div>
+  );
+}

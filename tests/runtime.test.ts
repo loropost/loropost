@@ -26,6 +26,16 @@ function isolated(t: TestContext) {
   return process.env;
 }
 
+test("only supported installation modes pass validation", (t) => {
+  const env = isolated(t);
+  for (const mode of ["self-hosted", "cloud"]) {
+    env.DEPLOYMENT_MODE = mode;
+    assert.deepEqual(configurationIssues(), []);
+  }
+  env.DEPLOYMENT_MODE = "hosted";
+  assert.deepEqual(configurationIssues(), ["DEPLOYMENT_MODE"]);
+});
+
 test("the public site needs its own canonical hostname and a secure origin", (t) => {
   const env = isolated(t);
   for (const value of [
