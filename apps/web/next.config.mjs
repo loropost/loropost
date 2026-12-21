@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const config = {
+  output: process.env.LORO_STANDALONE === "1" ? "standalone" : undefined,
   poweredByHeader: false,
   devIndicators: false,
   turbopack: { root },

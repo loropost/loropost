@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { fixture } from "./integration/fixture";
 import { closeDb, first, pool, transaction } from "../packages/db/index";
-import { drain } from "../apps/worker/queue";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+async function launch(workspaceId: string) {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", "tests/benchmark-worker.ts", workspaceId],
+    { timeout: 120_000 },
+  );
+  return Number(stdout.trim());
+}
 const context = await fixture();
 try {
   const { actor, brandId, workspaceId, addAccount } = context;
@@ -37,7 +46,7 @@ try {
     );
   });
   const start = performance.now();
-  const workers = await Promise.all([drain(4, { workspaceId }), drain(4, { workspaceId })]);
+  const workers = await Promise.all([launch(workspaceId), launch(workspaceId)]);
   const elapsedSeconds = (performance.now() - start) / 1000;
   const stats = await first(
     pool(),
@@ -48,6 +57,8 @@ try {
     [workspaceId],
   );
   console.log({ workers, elapsedSeconds, ...stats });
+  assert(workers.every((count) => count > 0));
+  assert.equal(workers[0] + workers[1], 1000);
   assert.equal(stats?.published, 1000);
   assert.equal(stats?.duplicates, 0);
   assert.equal(stats?.receipts, 1000);

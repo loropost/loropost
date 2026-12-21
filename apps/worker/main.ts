@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expireProviderData, retryRevocation } from "../../packages/providers/tokens";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -38,6 +39,8 @@ async function heartbeat() {
     "INSERT INTO worker_heartbeats(id,last_seen_at,version) VALUES ($1,clock_timestamp(),'0.1.0') ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp()",
     [id],
   );
+  if (process.env.WORKER_HEARTBEAT_PATH)
+    await writeFile(process.env.WORKER_HEARTBEAT_PATH, id, { mode: 0o600 });
   return false;
 }
 async function cleanup() {

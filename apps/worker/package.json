@@ -3,5 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "license": "AGPL-3.0-only"
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/s3-request-presigner": "3.1194.0",
+    "@js-temporal/polyfill": "0.5.1",
+    "oauth4webapi": "3.8.9",
+    "pg": "8.23.1",
+    "tsx": "4.23.16",
+    "zod": "4.6.7"
+  }
 }

@@ -1,0 +1,62 @@
+import pg from "pg";
+import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+
+export const secret = () => randomBytes(32).toString("base64url");
+export function localServices() {
+  const database = new URL(process.env.DATABASE_URL || "");
+  const endpoint = new URL(process.env.S3_ENDPOINT || "");
+  const external = new URL(process.env.S3_PUBLIC_ENDPOINT || endpoint.href);
+  if (
+    ![database, endpoint, external].every((url) => ["127.0.0.1", "localhost"].includes(url.hostname)) ||
+    database.pathname !== "/loropost" ||
+    database.search ||
+    database.port !== "55438" ||
+    endpoint.origin !== external.origin ||
+    endpoint.port !== "18333" ||
+    process.env.S3_BUCKET !== "loropost" ||
+    process.env.LIVE_PROVIDERS ||
+    process.env.DEMO_ENABLED !== "true"
+  )
+    throw new Error("Tests require the local demo services from pnpm local and pnpm services");
+  return { database, endpoint };
+}
+
+export async function testDatabase() {
+  const { database, endpoint } = localServices();
+  const name = "loropost_test_" + randomBytes(8).toString("hex");
+  const admin = new pg.Client({ connectionString: database.href });
+  await admin.connect();
+  let created = false;
+  const close = async () => {
+    try {
+      if (created) await admin.query("DROP DATABASE " + name + " WITH (FORCE)");
+    } finally {
+      await admin.end();
+    }
+  };
+  try {
+    await admin.query("CREATE DATABASE " + name);
+    created = true;
+    database.pathname = "/" + name;
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      DATABASE_URL: database.href,
+      DEMO_ENABLED: "true",
+      LIVE_PROVIDERS: "",
+      NEXT_TELEMETRY_DISABLED: "1",
+      TOKEN_KEYS: "1:" + secret(),
+      BOOTSTRAP_HASH: "",
+      TIKTOK_MODE: "inbox",
+      TIKTOK_AUDITED: "false",
+      YOUTUBE_NATIVE_SCHEDULE: "false",
+    };
+    for (const key of Object.keys(env))
+      if (/^(FACEBOOK|INSTAGRAM|YOUTUBE|TIKTOK)_CLIENT_/.test(key)) delete env[key];
+    execFileSync(process.execPath, ["--import", "tsx", "scripts/migrate.ts"], { env });
+    return { env, endpoint, name, database, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

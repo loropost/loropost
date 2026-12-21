@@ -3,6 +3,7 @@ lockfileVersion: '9.0'
 settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
+  injectWorkspacePackages: true
 
 importers:
 
@@ -75,7 +76,29 @@ importers:
 
   apps/web: {}
 
-  apps/worker: {}
+  apps/worker:
+    dependencies:
+      '@aws-sdk/client-s3':
+        specifier: 3.1194.0
+        version: 3.1194.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: 3.1194.0
+        version: 3.1194.0
+      '@js-temporal/polyfill':
+        specifier: 0.5.1
+        version: 0.5.1
+      oauth4webapi:
+        specifier: 3.8.9
+        version: 3.8.9
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/contracts: {}
 

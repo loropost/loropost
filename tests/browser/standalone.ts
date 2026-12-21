@@ -1,30 +1,20 @@
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import pg from "pg";
 import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { mkdirSync } from "node:fs";
 export const root = "http://127.0.0.1:3411";
-export const secret = () => randomBytes(32).toString("base64url");
+import { secret, testDatabase } from "../database";
+export { secret };
 export async function standalone() {
-  const database = new URL(process.env.DATABASE_URL || "");
-  const endpoint = new URL(process.env.S3_ENDPOINT || "");
-  if (
-    !["localhost", "127.0.0.1"].includes(database.hostname) ||
-    !["localhost", "127.0.0.1"].includes(endpoint.hostname) ||
-    process.env.LIVE_PROVIDERS
-  )
-    throw new Error("Local services required for browser tests");
-  const name = "loropost_test_" + randomBytes(8).toString("hex");
-  const admin = new pg.Client({ connectionString: database.href });
-  await admin.connect();
-  await admin.query("CREATE DATABASE " + name);
-  database.pathname = "/" + name;
+  const test = await testDatabase();
+  const { database, endpoint } = test;
   const db = new pg.Pool({ connectionString: database.href });
   const setupCode = secret();
   const env = {
-    ...process.env,
+    ...test.env,
     NODE_ENV: "production" as const,
     NEXT_TELEMETRY_DISABLED: "1",
     APP_URL: root,
@@ -37,12 +27,62 @@ export async function standalone() {
   };
   mkdirSync(".local", { mode: 0o700, recursive: true });
   let worker: ChildProcess | undefined, web: ChildProcess | undefined;
+  const docker = process.env.TEST_DOCKER === "1";
+  function start(service: "worker" | "web") {
+    const stdio = ["ignore", "ignore", "inherit"] as ["ignore", "ignore", "inherit"];
+    if (!docker)
+      return spawn(
+        process.execPath,
+        service === "web"
+          ? ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", "127.0.0.1", "-p", "3411"]
+          : ["--import", "tsx", "apps/worker/main.ts"],
+        { env, stdio },
+      );
+    const url = new URL(database);
+    url.hostname = "db";
+    url.port = "5432";
+    const variables = {
+      DATABASE_URL: url.href,
+      APP_URL: root,
+      MCP_CLIENTS: env.MCP_CLIENTS,
+      TOKEN_KEYS: env.TOKEN_KEYS,
+      BOOTSTRAP_HASH: env.BOOTSTRAP_HASH,
+      DEMO_ENABLED: "true",
+      LIVE_PROVIDERS: "",
+      S3_ENDPOINT: "http://s3:8333",
+      S3_PUBLIC_ENDPOINT: endpoint.origin,
+      S3_BUCKET: process.env.S3_BUCKET,
+      S3_REGION: process.env.S3_REGION,
+      S3_ACCESS_KEY: process.env.S3_ACCESS_KEY,
+      S3_SECRET_KEY: process.env.S3_SECRET_KEY,
+    };
+    return spawn(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--init",
+        "--pull=never",
+        "--read-only",
+        "--security-opt=no-new-privileges",
+        "--cap-drop=ALL",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=1152m,mode=1777",
+        "--network",
+        "loropost_default",
+        "--name",
+        test.name + "_" + service,
+        ...(service === "web" ? ["-p", "127.0.0.1:3411:3410"] : []),
+        ...Object.keys(variables).flatMap((name) => ["--env", name]),
+        "loropost-" + service + ":local",
+      ],
+      { env: { ...process.env, ...variables }, stdio },
+    );
+  }
   const startWorker = async () => {
-    worker = spawn(process.execPath, ["--import", "tsx", "apps/worker/main.ts"], {
-      env,
-      stdio: ["ignore", "ignore", "inherit"],
-    });
+    worker = start("worker");
     for (let attempt = 0; attempt < 80; attempt++) {
+      if (worker.exitCode !== null) throw new Error("Worker startup failed");
       if ((await db.query("SELECT 1 FROM worker_heartbeats")).rowCount) return;
       await delay(150);
     }
@@ -84,16 +124,10 @@ export async function standalone() {
       }
     s3.destroy();
     await db.end();
-    await admin.query("DROP DATABASE " + name);
-    await admin.end();
+    await test.close();
   }
   try {
-    execFileSync(process.execPath, ["--import", "tsx", "scripts/migrate.ts"], { env });
-    web = spawn(
-      process.execPath,
-      ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", "127.0.0.1", "-p", "3411"],
-      { env, stdio: ["ignore", "ignore", "inherit"] },
-    );
+    web = start("web");
     for (let attempt = 0; attempt < 100; attempt++) {
       if (web.exitCode !== null) throw new Error("Server startup failed");
       if (

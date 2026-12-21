@@ -10,6 +10,9 @@
   },
   "scripts": {
     "local": "node scripts/local.mjs",
+    "up": "docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --wait --build",
+    "stop": "docker compose -f compose.yaml -f infra/compose-app.yaml --profile app stop",
+    "rotate": "node --env-file-if-exists=.env --import tsx scripts/rotate.ts",
     "services": "docker compose up -d --wait db s3",
     "migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
     "demo": "node --env-file-if-exists=.env --import tsx scripts/demo.ts",
@@ -21,9 +24,10 @@
     "format": "prettier --write .",
     "lint": "prettier --check .",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:integration": "node --env-file-if-exists=.env --import tsx --test --test-concurrency=1 tests/integration/*.test.ts",
+    "test:integration": "node --env-file-if-exists=.env --import tsx tests/isolated.ts integration",
+    "test:images": "TEST_DOCKER=1 pnpm test:browser",
     "test:browser": "node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test",
-    "bench": "node --env-file-if-exists=.env --import tsx tests/benchmark.ts",
+    "bench": "node --env-file-if-exists=.env --import tsx tests/isolated.ts bench",
     "openapi": "node --import tsx scripts/openapi.ts"
   },
   "dependencies": {

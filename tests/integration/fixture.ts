@@ -4,8 +4,13 @@ import { grant, authenticate, scopes, demoEnabled, liveNetworks } from "../../pa
 export function localOnly() {
   const url = new URL(process.env.DATABASE_URL || "");
   if (
-    !["localhost", "127.0.0.1", "db"].includes(url.hostname) ||
-    !url.pathname.startsWith("/loropost") ||
+    !["localhost", "127.0.0.1"].includes(url.hostname) ||
+    url.port !== "55438" ||
+    url.search ||
+    !/^\/loropost_test_[a-f0-9]{16}$/.test(url.pathname) ||
+    ![process.env.S3_ENDPOINT, process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT].every(
+      (value) => ["http://127.0.0.1:18333", "http://localhost:18333"].includes(value || ""),
+    ) ||
     !demoEnabled() ||
     liveNetworks().length
   )

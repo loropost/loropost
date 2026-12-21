@@ -1,0 +1,64 @@
+x-service: &service
+  profiles: [app]
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://loropost:${POSTGRES_PASSWORD}@db:5432/loropost
+    S3_ENDPOINT: http://s3:8333
+    S3_PUBLIC_ENDPOINT: http://127.0.0.1:18333
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=1152m,mode=1777
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    s3:
+      condition: service_healthy
+services:
+  migrate:
+    <<: *service
+    image: loropost-worker:local
+    build:
+      context: .
+      target: worker
+    command: ["node", "--import", "tsx", "scripts/migrate.ts"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    <<: *service
+    image: loropost-worker:local
+    build:
+      context: .
+      target: worker
+    mem_limit: 1536m
+    pids_limit: 180
+    cpus: 2
+    stop_grace_period: 130s
+  web:
+    <<: *service
+    image: loropost-web:local
+    build:
+      context: .
+      target: web
+    mem_limit: 768m
+    pids_limit: 140
+    ports:
+      - "127.0.0.1:3410:3410"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3410/api/health').then(r=>process.exit(r.ok?0:1))",
+        ]
+      interval: 15s
+      timeout: 8s
+      retries: 5
