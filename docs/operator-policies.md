@@ -22,10 +22,12 @@ Offer an accessible contact method. Verify who controls a deletion request, paus
 
 This is deployment guidance. A source checkout does not establish that a specific installation satisfies the operator's legal or provider obligations.
 
-## Optional pages for a private YouTube installation
+## Optional pages for a private YouTube installation with optional TikTok drafts
 
 This template describes a private, self-hosted dashboard on Railway in Europe. The operator must review [both translations](../apps/web/site/policy-copy.ts), their data flows, the public contact address, connected clients, retention, backups and deletion commitments before opting in. Do not enable this template for a service offered to customers. The managed deployment mode never serves it.
 
 Set `DEPLOYMENT_MODE=self-hosted` and [configure a separate public origin](railway.md#optional-public-website) on Web. Only set both `PUBLIC_YOUTUBE_OPERATOR` and `PUBLIC_YOUTUBE_CONTACT` when you intend to publish that name and email address. The pages are then available without authentication at `/privacy` and `/terms` on the public origin. Spanish translations use the `/es` prefix. All four pages appear in the sitemap and the site footer. No dashboard login details or OAuth credentials supply these values.
+
+For a private installation using [TikTok inbox delivery](https://developers.tiktok.com/doc/content-posting-api-get-started-upload-content/), review the TikTok sections in both languages. Set `PUBLIC_TIKTOK_INBOX_POLICY=true` on Web and update `POLICY_VERSION` to include them. They describe the profile, statistics, recent public videos, how to disconnect and how the creator completes a transfer in TikTok. Use the same privacy and terms URLs in TikTok for Developers. The optional sections have a `#tiktok` anchor. Replace this wording before using Direct Post, which follows a different approval and publishing flow.
 
 Check the live pages first. For example, on a public origin of `https://example.org` the links would be `PRIVACY_URL=https://example.org/privacy`, `TERMS_URL=https://example.org/terms` and `DATA_DELETION_URL=https://example.org/privacy#deletion`. Register the same public links in Google Auth Platform. Update `POLICY_VERSION` when the identity, text or data practices change and keep the upload notices up to date. A self-hosted policy page does not authorize an account or enable deliveries.

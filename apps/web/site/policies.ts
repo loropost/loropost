@@ -1,7 +1,7 @@
 import type { publicYouTubeOperator } from "@loro/core/public-site";
 import { copy, type Locale } from "./copy";
 import { icon } from "./icons";
-import { policyCopy, type PolicyPage } from "./policy-copy";
+import { policyCopy, tiktokInboxCopy, type PolicyPage } from "./policy-copy";
 
 type Operator = NonNullable<ReturnType<typeof publicYouTubeOperator>>;
 const titles = {
@@ -39,9 +39,18 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
     email = escapeText(identity.email);
   const contact = `<a href="mailto:${email}">${email}</a>`;
   const dashboard = `<a href="${escapeText(app.origin)}">${escapeText(app.host)}</a>`;
-  const sections = policyCopy(locale, operator, contact, dashboard)[page];
-  const anchor = (index: number) =>
-    page === "privacy" && index === 5 ? "deletion" : "section-" + (index + 1);
+  const sections = policyCopy(locale, operator, contact, dashboard, identity.tiktokInbox)[page].map(
+    (copy, index) => ({
+      copy,
+      anchor: page === "privacy" && index === 5 ? "deletion" : "section-" + (index + 1),
+    }),
+  );
+  // Keep the existing links stable, particularly the public data deletion URL.
+  if (identity.tiktokInbox)
+    sections.splice(page === "privacy" ? 2 : 3, 0, {
+      copy: tiktokInboxCopy(locale, contact)[page],
+      anchor: "tiktok",
+    });
   const counterpart = page === "privacy" ? "terms" : "privacy";
   return `<!doctype html>
 <html lang="${locale}"><head>
@@ -63,17 +72,17 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
 </header>
 <main id="content">
   <div class="mast"><div class="container">
-    <p>${es ? "Instalación privada" : "Private installation"} · YouTube</p>
+    <p>${es ? "Instalación privada" : "Private installation"} · YouTube${identity.tiktokInbox ? " · TikTok" : ""}</p>
     <h1>${title}</h1>
     <div>${operator} <span aria-hidden="true">·</span> <time datetime="2026-12-21">${es ? "21 de diciembre de 2026" : "December 21, 2026"}</time></div>
   </div></div>
   <div class="reading container">
     <nav aria-label="${es ? "En esta página" : "On this page"}">
       <strong>${es ? "En esta página" : "On this page"}</strong>
-      ${sections.map(([heading], i) => `<a href="#${anchor(i)}">${heading}</a>`).join("")}
+      ${sections.map(({ copy: [heading], anchor }) => `<a href="#${anchor}">${heading}</a>`).join("")}
       <a class="related" href="${es ? "/es" : ""}/${counterpart}">${titles[locale][counterpart]}${icon("external", 14)}</a>
     </nav>
-    <article>${sections.map(([heading, ...paragraphs], i) => `<section id="${anchor(i)}"><h2>${heading}</h2>${paragraphs.map((p) => `<p>${p}</p>`).join("")}</section>`).join("")}</article>
+    <article>${sections.map(({ copy: [heading, ...paragraphs], anchor }) => `<section id="${anchor}"><h2>${heading}</h2>${paragraphs.map((p) => `<p>${p}</p>`).join("")}</section>`).join("")}</article>
   </div>
 </main>
 <footer><div class="container"><a class="logo" href="${home}"><img width="36" height="36" src="/website/logo.svg" alt="">LoroPost</a><nav>${policyLinks(locale)}</nav></div></footer>

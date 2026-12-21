@@ -121,7 +121,10 @@ export function configurationIssues(service: Service = "all") {
   }
   if (service !== "worker") {
     optional("PUBLIC_SITE_URL", siteOrigins);
-    if (process.env.PUBLIC_YOUTUBE_OPERATOR || process.env.PUBLIC_YOUTUBE_CONTACT) {
+    optional("PUBLIC_TIKTOK_INBOX_POLICY", (value) => value === "true" || value === "false");
+    const inboxPolicy = process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true";
+    if (inboxPolicy && process.env.TIKTOK_MODE === "direct") issues.add("PUBLIC_TIKTOK_INBOX_POLICY");
+    if (process.env.PUBLIC_YOUTUBE_OPERATOR || process.env.PUBLIC_YOUTUBE_CONTACT || inboxPolicy) {
       requireValue("PUBLIC_SITE_URL");
       if (!publicYouTubeOperator()) {
         issues.add("PUBLIC_YOUTUBE_OPERATOR");

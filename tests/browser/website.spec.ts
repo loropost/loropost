@@ -109,6 +109,7 @@ test("the private YouTube operator can publish both policies without exposing th
         expect(sitemap).toContain(`<loc>${site}${prefix}${path}</loc>`);
         await expect(page.locator("h1")).toHaveText(await link.innerText());
         await expect(page.locator(".mast")).toContainText("Studio & Team");
+        await expect(page.locator("article")).not.toContainText("TikTok");
         await expect(page.locator('a[href="mailto:contact@example.invalid"]').first()).toBeVisible();
         await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
           "href",
@@ -133,6 +134,53 @@ test("the private YouTube operator can publish both policies without exposing th
     expect(await page.context().cookies()).toEqual([]);
     expect((await request.get(site + "/privacy/other")).status()).toBe(404);
     expect((await request.get(site + "/api/session")).status()).toBe(404);
+  } finally {
+    await app.close();
+  }
+});
+
+test("TikTok inbox policies preserve the YouTube and deletion links in both languages", async ({
+  page,
+}) => {
+  const app = await standalone(false, true, {
+    publicYouTubePolicies: true,
+    publicTikTokInboxPolicy: true,
+  });
+  try {
+    for (const language of ["es", "en"]) {
+      const es = language === "es";
+      for (const pageName of ["privacy", "terms"]) {
+        const privacy = pageName === "privacy";
+        const path = (es ? "/es/" : "/") + pageName;
+        const response = await page.goto(app.env.PUBLIC_SITE_URL + path);
+        expect(response?.status()).toBe(200);
+        expect(response?.headers()["set-cookie"]).toBeUndefined();
+        await expect(page.locator(".mast")).toContainText("YouTube · TikTok");
+        await page.locator('a[href="#tiktok"]').click();
+        await expect(page.locator("#tiktok h2")).toBeInViewport();
+        await expect(page.locator("#tiktok")).toContainText(es ? "bandeja de TikTok" : "TikTok inbox");
+        await expect(page.locator("#tiktok a").first()).toHaveAttribute(
+          "href",
+          "https://www.tiktok.com/legal/page/eea/" +
+            (privacy ? "privacy-policy" : "terms-of-service") +
+            "/" +
+            language,
+        );
+        if (privacy) {
+          await page.locator('a[href="#deletion"]').click();
+          await expect(page.locator("#deletion h2")).toBeInViewport();
+          await expect(page.locator("#deletion")).toContainText("TikTok");
+          await expect(page.locator('#deletion a[href*="security.google.com/"]')).toBeVisible();
+        } else await expect(page.locator('a[href="https://www.youtube.com/t/terms"]')).toBeVisible();
+        for (const width of [320, 768, 1330]) {
+          await page.setViewportSize({ width, height: 820 });
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+            width,
+          );
+        }
+      }
+    }
+    expect(await page.context().cookies()).toEqual([]);
   } finally {
     await app.close();
   }

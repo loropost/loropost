@@ -1,14 +1,45 @@
 import type { Locale } from "./copy";
 
-// This text is specific to the opt-in private YouTube installation on Railway.
+// This text is specific to the opt-in private installation on Railway.
 // All dynamic values are escaped by the page renderer before interpolation.
 type Section = [title: string, ...paragraphs: string[]];
 export type PolicyPage = "privacy" | "terms";
+export function tiktokInboxCopy(locale: Locale, contact: string): Record<PolicyPage, Section> {
+  if (locale === "es")
+    return {
+      privacy: [
+        "Tu cuenta de TikTok",
+        `Si decides conectar TikTok, autorizas a LoroPost a consultar tu identificador de cuenta, nombre, foto y estadísticas de seguidores, vídeos y «me gusta». Para mostrar la evolución de tu cuenta consultamos también los identificadores, títulos, visualizaciones, comentarios, «me gusta» y veces que se han compartido tus vídeos públicos recientes. Esto puede incluir vídeos publicados fuera de LoroPost.`,
+        `Guardamos las credenciales de acceso cifradas. Tu contraseña de TikTok se queda en TikTok. Mientras la cuenta esté conectada, sincronizamos el perfil y las métricas para mostrarlos en el panel. Eliminamos las miniaturas de perfil tras 29 días sin actualizarse. Solo enviamos un vídeo a tu bandeja de TikTok cuando apruebas el envío. Para publicar tienes que terminar el proceso en TikTok.`,
+        `TikTok recibe las solicitudes de acceso, las consultas y los archivos que apruebas. Puede tratar datos fuera del Espacio Económico Europeo. Consulta la <a href="https://www.tiktok.com/legal/page/eea/privacy-policy/es">política de privacidad de TikTok</a>. Puedes retirar el permiso desde TikTok o desconectar la cuenta en el panel. Para solicitar el borrado de otros datos de esta instalación, escribe a ${contact}.`,
+      ],
+      terms: [
+        "Borradores de TikTok",
+        `Solo puedes conectar cuentas que tengas permiso para gestionar y enviar vídeos para los que tengas los derechos necesarios. Consulta los <a href="https://www.tiktok.com/legal/page/eea/terms-of-service/es">Términos de servicio de TikTok</a>. Conectar una cuenta permite consultar el perfil, las estadísticas y los vídeos públicos. La conexión por sí sola no envía contenido.`,
+        `Al confirmar un envío autorizas a LoroPost a transferir el vídeo a tu bandeja de TikTok en el momento elegido. La hora programada corresponde a la transferencia. Abre la notificación de TikTok, revisa el contenido y la audiencia y decide si quieres publicarlo. Puedes cancelar un envío pendiente en LoroPost. Si TikTok ya recibió el vídeo, debes gestionarlo allí.`,
+      ],
+    };
+  return {
+    privacy: [
+      "Your TikTok account",
+      `If you choose to connect TikTok, you allow LoroPost to read your account ID, display name, profile photo and follower, video and like counts. To show how your account performs over time, we also read the IDs, titles, views, comments, likes and shares of your recent public videos. These may include videos posted outside LoroPost.`,
+      `We encrypt the access credentials we store. Your TikTok password stays with TikTok. While the account is connected, we sync your profile and metrics to display them in the dashboard. We delete profile thumbnails after 29 days without a refresh. We only transfer a video to your TikTok inbox when you approve the transfer. Publishing requires a separate step in TikTok.`,
+      `TikTok receives authorization requests, data queries and the files you approve. It may process data outside the European Economic Area. See <a href="https://www.tiktok.com/legal/page/eea/privacy-policy/en">TikTok’s Privacy Policy</a>. You can revoke access in TikTok or disconnect the account in the dashboard. To request deletion of other data in this installation, contact ${contact}.`,
+    ],
+    terms: [
+      "TikTok drafts",
+      `Only connect accounts you have permission to manage and send videos you have the right to use. See <a href="https://www.tiktok.com/legal/page/eea/terms-of-service/en">TikTok’s Terms of Service</a>. Connecting allows LoroPost to read your profile, statistics and public videos. Connecting alone does not send any content.`,
+      `When you confirm a transfer, you authorize LoroPost to send the video to your TikTok inbox at the time you choose. The schedule controls the transfer time. Open the TikTok notification, review the content and audience, and decide whether to publish. You can cancel a pending transfer in LoroPost. Once TikTok receives the video, manage it there.`,
+    ],
+  };
+}
+
 export function policyCopy(
   locale: Locale,
   operator: string,
   contact: string,
   host: string,
+  tiktokInbox = false,
 ): Record<PolicyPage, Section[]> {
   if (locale === "es")
     return {
@@ -40,6 +71,11 @@ export function policyCopy(
         ],
         [
           "Cómo borrar tus datos",
+          ...(tiktokInbox
+            ? [
+                `En <strong>Conexiones</strong>, busca tu cuenta en el bloque de TikTok y pulsa <strong>Desconectar</strong>. LoroPost retira el acceso y elimina la foto, el perfil sincronizado y las métricas de esa cuenta. Los archivos que subiste a LoroPost se gestionan por separado. Desconectar la cuenta no elimina los borradores ni los vídeos que ya recibió TikTok.`,
+              ]
+            : []),
           `En <strong>Conexiones</strong>, selecciona el canal y elige <strong>Desconectar</strong> para retirar el acceso de esta instalación y borrar sus datos sincronizados. También puedes revocar el permiso desde las <a href="https://security.google.com/settings/security/permissions">opciones de seguridad de Google</a>. Revisa las publicaciones y las programaciones que ya haya recibido YouTube directamente en YouTube Studio.`,
           `Con o sin acceso al panel, puedes pedir el borrado en ${contact}. Indica el canal y qué deseas eliminar. Verificaremos que controlas la cuenta sin pedir contraseñas ni códigos. Trataremos las solicitudes de borrado de datos de YouTube y las desconexiones desde la aplicación lo antes posible y en un máximo de siete días naturales. Si retiras el permiso directamente en Google, eliminaremos los datos obtenidos mediante esa autorización en un máximo de 30 días naturales. Aplicaremos las bajas a las copias gestionadas y excluiremos los datos eliminados de cualquier restauración.`,
         ],
@@ -58,7 +94,7 @@ export function policyCopy(
           `Al utilizar las funciones de YouTube de LoroPost aceptas las <a href="https://www.youtube.com/t/terms">Condiciones del Servicio de YouTube</a>. Respeta también las <a href="https://www.youtube.com/howyoutubeworks/community-guidelines/">Normas de la Comunidad</a>. Solo sube material para el que tengas los derechos y los consentimientos necesarios. Respeta la privacidad de las demás personas.`,
         ],
         [
-          "Revisión y programación",
+          tiktokInbox ? "Revisión y programación en YouTube" : "Revisión y programación",
           `Antes de aprobar un envío, revisa el canal, el vídeo, el título, la audiencia, la visibilidad y la hora con su zona horaria. Al confirmar una publicación autorizas a LoroPost a transferir a YouTube el archivo y los detalles elegidos, en ese momento o según el horario aprobado. Conservas tus derechos sobre el material. La programación puede verse afectada por cambios de permisos, cuotas o interrupciones. Comprueba el resultado en YouTube antes de repetir un envío incierto.`,
         ],
         [
@@ -96,6 +132,11 @@ export function policyCopy(
       ],
       [
         "How to delete your data",
+        ...(tiktokInbox
+          ? [
+              `In <strong>Connections</strong>, find your account under TikTok and choose <strong>Disconnect</strong>. LoroPost removes access and deletes the account’s photo, synced profile and metrics. Files you uploaded to LoroPost are managed separately. Disconnecting does not delete drafts or videos TikTok has already received.`,
+            ]
+          : []),
         `Go to <strong>Connections</strong>, select the channel and choose <strong>Disconnect</strong> to remove this installation’s access and delete synced data. You can also revoke access in your <a href="https://security.google.com/settings/security/permissions">Google security settings</a>. Review any uploads and schedules already received by YouTube in YouTube Studio.`,
         `With or without dashboard access, you can request deletion at ${contact}. Specify the channel and what you want deleted. We will verify that you control the account without asking for passwords or codes. We will handle YouTube data deletion requests and in-app disconnections as soon as possible and within seven calendar days. If you revoke permission directly in Google, we will delete data obtained under that authorization within 30 calendar days. We will apply deletions to managed copies and exclude erased data from any restoration.`,
       ],
@@ -114,7 +155,7 @@ export function policyCopy(
         `By using the YouTube features in LoroPost, you agree to be bound by the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>. You must also follow the <a href="https://www.youtube.com/howyoutubeworks/community-guidelines/">Community Guidelines</a>. Upload only content for which you have the necessary rights and permissions. Respect other people’s privacy.`,
       ],
       [
-        "Review and scheduling",
+        tiktokInbox ? "YouTube review and scheduling" : "Review and scheduling",
         `Check the channel, video, title, audience, visibility, time and time zone before approving a delivery. Confirming a post authorizes LoroPost to send the selected file and details to YouTube immediately or on the approved schedule. You retain your rights to your material. Changes to permissions, quota limits and outages can affect delivery. Check YouTube before retrying an upload with an uncertain result.`,
       ],
       [
