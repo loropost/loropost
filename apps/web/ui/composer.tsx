@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Creator, Agreement } from "./creator";
 import {
   ArrowLeft,
@@ -38,6 +38,7 @@ import {
 import { FileUpload, MediaGrid } from "./library";
 type Saved = { postId: string; revision: number };
 type Review = {
+  nativeEligible: boolean;
   creatorMode?: "inbox" | "direct";
   valid: boolean;
   issues: { accountId: string; code: string }[];
@@ -266,6 +267,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   const [later, setLater] = useState(true),
     [error, setError] = useState("");
   const [decisionKey, setDecisionKey] = useState(requestId);
+  const pendingSave = useRef<{ signature: string; id: string } | null>(null);
   const active = accounts.filter(
     (a) => a.state === "active" || content.targets.some((target) => target.accountId === a.id),
   );
@@ -330,10 +332,14 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   function save(reviewing: boolean) {
     action(async () => {
       if (!content.targets.length) throw new Error("chooseAccount");
+      // Preserve the key across transport errors. A material edit starts a new operation.
+      const signature = JSON.stringify([brandId, saved, content]);
+      if (pendingSave.current?.signature !== signature)
+        pendingSave.current = { signature, id: requestId() };
       const result = await api<Saved>(saved ? "update_draft" : "create_draft", {
         brandId,
         ...saved,
-        requestId: requestId(),
+        requestId: pendingSave.current.id,
         content,
       });
       setSaved({ postId: result.postId, revision: result.revision });
@@ -469,6 +475,12 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
               />
             )}
             {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
+            {later &&
+              review.nativeEligible &&
+              content.targets.length === 1 &&
+              content.targets[0].privacy === "public" && (
+                <p className="notice">{t("nativeAvailable")}</p>
+              )}
             {review.creatorMode && (
               <>
                 <Agreement branded={content.targets.some((target) => !!target.branded)} />

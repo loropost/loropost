@@ -222,6 +222,7 @@ export async function cancelNative(
   },
 ) {
   const checkpoint = unseal<Checkpoint>(row.checkpoint, "delivery:" + row.id);
+  ensure(row.native_at.getTime() > Date.now() + 30000, "remote_schedule_changed", 409);
   ensure(checkpoint.step === "youtube_native" && checkpoint.remoteId, "delivery_started", 409);
   const token = await accessToken(
     {
@@ -234,17 +235,25 @@ export async function cancelNative(
     undefined,
     db,
   );
+  // Cancellation requires the privilege to verify and update the status on this exact channel.
+  const permission = await db.query(
+    "SELECT 1 FROM oauth_grants WHERE id=$1 AND revoked_at IS NULL AND scopes_verified AND $2=ANY(scopes)",
+    [row.grant_id, "https://www.googleapis.com/auth/youtube.force-ssl"],
+  );
+  ensure(permission.rowCount, "publish_permission", 403);
   const video = await lookup(checkpoint.remoteId, token);
   ensure(
     video &&
       video.snippet.channelId === row.remote_id &&
       video.status.privacyStatus === "private" &&
-      video.status.publishAt &&
-      Math.abs(Date.parse(video.status.publishAt) - row.native_at.getTime()) < 1000 &&
+      (!video.status.publishAt ||
+        Math.abs(Date.parse(video.status.publishAt) - row.native_at.getTime()) < 1000) &&
       row.native_at.getTime() > Date.now() + 30000,
     "remote_schedule_changed",
     409,
   );
+  // A previous cancellation may have succeeded before its response or database commit was lost.
+  if (!video.status.publishAt) return;
   const status = {
     privacyStatus: "private",
     selfDeclaredMadeForKids: video.status.selfDeclaredMadeForKids,
@@ -254,10 +263,19 @@ export async function cancelNative(
     method: "PUT",
     headers: { ...bearer(token), "Content-Type": "application/json" },
     body: JSON.stringify({ id: video.id, status }),
+  }).catch((error: unknown) => {
+    if (
+      !(error instanceof ProviderError) ||
+      !["invalid_response", "network_error"].includes(error.kind)
+    )
+      throw error;
   });
   const confirmed = await lookup(video.id, token);
   ensure(
-    confirmed && confirmed.status.privacyStatus === "private" && !confirmed.status.publishAt,
+    confirmed &&
+      confirmed.snippet.channelId === row.remote_id &&
+      confirmed.status.privacyStatus === "private" &&
+      !confirmed.status.publishAt,
     "remote_schedule_changed",
     409,
   );

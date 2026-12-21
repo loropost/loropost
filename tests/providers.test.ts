@@ -234,6 +234,11 @@ test("untrusted hosts, invalid OAuth identities and indeterminate network respon
     { access_token: token },
     { id: "owner" },
     {
+      data: ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "read_insights"].map(
+        (permission) => ({ permission, status: "granted" }),
+      ),
+    },
+    {
       data: [
         { id: "page", name: "Selected", access_token: token, tasks: ["CREATE_CONTENT"] },
         { id: "other", name: "Read only", access_token: token, tasks: ["ANALYZE"] },
@@ -244,7 +249,7 @@ test("untrusted hosts, invalid OAuth identities and indeterminate network respon
     (await redeem("facebook", "code", nonce())).map((item) => item.id),
     ["page"],
   );
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });
 test("webhooks require a valid timestamp, signature and app binding", () => {
   const timestamp = Math.floor(Date.now() / 1000);

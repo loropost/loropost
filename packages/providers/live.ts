@@ -9,8 +9,9 @@ const adapters = { instagram, facebook, youtube: publishYoutube, tiktok: publish
 async function run(task: Delivery, recover: boolean): Promise<Receipt> {
   if (task.simulated || !task.grantId) return { state: "reconnect", reason: "reconnect" };
   let token: string | undefined;
+  const intent = recover ? "read" : task.nativeAt ? "native" : "publish";
   try {
-    token = await accessToken(task);
+    token = await accessToken(task, undefined, undefined, intent);
     return await adapters[task.network](task, token, recover);
   } catch (error) {
     if (
@@ -20,7 +21,7 @@ async function run(task: Delivery, recover: boolean): Promise<Receipt> {
       task.network !== "facebook"
     ) {
       try {
-        const next = await accessToken(task, token);
+        const next = await accessToken(task, token, undefined, intent);
         return await adapters[task.network](task, next, recover || !!task.checkpoint);
       } catch (second) {
         return providerFailure(second, task);

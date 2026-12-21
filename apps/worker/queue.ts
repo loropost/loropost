@@ -106,8 +106,9 @@ async function claim(options: Options) {
  JOIN social_accounts a ON a.id=t.account_id AND a.state='active' JOIN workspaces w ON w.id=t.workspace_id AND NOT w.paused
  JOIN approvals ok ON ok.post_id=t.post_id AND ok.revision=t.revision AND ok.scheduled_at=p.scheduled_at AND ok.invalidated_at IS NULL
  JOIN access_grants g ON g.id=ok.grant_id AND (g.kind='session' OR g.revoked_at IS NULL)
- WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending'`,
-            [row.id, lease],
+ WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending'
+   AND a.grant_id IS NOT DISTINCT FROM $3 AND a.remote_id=$4`,
+            [row.id, lease, row.grantId, row.remoteId],
           ),
           "lease_lost",
           409,
@@ -118,6 +119,15 @@ async function claim(options: Options) {
   });
 }
 async function finish(task: Delivery, receipt: Receipt, now: Date) {
+  const reconnect =
+    receipt.state === "reconnect" || ("reason" in receipt && receipt.reason === "reconnect");
+  if (receipt.state === "reconnect" && (task.checkpoint || task.operation !== "send"))
+    receipt = { state: "uncertain", reason: "reconnect" };
+  if (
+    receipt.state === "retry" &&
+    (receipt.waitSeconds > 86400 || !Number.isFinite(receipt.waitSeconds))
+  )
+    receipt = { state: "action_required", reason: "rate_limited" };
   if (receipt.state === "retry" && (task.attempt >= 5 || task.checkpoint))
     receipt = task.checkpoint
       ? { state: "uncertain", reason: "retry_requires_review" }
@@ -158,10 +168,11 @@ async function finish(task: Delivery, receipt: Receipt, now: Date) {
       "UPDATE delivery_attempts SET finished_at=clock_timestamp(),outcome=$2,error_code=$3 WHERE id=$1",
       [task.lease, result.state, reason],
     );
-    if (result.state === "reconnect")
-      await db.query("UPDATE social_accounts SET state='reconnect' WHERE id=$1 AND state='active'", [
-        task.accountId,
-      ]);
+    if (reconnect)
+      await db.query(
+        "UPDATE social_accounts SET state='reconnect' WHERE id=$1 AND state='active' AND grant_id IS NOT DISTINCT FROM $2",
+        [task.accountId, task.grantId],
+      );
     if (result.state === "published")
       await db.query(
         "UPDATE social_accounts SET next_sync_at=LEAST(next_sync_at,now()+interval '60 seconds') WHERE id=$1",

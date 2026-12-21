@@ -2613,6 +2613,29 @@
             "items": {
               "type": "object",
               "properties": {
+                "publishPermission": {
+                  "type": "string",
+                  "enum": [
+                    "granted",
+                    "missing",
+                    "unverified",
+                    "simulated",
+                    "unavailable"
+                  ]
+                },
+                "analyticsPermission": {
+                  "type": "string",
+                  "enum": [
+                    "granted",
+                    "missing",
+                    "unverified",
+                    "simulated",
+                    "unavailable"
+                  ]
+                },
+                "nativeSchedule": {
+                  "type": "boolean"
+                },
                 "accountId": {
                   "type": "string",
                   "format": "uuid",
@@ -2655,6 +2678,9 @@
                 }
               },
               "required": [
+                "publishPermission",
+                "analyticsPermission",
+                "nativeSchedule",
                 "accountId",
                 "network",
                 "state",
@@ -3354,6 +3380,9 @@
               "direct",
               "inbox"
             ]
+          },
+          "nativeEligible": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3361,7 +3390,8 @@
           "revision",
           "valid",
           "issues",
-          "variants"
+          "variants",
+          "nativeEligible"
         ],
         "additionalProperties": false
       },

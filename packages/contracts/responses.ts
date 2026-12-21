@@ -20,7 +20,11 @@ const sync = {
 const accounts = z.strictObject({
   items: z.array(z.strictObject({ id, ...sync, behavior: text.nullable() })),
 });
+const accessState = z.enum(["granted", "missing", "unverified", "simulated", "unavailable"]);
 const capability = z.strictObject({
+  publishPermission: accessState,
+  analyticsPermission: accessState,
+  nativeSchedule: flag,
   accountId: id,
   network,
   state: text,
@@ -121,6 +125,7 @@ const preview = z.strictObject({
     }),
   ),
   creatorMode: z.enum(["direct", "inbox"]).optional(),
+  nativeEligible: flag,
 });
 const batch = z.strictObject({
   valid: flag,

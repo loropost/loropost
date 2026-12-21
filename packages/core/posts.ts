@@ -18,10 +18,11 @@ import {
   AppError,
   type Actor,
 } from "./security";
+import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { findPost } from "./queries";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
-type Destination = { id: string; network: Network; name: string; state: string };
+type Destination = PermissionSource & { id: string; name: string };
 type Media = {
   id: string;
   mime: string;
@@ -57,7 +58,7 @@ async function loadResources({ db, actor, brand }: Context, content: Content) {
   ensure(new Set(ids).size === ids.length, "duplicate_destination", 422);
   const accounts = (
     await db.query<Destination>(
-      "SELECT id,network,name,state FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND id=ANY($3) ORDER BY id FOR SHARE",
+      `SELECT a.id,a.network,a.name,a.state,g.scopes,g.scopes_verified AS verified FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
       [actor.workspaceId, brand.id, ids],
     )
   ).rows;
@@ -92,6 +93,9 @@ async function validate(context: Context, content: Content) {
     const cap = capabilities(account.network, context.brand.simulated);
     if (account.state !== "active") flag("account_unavailable");
     if (!cap.enabled) flag("provider_disabled");
+    const { publishPermission } = accountPermissions(account, context.brand.simulated);
+    if (publishPermission === "missing") flag("publish_permission");
+    if (publishPermission === "unavailable" && account.state === "active") flag("reconnect");
     if (new Set(mediaIds).size !== mediaIds.length) flag("duplicate_media");
     if (!media.length && !text.trim()) flag("empty_post");
     if (
@@ -178,7 +182,9 @@ async function validate(context: Context, content: Content) {
         ? "direct"
         : "inbox"
       : undefined;
-  return { issues, variants, creatorMode, valid: !issues.length };
+  const nativeEligible =
+    accounts.length === 1 && accountPermissions(accounts[0], context.brand.simulated).nativeSchedule;
+  return { issues, variants, creatorMode, valid: !issues.length, nativeEligible };
 }
 export async function preview(context: Context, input: Input<"preview_post">) {
   const post = await findPost(context.db, context.actor, input.brandId, input.postId);
@@ -314,7 +320,7 @@ async function inspectSchedule(
     "consent_required",
     422,
   );
-  return post;
+  return { ...post, nativeEligible: result.nativeEligible };
 }
 export async function schedule(
   context: Context,
@@ -338,7 +344,7 @@ export async function schedule(
     [...values, actor.workspaceId, brand.id, actor.grantId, row.creatorMode || null],
   );
   const native =
-    process.env.YOUTUBE_NATIVE_SCHEDULE === "true" &&
+    post.nativeEligible &&
     !brand.simulated &&
     post.content.targets.length === 1 &&
     post.content.targets[0].privacy === "public" &&

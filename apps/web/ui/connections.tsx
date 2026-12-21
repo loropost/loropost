@@ -5,6 +5,7 @@ import type { Network, Account } from "@loro/contracts/index";
 import {
   useStudio,
   useAction,
+  useQuery,
   requestId,
   NetworkIcon,
   networks,
@@ -25,6 +26,45 @@ export function Connections() {
   const [error, setError] = useState("");
   const { busy, run } = useAction();
   const brandId = brand.id;
+  const capabilities = useQuery<{
+    items: {
+      accountId: string;
+      publishPermission: string;
+      analyticsPermission: string;
+      nativeSchedule: boolean;
+      mode: string;
+      requiresHuman: boolean;
+    }[];
+  }>("get_capabilities", { brandId }, !brand.simulated && accounts.length > 0);
+  const permissions = new Map(capabilities.data?.items.map((item) => [item.accountId, item]));
+  function accountAccess(account: Account) {
+    const item = permissions.get(account.id);
+    if (!item || account.state === "disconnected") return null;
+    return (
+      <details className="account-permissions">
+        <summary>{t("permissionScope")}</summary>
+        <small>
+          {t("canDeliver")} · {t("permission_" + item.publishPermission)}
+        </small>
+        <small>
+          {t("canMeasure")} · {t("permission_" + item.analyticsPermission)}
+        </small>
+        {item.nativeSchedule && <small>{t("nativeAllowed")}</small>}
+        {item.requiresHuman && (
+          <small>
+            {t(item.mode === "inbox" ? "flowInbox" : "flowDirect")} · {t("personalChoice")}
+          </small>
+        )}
+        {([item.publishPermission, item.analyticsPermission].includes("unverified") ||
+          item.analyticsPermission === "missing") && <small>{t("permissionHint")}</small>}
+        {[item.publishPermission, item.analyticsPermission].includes("missing") && (
+          <button className="text-btn" disabled={busy} onClick={() => connect(account.network)}>
+            {t("reviewLinked")}
+          </button>
+        )}
+      </details>
+    );
+  }
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.has("connectionError")) {
@@ -48,13 +88,21 @@ export function Connections() {
   const action = (item: Account, operation: "sync_account" | "pause_account" | "disconnect_account") =>
     run(async () => {
       if (operation === "disconnect_account" && !confirm(t("disconnectWarning"))) return;
-      await api(operation, {
+      const result = await api(operation, {
         brandId,
         requestId: requestId(),
         accountId: item.id,
         ...(operation === "pause_account" ? { paused: item.state === "active" } : {}),
       });
-      notify(t(operation === "sync_account" ? "syncQueued" : "saved"));
+      notify(
+        t(
+          result.revocationPending
+            ? "revocationPending"
+            : operation === "sync_account"
+              ? "syncQueued"
+              : "saved",
+        ),
+      );
       refresh();
     });
   const connect = (network: Network) =>
@@ -98,6 +146,7 @@ export function Connections() {
           </button>
         </div>
         {!accounts.length && <p className="padded">{t("connectHelp")}</p>}
+        {capabilities.error && <p className="error">{capabilities.error}</p>}
         {accounts.map((item) => (
           <div key={item.id} className="connection-row">
             <NetworkIcon network={item.network} size={36} />
@@ -110,6 +159,7 @@ export function Connections() {
                   ? " · " + dateLabel(item.lastSyncedAt, language, brand.timezone)
                   : ""}
               </small>
+              {accountAccess(item)}
             </div>
             <State value={item.state} />
             <div className="row">

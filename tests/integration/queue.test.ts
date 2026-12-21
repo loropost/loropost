@@ -279,6 +279,12 @@ test("TikTok creator consent only applies to one reviewed route, revision and ti
     "INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,size_bytes,mime,status,duration_ms,width,height) VALUES($1,$2,$3,'clip.mp4',$4,100,'video/mp4','ready',4000,720,1280)",
     [mediaId, workspaceId, brandId, randomUUID()],
   );
+  await pool().query(
+    `WITH approved AS (INSERT INTO oauth_grants(workspace_id,brand_id,provider,identity,credentials,scopes,scopes_verified)
+    VALUES($1,$2,'tiktok','demo','fixture','{video.upload}',true) RETURNING id)
+    UPDATE social_accounts SET grant_id=(SELECT id FROM approved) WHERE id=$3`,
+    [workspaceId, brandId, accountId],
+  );
   process.env.LIVE_PROVIDERS = "tiktok";
   process.env.TIKTOK_MODE = "inbox";
   const draft = await execute(actor, "create_draft", {

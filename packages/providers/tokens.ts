@@ -1,5 +1,5 @@
 import { type Db, first, pool, transaction } from "../db/index";
-import { ensure, liveNetworks, unseal, seal, nonce, digest } from "../core/security";
+import { ensure, liveNetworks, unseal, seal, nonce } from "../core/security";
 import {
   type Credentials,
   credentials,
@@ -12,6 +12,7 @@ import {
   remote,
   ProviderError,
 } from "./http";
+import { accountPermissions } from "./permissions";
 import type { Network } from "./contract";
 type Principal = {
   grantId: string | null;
@@ -45,7 +46,12 @@ export async function freshCredentials(network: Network, auth: Credentials) {
   );
   return credentials(token, auth.scopes, auth);
 }
-export async function accessToken(who: Principal, rejected?: string, dbOverride?: Db): Promise<string> {
+export async function accessToken(
+  who: Principal,
+  rejected?: string,
+  dbOverride?: Db,
+  intent: "read" | "publish" | "native" = "read",
+): Promise<string> {
   if (!who.grantId || !liveNetworks().includes(who.network)) throw new ProviderError("reconnect");
   const read = async (db: Db) => {
     const row = await first(
@@ -59,15 +65,31 @@ export async function accessToken(who: Principal, rejected?: string, dbOverride?
     const current = unseal<Credentials>(row.credentials, context);
     const margin = who.network === "instagram" ? 7 * 86400000 : 180000;
     if (current.token !== rejected && (!current.expires || current.expires - Date.now() > margin))
-      return current.token;
+      return current;
     const fresh = await freshCredentials(who.network, current);
     await db.query(
-      "UPDATE oauth_grants SET credentials=$2,expires_at=$3,refreshed_at=now(),scopes=$4 WHERE id=$1",
-      [who.grantId, seal(fresh, context), fresh.expires ? new Date(fresh.expires) : null, fresh.scopes],
+      "UPDATE oauth_grants SET credentials=$2,expires_at=$3,refreshed_at=now(),scopes=$4,scopes_verified=$5 WHERE id=$1",
+      [
+        who.grantId,
+        seal(fresh, context),
+        fresh.expires ? new Date(fresh.expires) : null,
+        fresh.scopes,
+        !!fresh.scopesVerified,
+      ],
     );
-    return fresh.token;
+    return fresh;
   };
-  return dbOverride ? read(dbOverride) : transaction(read);
+  const auth = dbOverride ? await read(dbOverride) : await transaction(read);
+  // Persist the provider's rotated refresh token before applying a potentially reduced scope list.
+  if (intent !== "read") {
+    const state = accountPermissions(
+      { network: who.network, state: "active", scopes: auth.scopes, verified: !!auth.scopesVerified },
+      false,
+    );
+    if (state.publishPermission === "missing" || (intent === "native" && !state.nativeSchedule))
+      throw new ProviderError("permission_denied");
+  }
+  return auth.token;
 }
 async function revoke(network: Network, auth: Credentials) {
   if (network === "youtube") {
@@ -116,7 +138,7 @@ export async function disconnect(db: Db, id: string, external = false) {
           );
       }
       await db.query(
-        "UPDATE oauth_grants SET credentials='',identity=$2,subject_fingerprint=NULL,revoked_at=now(),scopes='{}',expires_at=NULL WHERE id=$1",
+        "UPDATE oauth_grants SET credentials='',identity=$2,subject_fingerprint=NULL,revoked_at=now(),scopes='{}',scopes_verified=false,expires_at=NULL WHERE id=$1",
         [row.grant_id, "revoked-" + nonce()],
       );
     }
@@ -160,13 +182,4 @@ export async function expireProviderData() {
   );
   for (const row of rows.rows) await transaction((db) => disconnect(db, row.id));
   return false;
-}
-export async function handleRevocation(network: Network, identity: string) {
-  return transaction(async (db) => {
-    const affected = await db.query(
-      `SELECT a.id FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.network=$1 AND (a.remote_id=$2 OR g.subject_fingerprint=$3) AND g.revoked_at IS NULL`,
-      [network, identity, digest(identity)],
-    );
-    for (const account of affected.rows) await disconnect(db, account.id, true);
-  });
 }

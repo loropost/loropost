@@ -30,6 +30,7 @@ import {
   resolve,
   capabilities,
 } from "./posts";
+import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { monitor } from "./monitor";
 import { analytics } from "./analytics";
 
@@ -58,11 +59,20 @@ const handlers: Handlers = {
     return { items: await accountList(db, actor, brand.id) };
   },
   async get_capabilities({ db, actor, brand }, input) {
-    const accounts = await accountList(db, actor, brand.id);
+    const accounts = await db.query<PermissionSource & { id: string }>(
+      `SELECT a.id,a.network,a.state,g.scopes,g.scopes_verified AS verified
+       FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL
+       WHERE a.workspace_id=$1 AND a.brand_id=$2 AND ($3::uuid[] IS NULL OR a.id=ANY($3)) AND ($4::uuid IS NULL OR a.id=$4)
+       ORDER BY a.created_at,a.id`,
+      [actor.workspaceId, brand.id, actor.accountIds, input.accountId],
+    );
     return {
-      items: accounts
-        .filter((a) => !input.accountId || a.id === input.accountId)
-        .map((a) => ({ accountId: a.id, state: a.state, ...capabilities(a.network, brand.simulated) })),
+      items: accounts.rows.map((a) => ({
+        accountId: a.id,
+        state: a.state,
+        ...capabilities(a.network, brand.simulated),
+        ...accountPermissions(a, brand.simulated),
+      })),
     };
   },
   async get_calendar({ db, actor }, input) {

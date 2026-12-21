@@ -141,21 +141,37 @@ test("a real adapter with mock transport checkpoints a page receipt without retr
     { access_token: nonce() },
     { access_token: nonce() },
     { id: "owner" },
+    {
+      data: ["pages_show_list", "pages_manage_posts", "pages_read_engagement"].map((permission) => ({
+        permission,
+        status: "granted",
+      })),
+    },
     { data: [{ id: "page", name: "Test page", access_token: nonce(), tasks: ["CREATE_CONTENT"] }] },
     { id: "receipt" },
     { id: "receipt", is_published: false },
     { id: "receipt", is_published: true },
+    { id: "second" },
+    { id: "second", is_published: false },
   ];
   let sent = 0;
   globalThis.fetch = async (input) => {
     const url = new URL(String(input));
     assert.equal(url.hostname, "graph.facebook.com");
     if (url.pathname.endsWith("/feed")) sent++;
+    if (url.pathname.endsWith("/second") && routes.length === 0)
+      return Response.json({ error: { code: 190 } }, { status: 401 });
     assert(routes.length);
     return Response.json(routes.shift());
   };
   const pending = await callback(actor, "facebook", params);
   const { accountId } = await selectConnection(actor, { pending, brandId, identity: "page" }, true);
+  const {
+    items: [permissions],
+  } = await execute(actor, "get_capabilities", { brandId, accountId });
+  assert.equal(permissions.publishPermission, "granted");
+  assert.equal(permissions.analyticsPermission, "missing");
+  assert.equal(permissions.nativeSchedule, false);
   const { postId } = await execute(actor, "create_draft", {
     brandId,
     requestId: randomUUID(),
@@ -167,6 +183,37 @@ test("a real adapter with mock transport checkpoints a page receipt without retr
   await deliverOne({ live, workspaceId, now: new Date(Date.now() + 61000) });
   assert.equal((await execute(actor, "get_post", { postId, brandId })).state, "published");
   assert.equal(sent, 1);
+  const second = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "One more", targets: [{ accountId }] },
+  });
+  const piece = { brandId, postId: second.postId, revision: 1 };
+  await execute(actor, "publish_now", { ...piece, requestId: randomUUID() });
+  await deliverOne({ live, workspaceId });
+  await deliverOne({ live, workspaceId, now: new Date(Date.now() + 61000) });
+  const uncertain = await execute(actor, "get_post", { postId: second.postId, brandId });
+  assert.equal(uncertain.state, "uncertain");
+  assert.equal(uncertain.targets[0].errorCode, "reconnect");
+  assert.equal((await execute(actor, "list_accounts", { brandId })).items[0].state, "reconnect");
+  const saved = await first(pool(), "SELECT checkpoint FROM post_targets WHERE id=$1", [
+    uncertain.targets[0].id,
+  ]);
+  assert.ok(saved?.checkpoint);
+  assert.equal(
+    unseal<{ remoteId: string }>(saved!.checkpoint, "delivery:" + uncertain.targets[0].id).remoteId,
+    "second",
+  );
+  await pool().query("UPDATE social_accounts SET state='active' WHERE id=$1", [accountId]);
+  await assert.rejects(
+    execute(actor, "retry_failed_targets", {
+      ...piece,
+      accountIds: [accountId],
+      requestId: randomUUID(),
+    }),
+    /not_retryable/,
+  );
+  assert.equal(sent, 2);
   await execute(actor, "disconnect_account", { brandId, accountId, requestId: randomUUID() });
   const result = await execute(actor, "get_post_results", { postId, brandId });
   assert(!JSON.stringify(result).includes('"receipt"'));

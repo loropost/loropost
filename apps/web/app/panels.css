@@ -683,6 +683,16 @@
   padding: 17px 22px;
   border-top: 1px solid var(--line);
 }
+.account-permissions {
+  margin-top: 5px;
+}
+.account-permissions small {
+  margin-top: 4px;
+}
+.account-permissions button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .connection-row .grow {
   min-width: 120px;
 }

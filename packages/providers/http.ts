@@ -163,12 +163,14 @@ export const tokenResponse = z.object({
   refresh_token: z.string().optional(),
   expires_in: z.coerce.number().positive().optional(),
   scope: z.string().optional(),
+  permissions: z.union([z.string(), z.array(z.string())]).optional(),
 });
 export type Credentials = {
   token: string;
   refresh?: string;
   subject?: string;
   scopes: string[];
+  scopesVerified?: boolean;
   expires?: number;
 };
 export function credentials(
@@ -176,10 +178,17 @@ export function credentials(
   scopes: string[],
   fallback?: Credentials,
 ): Credentials {
+  const returned = result.scope ?? result.permissions;
   return {
     token: result.access_token,
     refresh: result.refresh_token || fallback?.refresh,
-    scopes: result.scope ? result.scope.split(/[ ,]+/) : scopes,
+    scopes:
+      returned === undefined
+        ? scopes
+        : Array.isArray(returned)
+          ? returned
+          : returned.split(/[ ,]+/).filter(Boolean),
+    scopesVerified: returned !== undefined || !!fallback?.scopesVerified,
     subject: fallback?.subject,
     expires: result.expires_in ? Date.now() + result.expires_in * 1000 : undefined,
   };

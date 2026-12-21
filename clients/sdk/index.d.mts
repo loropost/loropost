@@ -122,6 +122,7 @@ type Preview = {
   issues: { accountId: string; code: string }[];
   variants: (Variant & Required<Fields> & { account: string; network: Network })[];
   creatorMode?: "direct" | "inbox";
+  nativeEligible: boolean;
 };
 type Draft = { postId: string; revision: number; status: "draft" };
 type Reservation = {
@@ -166,7 +167,11 @@ type Overview = {
   paused: boolean;
   workerOnline: boolean;
 };
+export type AccessState = "granted" | "missing" | "unverified" | "simulated" | "unavailable";
 type Capability = {
+  publishPermission: AccessState;
+  analyticsPermission: AccessState;
+  nativeSchedule: boolean;
   accountId: string;
   state: string;
   network: Network;

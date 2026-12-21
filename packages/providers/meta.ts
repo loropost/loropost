@@ -213,6 +213,7 @@ export async function facebook(task: Delivery, token: string, recover = false): 
 export function providerFailure(error: unknown, task: Delivery): Receipt {
   if (error instanceof ProviderError) {
     const code = error.kind;
+    if (code === "reconnect") return { state: "reconnect", reason: code };
     if (
       task.checkpoint &&
       ["publishing", "reel_publishing", "uploading", "finishing"].includes(task.checkpoint.step)
@@ -220,9 +221,7 @@ export function providerFailure(error: unknown, task: Delivery): Receipt {
       return missing;
     if (code === "rate_limited" && task.checkpoint) return waiting(task.checkpoint, error.delay);
     if (code === "rate_limited") return { state: "retry", reason: code, waitSeconds: error.delay };
-    if (code === "reconnect" && !task.checkpoint) return { state: "reconnect", reason: code };
-    if (code === "permission_denied" || code === "reconnect")
-      return { state: "action_required", reason: code };
+    if (code === "permission_denied") return { state: "action_required", reason: code };
     if (code === "provider_rejected" && !task.checkpoint) return { state: "failed", reason: code };
     if (task.checkpoint && code === "network_error")
       return waiting(task.checkpoint, Math.min(600, 15 * Math.pow(2, Math.min(task.polls, 5))));

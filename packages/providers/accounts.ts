@@ -172,7 +172,16 @@ export async function redeem(provider: Network, code: string, verifier: string):
       query(graph("instagram", "me"), { fields: "user_id,username" }),
       { headers: bearer(long.access_token) },
     );
-    return [{ id: profile.user_id, name: "@" + profile.username, auth: credentials(long, scopes) }];
+    return [
+      {
+        id: profile.user_id,
+        name: "@" + profile.username,
+        auth: credentials(
+          { ...long, permissions: long.permissions ?? short.permissions ?? short.scope },
+          scopes,
+        ),
+      },
+    ];
   }
   if (provider === "facebook") {
     const short = await request(
@@ -196,6 +205,15 @@ export async function redeem(provider: Network, code: string, verifier: string):
       query(graph("facebook", "me"), { fields: "id" }),
       session,
     );
+    const permissionList = await request(
+      z.object({ data: z.array(z.object({ permission: z.string(), status: z.string() })) }),
+      query(graph("facebook", "me/permissions"), { limit: "100" }),
+      session,
+    );
+    const granted = permissionList.data
+      .filter((row) => row.status === "granted")
+      .map((row) => row.permission);
+    ensure(granted.includes("pages_show_list"), "permission_denied", 403);
     const pages = await request(
       z.object({
         data: z.array(
@@ -220,7 +238,7 @@ export async function redeem(provider: Network, code: string, verifier: string):
       .map((page) => ({
         id: page.id,
         name: page.name,
-        auth: { token: page.access_token, subject: owner.id, scopes },
+        auth: { token: page.access_token, subject: owner.id, scopes: granted, scopesVerified: true },
       }));
   }
   if (provider === "youtube") {
@@ -292,8 +310,8 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     const grantId = existing?.id || randomUUID();
     const auth = chosen.auth;
     await db.query(
-      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials,scopes=excluded.scopes,expires_at=excluded.expires_at,refreshed_at=now(),revoked_at=NULL`,
+      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials,scopes=excluded.scopes,expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
       [
         grantId,
         actor.workspaceId,
@@ -303,6 +321,7 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
         seal(auth, "grant:" + grantId),
         auth.scopes,
         auth.expires ? new Date(auth.expires) : null,
+        !!auth.scopesVerified,
       ],
     );
     await db.query("UPDATE oauth_grants SET subject_fingerprint=$2 WHERE id=$1", [

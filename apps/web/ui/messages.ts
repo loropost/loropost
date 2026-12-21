@@ -664,5 +664,34 @@ export const messages = {
     "Descarga las publicaciones actuales, horarios e inventario de archivos de esta marca en NDJSON. Guarda el archivo en privado. Descarga los originales por separado en la biblioteca.",
   ],
   downloadBrand: ["Download brand data", "Descargar datos de la marca"],
+  permissionScope: ["Account permissions", "Permisos de la cuenta"],
+  canDeliver: ["Publishing", "Publicación"],
+  canMeasure: ["Full analytics", "Analítica completa"],
+  permission_granted: ["Granted", "Concedido"],
+  permission_missing: ["Not granted", "Sin permiso"],
+  permission_unavailable: ["Unavailable", "No disponible"],
+  permission_unverified: ["Unverified", "Sin verificar"],
+  permission_simulated: ["Simulated", "Simulado"],
+  nativeAllowed: ["Native scheduling available", "Programación nativa disponible"],
+  nativeAvailable: [
+    "For a public video scheduled over 30 minutes ahead, LoroPost will send the video to YouTube 15 minutes early. YouTube can publish it independently. Check the booking after cancelling.",
+    "Si programas un vídeo público con más de 30 minutos de antelación, LoroPost lo enviará a YouTube 15 minutos antes. YouTube podrá publicarlo por su cuenta. Comprueba la reserva si cancelas.",
+  ],
+  permissionHint: [
+    "Unverified means the network did not return a list of granted permissions. Some metrics may still be available with partial access.",
+    "Sin verificar significa que la red no devolvió la lista de permisos concedidos. Algunas cifras pueden estar disponibles con acceso parcial.",
+  ],
+  publish_permission: [
+    "Reconnect this account and grant publishing access.",
+    "Vuelve a conectar esta cuenta y concede permiso para publicar.",
+  ],
+  flowInbox: ["Creator inbox", "Bandeja del creador"],
+  flowDirect: ["Direct Post", "Publicación directa"],
+  personalChoice: ["Creator approval required", "Requiere aprobación del creador"],
+  reviewLinked: ["Reconnect to update permissions", "Reconectar para actualizar permisos"],
+  revocationPending: [
+    "Access removed locally. Provider confirmation is pending. Check System health.",
+    "Acceso local retirado. Falta la confirmación de la red. Consulta Estado del sistema.",
+  ],
 } as const;
 export type Message = keyof typeof messages;
