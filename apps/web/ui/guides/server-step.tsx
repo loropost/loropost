@@ -17,17 +17,18 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
   const [host, setHost] = useState<"railway" | "compose" | "other">(
     report.railway ? "railway" : "compose",
   );
-  const prefix = item.network.toUpperCase();
+  const prefix = item.shared ? "INSTAGRAM" : item.network.toUpperCase();
+  const pages = item.network === "facebook";
   const next = [...new Set([...report.live, item.network])].join(",");
   const youtube = item.network === "youtube";
   const keyRows = [
     { label: content.idName, key: prefix + "_CLIENT_ID", ready: item.clientId },
     { label: content.secretName, key: prefix + "_CLIENT_SECRET", ready: item.clientSecret },
-    ...(item.unified
+    ...(item.unified || pages
       ? [
           {
             label: text("Configuration ID", "ID de configuración"),
-            key: "INSTAGRAM_CONFIG_ID",
+            key: pages ? "FACEBOOK_CONFIG_ID" : "INSTAGRAM_CONFIG_ID",
             ready: item.configPresent,
           },
         ]
@@ -91,7 +92,7 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
       </div>
       <div className="guide-section">
         <h4>
-          {item.unified
+          {item.unified || pages
             ? text("1. Match the three settings", "1. Asigna los tres valores")
             : text("1. Match the two credentials", "1. Asigna las dos credenciales")}
         </h4>
@@ -101,6 +102,22 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
             "Aquí puedes copiar los nombres de las variables. Pega cada valor directamente en la configuración del servidor.",
           )}
         </p>
+        {pages && (
+          <div className="guide-hint">
+            <LockKeyhole size={17} />
+            <div>
+              <p>
+                {text(
+                  "One Meta app with Instagram Unified Login? Keep the Instagram credentials, leave FACEBOOK_CLIENT_ID and FACEBOOK_CLIENT_SECRET empty, and set FACEBOOK_USE_INSTAGRAM_APP=true with a different Page configuration ID. Otherwise use separate credentials.",
+                  "¿Compartes la aplicación con Instagram Unified Login? Conserva sus credenciales, deja FACEBOOK_CLIENT_ID y FACEBOOK_CLIENT_SECRET vacíos y define FACEBOOK_USE_INSTAGRAM_APP=true con un ID de configuración distinto para páginas. Para aplicaciones distintas, usa credenciales propias.",
+                )}
+              </p>
+              {item.shared && (
+                <strong>{text("Using the shared Meta app", "Aplicación de Meta compartida")}</strong>
+              )}
+            </div>
+          </div>
+        )}
         {keyRows.map((row) => (
           <CopyField
             key={row.key}
@@ -110,7 +127,9 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
             detail={
               row.ready
                 ? text("Present on Web", "Presente en Web")
-                : text("Pending on Web", "Pendiente en Web")
+                : pages && row.key === "FACEBOOK_CONFIG_ID" && item.clientId && item.clientSecret
+                  ? text("Using standard Facebook Login", "Inicio de sesión clásico de Facebook")
+                  : text("Pending on Web", "Pendiente en Web")
             }
           />
         ))}

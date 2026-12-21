@@ -6,6 +6,7 @@ import {
   generateRandomState,
 } from "oauth4webapi";
 import { network, type Network } from "../contracts/index";
+import { facebookConfigId } from "../core/meta-config";
 import { acceptedCurrentPolicy, operatorPolicy, recordAcceptance } from "../core/policies";
 import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
 import { InstagramLoginError, redeemUnifiedInstagram, unifiedPermissions } from "./instagram-login";
@@ -55,8 +56,15 @@ type Pending = {
   grantId: string;
   verifier?: string;
   instagramConfig?: string;
+  facebookConfig?: string;
+  facebookApp?: string;
   candidates?: Candidate[];
 };
+export class FacebookLoginError extends Error {
+  constructor(readonly problem: "cancelled" | "scope" | "exchange" | "pages" | "empty") {
+    super("facebook_" + problem);
+  }
+}
 export const directMode = () => process.env.TIKTOK_MODE === "direct";
 export function providerScopes(network: Network) {
   switch (network) {
@@ -108,6 +116,12 @@ async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, cons
   const value = unseal<Pending>(row.data.sealed, "flow:" + id);
   if (value.network === "instagram")
     ensure(value.instagramConfig === instagramConfigId(), "invalid_state", 400);
+  if (value.network === "facebook")
+    ensure(
+      value.facebookConfig === facebookConfigId() && value.facebookApp === client("facebook").id,
+      "invalid_state",
+      400,
+    );
   ensure(
     value.grantId === actor.grantId && liveNetworks().includes(value.network),
     "invalid_state",
@@ -151,6 +165,7 @@ export async function startConnection(actor: Actor, input: unknown) {
     state = generateRandomState(),
     verifier = generateRandomCodeVerifier();
   const instagramConfig = provider === "instagram" ? instagramConfigId() : undefined;
+  const facebookConfig = provider === "facebook" ? facebookConfigId() : undefined;
   const providers = {
     instagram: instagramConfig
       ? "https://www.facebook.com/dialog/oauth"
@@ -171,7 +186,9 @@ export async function startConnection(actor: Actor, input: unknown) {
           display: "popup",
           prompt: "login",
         }
-      : { scope: providerScopes(provider).join(provider === "youtube" ? " " : ",") }),
+      : facebookConfig
+        ? { config_id: facebookConfig, override_default_response_type: "true" }
+        : { scope: providerScopes(provider).join(provider === "youtube" ? " " : ",") }),
   });
   if (provider === "youtube") {
     url.searchParams.set("access_type", "offline");
@@ -185,6 +202,8 @@ export async function startConnection(actor: Actor, input: unknown) {
   }
   await storeFlow(actor, "provider", state, {
     instagramConfig,
+    facebookConfig,
+    facebookApp: provider === "facebook" ? id : undefined,
     brandId,
     network: provider,
     grantId: actor.grantId,
@@ -254,11 +273,17 @@ export async function redeem(
     ];
   }
   if (provider === "facebook") {
+    const exchangeFailed = (): never => {
+      throw new FacebookLoginError("exchange");
+    };
+    const pagesFailed = (): never => {
+      throw new FacebookLoginError("pages");
+    };
     const short = await request(
       tokenResponse,
       graph("facebook", "oauth/access_token"),
       form({ client_id: id, ...fields }),
-    );
+    ).catch(exchangeFailed);
     const long = await request(
       tokenResponse,
       graph("facebook", "oauth/access_token"),
@@ -268,22 +293,22 @@ export async function redeem(
         client_secret: secret,
         fb_exchange_token: short.access_token,
       }),
-    );
+    ).catch(exchangeFailed);
     const session = { headers: bearer(long.access_token) };
     const owner = await request(
       z.object({ id: identifier }),
       query(graph("facebook", "me"), { fields: "id" }),
       session,
-    );
+    ).catch(pagesFailed);
     const permissionList = await request(
       z.object({ data: z.array(z.object({ permission: z.string(), status: z.string() })) }),
       query(graph("facebook", "me/permissions"), { limit: "100" }),
       session,
-    );
+    ).catch(pagesFailed);
     const granted = permissionList.data
       .filter((row) => row.status === "granted")
       .map((row) => row.permission);
-    ensure(granted.includes("pages_show_list"), "permission_denied", 403);
+    if (!granted.includes("pages_show_list")) throw new FacebookLoginError("scope");
     const pages = await request(
       z.object({
         data: z.array(
@@ -302,7 +327,7 @@ export async function redeem(
         limit: "100",
       }),
       session,
-    );
+    ).catch(pagesFailed);
     return pages.data
       .filter((page) =>
         page.tasks.some(
@@ -369,6 +394,8 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
     return loadFlow(db, actor, state, "provider", true);
   });
   ensure(pending.network === provider, "invalid_state", 400);
+  if (provider === "facebook" && params.has("error"))
+    throw new FacebookLoginError(params.get("error") === "access_denied" ? "cancelled" : "scope");
   if (provider === "instagram" && params.has("error"))
     throw new InstagramLoginError(params.get("error") === "access_denied" ? "cancelled" : "scope");
   if (provider === "tiktok" && params.has("error")) {
@@ -382,6 +409,7 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
   }
   const code = z.string().min(1).max(8192).parse(params.get("code"));
   const candidates = await prepareChoices(provider, await redeem(provider, code, pending.verifier!));
+  if (provider === "facebook" && !candidates.length) throw new FacebookLoginError("empty");
   ensure(candidates.length > 0, "no_accounts", 403);
   const key = nonce();
   await storeFlow(actor, "selection", key, { ...pending, verifier: undefined, candidates });

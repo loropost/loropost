@@ -571,3 +571,113 @@ test("an Instagram container that finishes after the deadline never turns into a
   assert.equal((await execute(actor, "get_post", timely)).state, "published");
   assert.deepEqual({ containers, checks, publishes }, { containers: 2, checks: 2, publishes: 1 });
 });
+
+test("Facebook Login for Business uses its own configuration and saves only the chosen Page token", async (t) => {
+  const context = await fixture();
+  const old = process.env,
+    originalFetch = globalThis.fetch;
+  t.after(async () => {
+    process.env = old;
+    globalThis.fetch = originalFetch;
+    await context.dispose();
+  });
+  const appSecret = nonce(),
+    config = "4567812345",
+    userToken = nonce(),
+    pageToken = nonce();
+  process.env = {
+    ...old,
+    LIVE_PROVIDERS: "instagram,facebook",
+    INSTAGRAM_CLIENT_ID: "123456789",
+    INSTAGRAM_CLIENT_SECRET: appSecret,
+    INSTAGRAM_CONFIG_ID: "987654321",
+    FACEBOOK_CONFIG_ID: config,
+    FACEBOOK_USE_INSTAGRAM_APP: "true",
+  };
+  const { actor } = context;
+  const { id: brandId } = await execute(actor, "create_brand", {
+    requestId: randomUUID(),
+    name: "Page test",
+    timezone: "UTC",
+    simulated: false,
+  });
+  const start = async () => {
+    const url = new URL((await startConnection(actor, { brandId, network: "facebook" })).url);
+    assert.equal(url.origin, "https://www.facebook.com");
+    assert.equal(url.searchParams.get("config_id"), config);
+    assert.equal(url.searchParams.get("client_id"), "123456789");
+    assert.equal(url.searchParams.get("response_type"), "code");
+    assert(url.searchParams.get("redirect_uri")?.endsWith("/api/connect/callback/facebook"));
+    assert(!url.searchParams.has("scope") && !url.href.includes(appSecret));
+    return new URLSearchParams({ state: url.searchParams.get("state")!, code: nonce() });
+  };
+  const denied = await start();
+  denied.set("error", "access_denied");
+  await assert.rejects(callback(actor, "facebook", denied), /facebook_cancelled/);
+  await assert.rejects(callback(actor, "facebook", denied), /invalid_state/);
+  const stale = await start();
+  process.env.FACEBOOK_CONFIG_ID = "9999999";
+  await assert.rejects(callback(actor, "facebook", stale), /invalid_state/);
+  process.env.FACEBOOK_CONFIG_ID = config;
+  const page = {
+    id: "target",
+    name: "Studio",
+    username: "studio",
+    access_token: pageToken,
+    tasks: ["PROFILE_PLUS_CREATE_CONTENT", "ANALYZE"],
+  };
+  const pages = [{ ...page, id: "read-only", tasks: ["ANALYZE"] }];
+  const permissions = ["pages_manage_posts", "pages_read_engagement", "read_insights"];
+  globalThis.fetch = async (input, init) => {
+    const u = new URL(String(input));
+    assert.equal(u.hostname, "graph.facebook.com");
+    for (const secret of [appSecret, userToken, pageToken]) assert(!u.href.includes(secret));
+    if (u.pathname.endsWith("/oauth/access_token")) {
+      const body = new URLSearchParams(String(init?.body));
+      assert.equal(body.get("client_secret"), appSecret);
+      return Response.json({ access_token: body.has("fb_exchange_token") ? userToken : nonce() });
+    }
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + userToken);
+    if (u.pathname.endsWith("/me")) return Response.json({ id: "operator" });
+    if (u.pathname.endsWith("/me/permissions"))
+      return Response.json({
+        data: permissions.map((permission) => ({ permission, status: "granted" })),
+      });
+    assert(u.pathname.endsWith("/me/accounts"));
+    return Response.json({ data: pages });
+  };
+  await assert.rejects(callback(actor, "facebook", await start()), /facebook_scope/);
+  permissions.push("pages_show_list");
+  await assert.rejects(callback(actor, "facebook", await start()), /facebook_empty/);
+  pages.push(page);
+  const pending = await callback(actor, "facebook", await start());
+  const choices = await selectConnection(actor, { pending, brandId }, false);
+  assert.deepEqual(choices.items, [{ id: "target", name: "Studio", handle: "@studio" }]);
+  const { accountId } = await selectConnection(actor, { brandId, pending, identity: "target" }, true);
+  const row = await first(
+    pool(),
+    "SELECT id,credentials FROM oauth_grants WHERE brand_id=$1 AND provider='facebook'",
+    [brandId],
+  );
+  assert(row && !row.credentials.includes(pageToken));
+  const saved = unseal<Credentials>(row.credentials, "grant:" + row.id);
+  assert.equal(saved.token, pageToken);
+  assert(!JSON.stringify(saved).includes(userToken));
+  const payload = Buffer.from(
+    JSON.stringify({
+      user_id: "operator",
+      algorithm: "HMAC-SHA256",
+      issued_at: Math.floor(Date.now() / 1000),
+    }),
+  ).toString("base64url");
+  const signed =
+    "signed_request=" +
+    createHmac("sha256", appSecret).update(payload).digest("base64url") +
+    "." +
+    payload;
+  await receiveEvent("facebook", signed, new Headers());
+  assert.equal(
+    (await first(pool(), "SELECT state FROM social_accounts WHERE id=$1", [accountId]))?.state,
+    "disconnected",
+  );
+});

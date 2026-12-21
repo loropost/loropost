@@ -170,3 +170,28 @@ test("configuration checks reject unsafe resource limits and detect wrong servic
     "WORKER_CONCURRENCY",
   ]);
 });
+
+test("shared Meta credentials require distinct Instagram and Page configurations", (t) => {
+  const env = isolated(t);
+  Object.assign(env, {
+    LIVE_PROVIDERS: "facebook,instagram",
+    INSTAGRAM_CLIENT_ID: "1234567",
+    INSTAGRAM_CLIENT_SECRET: nonce(),
+    INSTAGRAM_CONFIG_ID: "12345678",
+    FACEBOOK_USE_INSTAGRAM_APP: "true",
+    FACEBOOK_CONFIG_ID: "87654321",
+    DISABLE_DELIVERIES: "true",
+  });
+  assert.deepEqual(configurationIssues(), []);
+  env.FACEBOOK_CLIENT_SECRET = nonce();
+  assert.deepEqual(configurationIssues(), ["FACEBOOK_USE_INSTAGRAM_APP"]);
+  delete env.FACEBOOK_CLIENT_SECRET;
+  env.FACEBOOK_CONFIG_ID = env.INSTAGRAM_CONFIG_ID;
+  assert(configurationIssues().includes("FACEBOOK_CONFIG_ID"));
+  delete env.FACEBOOK_CONFIG_ID;
+  assert.deepEqual(configurationIssues(), ["FACEBOOK_USE_INSTAGRAM_APP"]);
+  env.FACEBOOK_USE_INSTAGRAM_APP = "false";
+  assert.deepEqual(configurationIssues(), ["FACEBOOK_CLIENT_ID", "FACEBOOK_CLIENT_SECRET"]);
+  env.FACEBOOK_CONFIG_ID = "invalid";
+  assert(configurationIssues().includes("FACEBOOK_CONFIG_ID"));
+});

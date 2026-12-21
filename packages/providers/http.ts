@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sharedMetaApp, validConfigId } from "../core/meta-config";
 import { ensure, required } from "../core/security";
 import type { Network } from "./contract";
 const hosts = new Set([
@@ -49,7 +50,7 @@ export function graphVersion() {
   return version;
 }
 export function client(network: Network) {
-  const prefix = network.toUpperCase();
+  const prefix = network === "facebook" && sharedMetaApp() ? "INSTAGRAM" : network.toUpperCase();
   return { id: required(prefix + "_CLIENT_ID"), secret: required(prefix + "_CLIENT_SECRET") };
 }
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
@@ -170,7 +171,7 @@ export async function request<T extends z.ZodType>(
 export function instagramConfigId() {
   const id = process.env.INSTAGRAM_CONFIG_ID;
   if (!id) return;
-  ensure(/^[1-9]\d{4,24}$/.test(id), "invalid_instagram_config", 503);
+  ensure(validConfigId(id), "invalid_instagram_config", 503);
   return id;
 }
 export const graph = (network: "instagram" | "facebook", path: string) => {

@@ -147,6 +147,7 @@ test("Instagram and TikTok policies preserve the YouTube and deletion links in b
     publicYouTubePolicies: true,
     publicTikTokInboxPolicy: true,
     publicInstagramPolicy: true,
+    publicFacebookPolicy: true,
   });
   try {
     for (const language of ["es", "en"]) {
@@ -157,7 +158,22 @@ test("Instagram and TikTok policies preserve the YouTube and deletion links in b
         const response = await page.goto(app.env.PUBLIC_SITE_URL + path);
         expect(response?.status()).toBe(200);
         expect(response?.headers()["set-cookie"]).toBeUndefined();
-        await expect(page.locator(".mast")).toContainText("YouTube · TikTok · Instagram");
+        await expect(page.locator(".mast")).toContainText("YouTube · TikTok · Instagram · Facebook");
+        await page.locator('a[href="#facebook"]').click();
+        await expect(page.locator("#facebook h2")).toBeInViewport();
+        await expect(page.locator("#facebook")).toContainText(
+          es
+            ? privacy
+              ? "mensajes privados"
+              : "eliminar publicaciones"
+            : privacy
+              ? "private messages"
+              : "deleting Page posts",
+        );
+        await expect(page.locator("#facebook a")).toHaveAttribute(
+          "href",
+          privacy ? "https://www.facebook.com/privacy/policy/" : "https://www.facebook.com/terms.php",
+        );
         await page.locator('a[href="#instagram"]').click();
         await expect(page.locator("#instagram h2")).toBeInViewport();
         await expect(page.locator("#instagram")).toContainText(
@@ -184,6 +200,7 @@ test("Instagram and TikTok policies preserve the YouTube and deletion links in b
           await expect(page.locator("#deletion h2")).toBeInViewport();
           await expect(page.locator("#deletion")).toContainText("TikTok");
           await expect(page.locator("#deletion")).toContainText("Instagram");
+          await expect(page.locator("#deletion")).toContainText("Facebook");
           await expect(page.locator('#deletion a[href*="security.google.com/"]')).toBeVisible();
         } else await expect(page.locator('a[href="https://www.youtube.com/t/terms"]')).toBeVisible();
         for (const width of [320, 768, 1330]) {

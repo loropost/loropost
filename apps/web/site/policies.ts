@@ -1,7 +1,13 @@
 import type { publicYouTubeOperator } from "@loro/core/public-site";
 import { copy, type Locale } from "./copy";
 import { icon } from "./icons";
-import { instagramCopy, policyCopy, tiktokInboxCopy, type PolicyPage } from "./policy-copy";
+import {
+  facebookCopy,
+  instagramCopy,
+  policyCopy,
+  tiktokInboxCopy,
+  type PolicyPage,
+} from "./policy-copy";
 
 type Operator = NonNullable<ReturnType<typeof publicYouTubeOperator>>;
 const titles = {
@@ -59,6 +65,18 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
     });
     sections.find((section) => section.anchor === "deletion")?.copy.splice(1, 0, instagram.deletion);
   }
+  if (identity.facebook) {
+    const facebook = facebookCopy(locale, contact);
+    sections.splice(
+      (page === "privacy" ? 2 : 3) + Number(identity.tiktokInbox) + Number(identity.instagram),
+      0,
+      {
+        copy: facebook[page],
+        anchor: "facebook",
+      },
+    );
+    sections.find((section) => section.anchor === "deletion")?.copy.splice(1, 0, facebook.deletion);
+  }
   const counterpart = page === "privacy" ? "terms" : "privacy";
   return `<!doctype html>
 <html lang="${locale}"><head>
@@ -80,7 +98,7 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
 </header>
 <main id="content">
   <div class="mast"><div class="container">
-    <p>${es ? "Instalación privada" : "Private installation"} · YouTube${identity.tiktokInbox ? " · TikTok" : ""}${identity.instagram ? " · Instagram" : ""}</p>
+    <p>${es ? "Instalación privada" : "Private installation"} · YouTube${identity.tiktokInbox ? " · TikTok" : ""}${identity.instagram ? " · Instagram" : ""}${identity.facebook ? " · Facebook" : ""}</p>
     <h1>${title}</h1>
     <div>${operator} <span aria-hidden="true">·</span> <time datetime="2026-12-21">${es ? "21 de diciembre de 2026" : "December 21, 2026"}</time></div>
   </div></div>

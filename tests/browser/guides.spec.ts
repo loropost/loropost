@@ -111,6 +111,11 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
         await expect(dialog.getByRole("link", { name: "YouTube Analytics API" })).toBeVisible();
         await capture(page, "guide-google");
       }
+      if (name === "Facebook") {
+        await expect(dialog).toContainText("User access token");
+        await expect(dialog).toContainText("pages_manage_posts");
+        await expect(dialog).toContainText("Facebook Login for Business");
+      }
       if (name === "TikTok") await expect(dialog).toContainText("Target users → Add account");
       await dialog.getByRole("button", { name: "See URLs" }).click();
       const callback = root + "/api/connect/callback/" + network;
@@ -129,6 +134,10 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
       await dialog.getByRole("button", { name: "Configure server" }).click();
       await expect(dialog).toContainText(network.toUpperCase() + "_CLIENT_SECRET");
       if (name === "Instagram") await expect(dialog).toContainText("INSTAGRAM_CONFIG_ID");
+      if (name === "Facebook") {
+        await expect(dialog).toContainText("FACEBOOK_CONFIG_ID");
+        await expect(dialog).toContainText("FACEBOOK_USE_INSTAGRAM_APP");
+      }
       await dialog.getByRole("button", { name: "Railway", exact: true }).click();
       await expect(dialog.getByRole("link", { name: "Open Railway" })).toBeVisible();
       await expect(dialog.locator("input")).toHaveCount(0);

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool, transaction, first } from "../db/index";
 import { client, identifier, instagramConfigId } from "./http";
 import { ensure, same, digest, origin } from "../core/security";
+import { sharedMetaApp } from "../core/meta-config";
 import { disconnect } from "./tokens";
 type Provider = "facebook" | "instagram" | "tiktok";
 const recent = (timestamp: number) =>
@@ -15,6 +16,7 @@ const recent = (timestamp: number) =>
 // belonging to the app whose credentials authenticated the notification.
 function destinations(provider: Provider): Provider[] {
   if (provider !== "facebook" || !instagramConfigId()) return [provider];
+  if (sharedMetaApp()) return ["facebook", "instagram"];
   if (!process.env.FACEBOOK_CLIENT_ID && !process.env.FACEBOOK_CLIENT_SECRET) return ["instagram"];
   const instagram = client("instagram");
   const facebook = client("facebook");

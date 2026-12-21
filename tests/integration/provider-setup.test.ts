@@ -133,6 +133,14 @@ test("setup diagnostics share OAuth settings, redact credentials and separate We
     "instagram_content_publish",
     "instagram_manage_insights",
   ]);
+  process.env.FACEBOOK_CONFIG_ID = "7890123456";
+  process.env.FACEBOOK_USE_INSTAGRAM_APP = "true";
+  const [, pages] = await status();
+  assert(pages.clientId && pages.clientSecret && pages.configPresent && pages.shared);
+  assert(!JSON.stringify(pages).includes(process.env.FACEBOOK_CONFIG_ID));
+  assert.equal(pages.webhook, unified.webhook);
+  delete process.env.FACEBOOK_CONFIG_ID;
+  delete process.env.FACEBOOK_USE_INSTAGRAM_APP;
   delete process.env.INSTAGRAM_CONFIG_ID;
   assert(!fb.enabled && !fb.clientSecret);
   assert(!yt.canAuthorize && yt.scopes.some((s) => s.endsWith("youtube.force-ssl")));

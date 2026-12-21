@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sharedMetaApp, validConfigId, facebookConfigId } from "./meta-config";
 import { network } from "../contracts/index";
 import { AppError, keys, liveNetworks, origin } from "./security";
 import { deploymentMode } from "./deployment";
@@ -73,6 +74,7 @@ export function configurationIssues(service: Service = "all") {
     "S3_COPY_ON_VERIFY",
     "TIKTOK_AUDITED",
     "YOUTUBE_NATIVE_SCHEDULE",
+    "FACEBOOK_USE_INSTAGRAM_APP",
     "DISABLE_DELIVERIES",
   ];
   for (const name of flags) {
@@ -102,7 +104,10 @@ export function configurationIssues(service: Service = "all") {
   );
   optional("TIKTOK_MODE", (value) => ["direct", "inbox"].includes(value));
   optional("META_GRAPH_VERSION", (value) => /^v[0-9]{2}\.0$/.test(value));
-  optional("INSTAGRAM_CONFIG_ID", (value) => /^[1-9]\d{4,24}$/.test(value));
+  optional("INSTAGRAM_CONFIG_ID", validConfigId);
+  optional("FACEBOOK_CONFIG_ID", () => !!facebookConfigId());
+  const shared = process.env.FACEBOOK_USE_INSTAGRAM_APP === "true";
+  if (shared) check("FACEBOOK_USE_INSTAGRAM_APP", sharedMetaApp);
   const live = liveNetworks();
   if (new Set(live).size !== live.length) issues.add("LIVE_PROVIDERS");
   for (const value of live) {
@@ -110,8 +115,9 @@ export function configurationIssues(service: Service = "all") {
       issues.add("LIVE_PROVIDERS");
       continue;
     }
-    requireValue(value.toUpperCase() + "_CLIENT_ID");
-    requireValue(value.toUpperCase() + "_CLIENT_SECRET");
+    const prefix = value === "facebook" && shared ? "INSTAGRAM" : value.toUpperCase();
+    requireValue(prefix + "_CLIENT_ID");
+    requireValue(prefix + "_CLIENT_SECRET");
   }
   if (service !== "web") {
     if (live.length && process.env.DISABLE_DELIVERIES === undefined) issues.add("DISABLE_DELIVERIES");
@@ -124,13 +130,15 @@ export function configurationIssues(service: Service = "all") {
     optional("PUBLIC_SITE_URL", siteOrigins);
     optional("PUBLIC_TIKTOK_INBOX_POLICY", (value) => value === "true" || value === "false");
     optional("PUBLIC_INSTAGRAM_POLICY", (value) => value === "true" || value === "false");
+    optional("PUBLIC_FACEBOOK_POLICY", (value) => value === "true" || value === "false");
     const inboxPolicy = process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true";
     if (inboxPolicy && process.env.TIKTOK_MODE === "direct") issues.add("PUBLIC_TIKTOK_INBOX_POLICY");
     if (
       process.env.PUBLIC_YOUTUBE_OPERATOR ||
       process.env.PUBLIC_YOUTUBE_CONTACT ||
       inboxPolicy ||
-      process.env.PUBLIC_INSTAGRAM_POLICY === "true"
+      process.env.PUBLIC_INSTAGRAM_POLICY === "true" ||
+      process.env.PUBLIC_FACEBOOK_POLICY === "true"
     ) {
       requireValue("PUBLIC_SITE_URL");
       if (!publicYouTubeOperator()) {

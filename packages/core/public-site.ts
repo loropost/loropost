@@ -37,5 +37,6 @@ export function publicYouTubeOperator() {
     email,
     tiktokInbox: process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true",
     instagram: process.env.PUBLIC_INSTAGRAM_POLICY === "true",
+    facebook: process.env.PUBLIC_FACEBOOK_POLICY === "true",
   };
 }

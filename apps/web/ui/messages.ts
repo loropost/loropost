@@ -492,6 +492,26 @@ export const messages = {
     "This connection request has expired or was already used. Start again from Connections.",
     "Esta solicitud ha caducado o ya se ha usado. Empieza de nuevo desde Conexiones.",
   ],
+  connection_facebook_cancelled: [
+    "Facebook authorization was cancelled. No Page was added.",
+    "Se canceló la autorización en Facebook. No se añadió ninguna página.",
+  ],
+  connection_facebook_scope: [
+    "Facebook did not grant Page access. Review your app role, the Page configuration and permissions.",
+    "Facebook no concedió acceso a las páginas. Revisa tu rol, la configuración de páginas y los permisos.",
+  ],
+  connection_facebook_exchange: [
+    "Facebook could not complete sign-in. Check the app credentials and exact redirect URI, then try again.",
+    "Facebook no completó el inicio de sesión. Revisa las credenciales de la aplicación y la URI de retorno exacta antes de volver a intentarlo.",
+  ],
+  connection_facebook_pages: [
+    "Could not read the Pages shared by Facebook. Check the user access token setting and Page permissions, then reconnect.",
+    "No se pudieron consultar las páginas compartidas. Revisa el tipo de token de usuario y los permisos de páginas antes de volver a conectar.",
+  ],
+  connection_facebook_empty: [
+    "No eligible Facebook Pages were shared. Choose a Page where you can create content and check your access in Facebook.",
+    "Facebook no ha compartido ninguna página apta. Elige una en la que puedas crear contenido y comprueba tu acceso en Facebook.",
+  ],
   connection_instagram_cancelled: [
     "Instagram authorization was cancelled.",
     "Se ha cancelado la autorización de Instagram.",

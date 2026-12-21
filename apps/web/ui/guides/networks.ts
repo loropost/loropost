@@ -212,52 +212,59 @@ export function guideContent(
         docs: "https://developers.facebook.com/docs/pages-api/posts/",
         tasks: [
           {
-            title: text("Open or create your Meta app", "Abre o crea tu aplicación de Meta"),
+            title: text("Choose the Pages use case", "Elige el caso de uso de Páginas"),
             body: text(
-              "In My Apps, choose an app that can manage Pages or create one with the Pages use case. Add a name and a contact email.",
-              "En Mis aplicaciones, elige una compatible con la gestión de páginas o crea una con ese caso de uso. Añade el nombre y el correo de contacto.",
+              "In My Apps, open or create your Meta app. Under Use cases, customize Manage everything on your Page. If you also use Instagram, keep its existing configuration.",
+              "En Mis aplicaciones, abre o crea tu aplicación de Meta. En Casos de uso, personaliza Gestionar todo en tu página. Si usas Instagram, conserva su configuración.",
             ),
           },
           {
-            title: text("Enable Facebook Login", "Activa el inicio de sesión de Facebook"),
+            title: text("Check four permissions", "Comprueba los cuatro permisos"),
             body: text(
-              "Add Facebook Login for the web. Under Settings, turn on Client OAuth Login and Web OAuth Login. Keep the redirect settings open.",
-              "Añade el inicio de sesión de Facebook para web. En Configuración, activa el inicio de sesión de cliente y el de navegador mediante OAuth. Deja abiertos los ajustes de redirección.",
+              "In Permissions and features, check pages_show_list, pages_read_engagement, pages_manage_posts and read_insights. Add any missing permissions and check that all four are ready for testing.",
+              "En Permisos y funciones, revisa pages_show_list, pages_read_engagement, pages_manage_posts y read_insights. Añade los que falten y comprueba que los cuatro estén listos para pruebas.",
+            ),
+          },
+          {
+            title: text("Create a Page configuration", "Crea una configuración para páginas"),
+            body: text(
+              "In Facebook Login for Business → Configurations, create a General configuration. Skip optional products, choose User access token and select only the four Page permissions. Save its configuration ID separately from Instagram.",
+              "En Facebook Login for Business → Configuraciones, crea una configuración General. Omite los productos opcionales, elige Token de acceso de usuario y marca solo los cuatro permisos de páginas. Guarda el ID de configuración por separado del de Instagram.",
             ),
           },
           {
             title: text("Check Page access", "Revisa el acceso a la página"),
             body: text(
-              "In development, use a profile with an app role and Page access. Confirm the Page lets that profile create content and view insights. Check review requirements for other users.",
-              "En desarrollo, usa un perfil con rol en la aplicación y acceso a la página. Comprueba que pueda crear contenido y consultar estadísticas. Revisa los requisitos de Meta para otros usuarios.",
+              "In testing, sign in with a Facebook profile that has an app role and can create content and view insights on the Page. Other users may need Advanced Access and app review.",
+              "En pruebas, entra con un perfil de Facebook que tenga un rol en la aplicación y pueda crear contenido y ver estadísticas en la página. Para otros usuarios, comprueba los requisitos de acceso avanzado y revisión.",
             ),
           },
         ],
         oauth: text(
-          "In Facebook Login → Settings, add this to Valid OAuth Redirect URIs.",
-          "En Inicio de sesión de Facebook → Configuración, añade esta dirección a URI de redireccionamiento de OAuth válidos.",
+          "In Facebook Login for Business → Settings, enable client and web OAuth login. Add this exact valid redirect URI and keep any Instagram redirect.",
+          "En Facebook Login for Business → Configuración, activa el inicio de sesión OAuth de cliente y web. Añade esta URI de retorno exacta y conserva la de Instagram.",
         ),
         webhook: text(
-          "Paste this URL in the deauthorization and data deletion callback fields. Use the callback option for deletion requests.",
-          "Pega la misma URL en los campos de desautorización y eliminación de datos. Para la eliminación, elige la opción de URL de devolución de llamada.",
+          "Use this URL for deauthorization and data deletion. An app shared with Instagram Unified Login uses one callback for both.",
+          "Usa esta URL para desautorización y eliminación de datos. Una aplicación compartida con Instagram Unified Login usa un único retorno para las dos redes.",
         ),
         scopeHelp: text(
-          "These are the permissions LoroPost requests for Pages. Check access for each format, including video, before publishing.",
-          "Estos son los permisos que solicita LoroPost para páginas. Verifica el acceso a cada formato, incluido el vídeo, antes de publicar.",
+          "Page post management covers creating, editing and deleting posts. Connecting does not publish or edit anything. You can leave messaging, ads and business management unchecked.",
+          "Gestionar publicaciones permite crearlas, editarlas y borrarlas. Al conectar, LoroPost no publica ni modifica nada. Deja sin marcar mensajería, publicidad y gestión empresarial.",
         ),
-        idName: "App ID",
-        secretName: "App Secret",
+        idName: "Meta App ID",
+        secretName: "Meta App Secret",
         findKeys: text(
-          "Open App settings → Basic in the Meta app. Use its App ID and App Secret.",
-          "En la aplicación de Meta, abre Configuración de la aplicación → Básica. Usa su identificador y su clave secreta.",
+          "Find the app ID and secret in App settings → Basic. Copy the Page configuration ID from Facebook Login for Business → Configurations. Only existing standard Facebook Login setups can omit the configuration ID.",
+          "Busca el ID de aplicación y el secreto en Configuración de la aplicación → Básica. Copia el ID de páginas de Facebook Login for Business → Configuraciones. Si ya usas el inicio de sesión clásico de Facebook, puedes omitir el ID de configuración.",
         ),
         authorize: text(
-          "Sign in to Facebook, allow access to the intended Page and select that Page by name and ID on your return.",
-          "Entra en Facebook, autoriza la página elegida y confirma el nombre y el ID de la página al volver.",
+          "Sign in with the Facebook profile that manages the Page. Choose specific current Pages, allow only the ones you want and check the Page and destination brand when you return.",
+          "Entra con el perfil de Facebook que gestiona la página. Elige páginas actuales concretas, autoriza solo las que quieras y comprueba la página y la marca de destino al volver.",
         ),
         trouble: text(
-          "Page missing? Check your Page tasks and edit the Pages allowed in Facebook’s business integrations before reconnecting.",
-          "¿No aparece la página? Revisa tus tareas y las páginas autorizadas en Integraciones empresariales de Facebook antes de volver a conectar.",
+          "Page missing? Check your Page tasks and app role. For another Page, choose Edit access in Facebook and keep the Pages you still use selected. If login fails before returning, check the exact redirect and the Page configuration ID.",
+          "¿Falta una página? Comprueba tus tareas y tu rol en la aplicación. Para añadir otra, edita el acceso en Facebook y mantén marcadas las que sigues usando. Si falla antes de volver, revisa el retorno exacto y el ID de configuración de páginas.",
         ),
       };
     case "youtube":

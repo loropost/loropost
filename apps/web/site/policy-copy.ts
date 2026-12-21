@@ -4,6 +4,40 @@ import type { Locale } from "./copy";
 // All dynamic values are escaped by the page renderer before interpolation.
 type Section = [title: string, ...paragraphs: string[]];
 export type PolicyPage = "privacy" | "terms";
+export function facebookCopy(
+  locale: Locale,
+  contact: string,
+): Record<PolicyPage, Section> & { deletion: string } {
+  if (locale === "es")
+    return {
+      privacy: [
+        "Tus páginas de Facebook",
+        "Al iniciar sesión en Facebook recibimos el identificador de quien autoriza el acceso, los permisos concedidos y la lista de páginas que comparte con LoroPost. Mostramos el nombre, el identificador, la foto y el usuario disponible para que elijas la página correcta. Las opciones de conexión caducan a los diez minutos. Guardamos cifrada la credencial de la página que confirmas. Tu contraseña se queda en Facebook.",
+        "Mientras la página esté conectada, sincronizamos su perfil, los textos e identificadores de publicaciones y reels recientes, y los totales disponibles de seguidores, reacciones, comentarios, veces compartidas y visualizaciones. El permiso de lectura de actividad también puede dar acceso a datos de seguidores. LoroPost consulta los totales sin descargar listas de seguidores ni el contenido de los comentarios. Esta conexión excluye mensajes privados y anuncios.",
+        'Para publicar enviamos a Meta el contenido que apruebas, incluidos los enlaces temporales que permiten obtener las fotos o vídeos. Meta recibe también las solicitudes de acceso y de estadísticas y puede tratar datos fuera del Espacio Económico Europeo. Consulta la <a href="https://www.facebook.com/privacy/policy/">Política de privacidad de Meta</a>.',
+      ],
+      terms: [
+        "Publicar en páginas de Facebook",
+        'Conecta solo páginas que tengas autorización para gestionar. Comprueba los derechos sobre los textos, imágenes, vídeos y música. Se aplican las <a href="https://www.facebook.com/terms.php">Condiciones de Facebook</a>.',
+        "El permiso de gestión de publicaciones permite crear, editar y eliminar publicaciones de la página. Al conectar una página, LoroPost no publica ni cambia su contenido. Al aprobar un envío, autorizas a LoroPost a publicar en nombre de esa página a la hora elegida. Revisa el destino y el contenido antes de confirmar. Si el envío se retrasa o falla, comprueba el resultado en Facebook antes de repetirlo.",
+      ],
+      deletion: `En <strong>Conexiones</strong>, busca la página en Facebook y pulsa <strong>Desconectar</strong>. LoroPost elimina la credencial local, la foto y los datos y estadísticas sincronizados de esa página. Para retirar el permiso en Facebook, revisa Integraciones empresariales en la configuración de tu cuenta. Quitar toda la integración puede afectar a otras cuentas vinculadas. Los archivos que subiste y las publicaciones ya visibles en Facebook se gestionan por separado. Puedes solicitar el borrado en ${contact} indicando el nombre o la URL de la página.`,
+    };
+  return {
+    privacy: [
+      "Your Facebook Pages",
+      "When you sign in with Facebook, we receive the authorizing user’s ID, granted permissions and the list of Pages shared with LoroPost. We show the Page name, ID, photo and available username to help you choose the correct Page. Connection choices expire after ten minutes. We encrypt the credential we store for the Page you confirm. Your password stays with Facebook.",
+      "While a Page is connected, we sync its profile, text and IDs of recent posts and reels, and available counts of followers, reactions, comments, shares and views. The engagement permission can also give access to follower information. LoroPost requests totals without downloading follower lists or comment text. This connection excludes private messages and ads.",
+      'When publishing, we send Meta the content you approve, including temporary links to retrieve photos or videos. Meta also receives authorization and analytics requests and may process data outside the European Economic Area. See the <a href="https://www.facebook.com/privacy/policy/">Meta Privacy Policy</a>.',
+    ],
+    terms: [
+      "Publishing to Facebook Pages",
+      'Connect only Pages you are authorized to manage. Check that you have the rights to the text, images, videos and music you use. The <a href="https://www.facebook.com/terms.php">Facebook Terms</a> apply.',
+      "The post management permission allows creating, editing and deleting Page posts. Connecting a Page does not publish or change its content. Approving a delivery authorizes LoroPost to publish on behalf of that Page at the chosen time. Review the destination and content before confirming. If delivery is delayed or fails, check Facebook before retrying.",
+    ],
+    deletion: `In <strong>Connections</strong>, find the Page under Facebook and choose <strong>Disconnect</strong>. LoroPost removes that Page’s local credential, photo, synced data and metrics. To revoke access at Facebook, review Business integrations in your account settings. Removing the entire integration can affect other linked accounts. Manage your original uploads and existing Facebook posts separately. You can also request deletion at ${contact} with the Page name or URL.`,
+  };
+}
 export function instagramCopy(
   locale: Locale,
   contact: string,

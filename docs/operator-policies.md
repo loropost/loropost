@@ -24,9 +24,11 @@ Offer an accessible contact method. Verify who controls a deletion request, paus
 
 This is deployment guidance. A source checkout does not establish that a specific installation satisfies the operator's legal or provider obligations.
 
-## Optional pages for a private YouTube installation with TikTok drafts and Instagram
+## Optional pages for a private YouTube installation with TikTok drafts, Instagram and Facebook Pages
 
-For private Instagram accounts managed through [Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started), review the optional Instagram sections in both languages. These describe profile access, publishing, statistics and removal. They assume the app excludes advertising, messaging and moderation permissions. Set `PUBLIC_INSTAGRAM_POLICY=true` on Web together with a new `POLICY_VERSION`. The `#instagram` and `#deletion` sections work independently of the TikTok option. Register the same public privacy and terms links in Meta.
+For managed Facebook Pages, review the **Facebook Pages** sections in both languages. These describe the list of authorized Pages, publishing permissions, recent content and activity totals, local disconnection and removal in Meta. They assume the operator excludes advertising and messaging access. Set `PUBLIC_FACEBOOK_POLICY=true` on Web and update `POLICY_VERSION`. Verify `#facebook` on both pages and `#deletion` on the privacy page. This setting is independent of Instagram, TikTok and the server credentials.
+
+For professional Instagram accounts managed through [Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started), review the optional Instagram sections in both languages. These describe profile access, publishing, statistics and removal. They assume the app excludes advertising, messaging and moderation permissions. Set `PUBLIC_INSTAGRAM_POLICY=true` on Web together with a new `POLICY_VERSION`. The `#instagram` and `#deletion` sections work independently of the TikTok option. Register the same public privacy and terms links in Meta.
 
 This template describes a private, self-hosted dashboard on Railway in Europe. The operator must review [both translations](../apps/web/site/policy-copy.ts), their data flows, the public contact address, connected clients, retention, backups and deletion commitments before opting in. Do not enable this template for a service offered to customers. The managed deployment mode never serves it.
 

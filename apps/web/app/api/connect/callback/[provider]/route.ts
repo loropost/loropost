@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { callback } from "@loro/providers/accounts";
+import { callback, FacebookLoginError } from "@loro/providers/accounts";
 import { connectionIssue } from "@loro/providers/tiktok-login";
 import { InstagramLoginError } from "@loro/providers/instagram-login";
 import { origin } from "@loro/core/security";
@@ -18,7 +18,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pro
   } catch (error) {
     url.searchParams.set(
       "connectionError",
-      error instanceof InstagramLoginError ? "instagram_" + error.problem : connectionIssue(error),
+      error instanceof FacebookLoginError
+        ? "facebook_" + error.problem
+        : error instanceof InstagramLoginError
+          ? "instagram_" + error.problem
+          : connectionIssue(error),
     );
   }
   const response = NextResponse.redirect(url);

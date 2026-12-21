@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { network, type Network } from "@loro/contracts/index";
+import { sharedMetaApp, facebookConfigId } from "@loro/core/meta-config";
 import { acceptedCurrentPolicy, operatorPolicy } from "@loro/core/policies";
 import { canConfigureProviders, selfHosted } from "@loro/core/deployment";
 import { ensure, liveNetworks, lockGrant, origin, requireScope, type Actor } from "@loro/core/security";
@@ -56,10 +57,14 @@ async function report(db: Db, actor: Actor) {
   const https = app.startsWith("https://");
   const storageHttps = storageEndpoint(true).publicOrigin.startsWith("https://");
   const items = network.options.map((provider) => {
-    const name = provider.toUpperCase();
+    const shared = provider === "facebook" && sharedMetaApp();
+    const name = shared ? "INSTAGRAM" : provider.toUpperCase();
     const clientId = present(name + "_CLIENT_ID");
     const clientSecret = present(name + "_CLIENT_SECRET");
-    const configPresent = provider === "instagram" && !!instagramConfigId();
+    const configPresent =
+      provider === "facebook"
+        ? !!facebookConfigId()
+        : provider === "instagram" && !!instagramConfigId();
     const unified = provider === "instagram" && (configPresent || (!clientId && !clientSecret));
     const sharedCallbacks =
       unified &&
@@ -79,6 +84,7 @@ async function report(db: Db, actor: Actor) {
       scopes: unified ? [...unifiedPermissions] : providerScopes(provider),
       unified,
       configPresent,
+      shared,
       enabled,
       clientId,
       clientSecret,
