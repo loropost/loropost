@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pool, closeDb } from "../../packages/db/index";
 import { syncOne } from "../../packages/core/analytics";
 import { keys } from "../../packages/core/security";
-import { workMedia } from "./media";
+import { workMedia, purgeIncoming } from "./media";
 import { deliverOne } from "./queue";
 import { live } from "../../packages/providers/live";
 import { collect } from "../../packages/providers/metrics";
@@ -59,6 +59,7 @@ try {
     tick("retention", expireProviderData, 3600000),
     tick("revoke", retryRevocation, 60000),
     tick("media", workMedia, 1300),
+    tick("purge", purgeIncoming, 60000),
     tick("metrics", () => syncOne(collect), 15000),
     ...Array.from({ length: concurrency }, (_, index) =>
       tick("delivery", () => deliverOne({ live }), index === 0 ? 1000 : 3500),

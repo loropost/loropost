@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
+import { createPortal } from "react-dom";
 import {
   LayoutDashboard,
   CalendarDays,
@@ -458,16 +459,19 @@ function Dashboard({
             </div>
           </Modal>
         )}
-        {toast && (
-          <button
-            role="status"
-            className={"toast" + (toast.error ? " alert" : "")}
-            onClick={() => setToast(undefined)}
-          >
-            {toast.error ? <AlertCircle /> : <Check />}
-            {toast.message}
-          </button>
-        )}
+        {toast &&
+          createPortal(
+            <button
+              type="button"
+              role={toast.error ? "alert" : "status"}
+              className={"toast" + (toast.error ? " alert" : "")}
+              onClick={() => setToast(undefined)}
+            >
+              {toast.error ? <AlertCircle /> : <Check />}
+              {toast.message}
+            </button>,
+            Array.from(document.querySelectorAll("dialog[open]")).at(-1) ?? document.body,
+          )}
       </div>
     </Context.Provider>
   );

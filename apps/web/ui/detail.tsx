@@ -286,7 +286,15 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                   post.status === "scheduled" && (
                     <>
                       {editable && (
-                        <button className="secondary" onClick={() => setMoving(true)}>
+                        <button
+                          className="secondary"
+                          onClick={() =>
+                            !brand.simulated &&
+                            post.targets.some((target) => target.network === "tiktok")
+                              ? edit({ post })
+                              : setMoving(true)
+                          }
+                        >
                           {t("reschedule")}
                         </button>
                       )}

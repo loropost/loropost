@@ -17,6 +17,7 @@ export type Delivery = {
   behavior: string;
   scheduledAt: Date;
   nativeAt?: Date | null;
+  creatorMode?: "inbox" | "direct" | null;
   runAt: Date;
   lease: string;
   operation: "send" | "poll" | "reconcile";

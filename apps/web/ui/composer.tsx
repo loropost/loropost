@@ -37,7 +37,11 @@ import {
 } from "./common";
 import { FileUpload, MediaGrid } from "./library";
 type Saved = { postId: string; revision: number };
-type Review = { valid: boolean; issues: { accountId: string; code: string }[] };
+type Review = {
+  creatorMode?: "inbox" | "direct";
+  valid: boolean;
+  issues: { accountId: string; code: string }[];
+};
 export type Timing = { value: string; zone: string; choice?: "earlier" | "later" };
 export function initialTime(zone: string, date?: string): Timing {
   const time = localTime(new Date(Math.ceil((Date.now() + 1800000) / 900000) * 900000), zone);
@@ -246,13 +250,9 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     brandId = brand.id;
   const { busy, run } = useAction();
   const [content, setContent] = useState<Content>(
-    post?.content
-      ? {
-          ...post.content,
-          targets: post.content.targets.map((target) => ({ ...target, consent: undefined })),
-        }
-      : { title: "", text: "", targets: [], mediaIds: asset ? [asset.id] : [] },
+    post?.content ?? { title: "", text: "", targets: [], mediaIds: asset ? [asset.id] : [] },
   );
+  const [consent, setConsent] = useState(false);
   const [saved, setSaved] = useState<Saved | undefined>(
     post ? { postId: post.id, revision: post.revision } : undefined,
   );
@@ -343,6 +343,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
         close();
         return;
       }
+      setConsent(false);
       setDecisionKey(requestId());
       setReview(
         await api<Review>("preview_post", {
@@ -355,7 +356,8 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   }
   function confirm() {
     action(async () => {
-      const common = { brandId, requestId: decisionKey, ...saved };
+      if (review?.creatorMode && !consent) throw new Error("consent_required");
+      const common = { brandId, requestId: decisionKey, ...saved, creatorMode: review?.creatorMode };
       await api(
         later ? "schedule_post" : "publish_now",
         later ? { ...common, at: instant(timing), timezone: timing.zone } : common,
@@ -437,6 +439,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                 aria-pressed={later}
                 onClick={() => {
                   setLater(true);
+                  setConsent(false);
                   setDecisionKey(requestId());
                 }}
               >
@@ -447,6 +450,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                 aria-pressed={!later}
                 onClick={() => {
                   setLater(false);
+                  setConsent(false);
                   setDecisionKey(requestId());
                 }}
               >
@@ -459,16 +463,26 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                 timing={timing}
                 change={(next) => {
                   setTiming(next);
+                  setConsent(false);
                   setDecisionKey(requestId());
                 }}
               />
             )}
             {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
-            {!brand.simulated &&
-              content.targets.some(
-                (target) => accounts.find((item) => item.id === target.accountId)?.network === "tiktok",
-              ) && <Agreement branded={content.targets.some((target) => !!target.branded)} />}
-
+            {review.creatorMode && (
+              <>
+                <Agreement branded={content.targets.some((target) => !!target.branded)} />
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    disabled={!review.valid || busy}
+                    onChange={(event) => setConsent(event.target.checked)}
+                  />
+                  {t(review.creatorMode === "inbox" ? "inboxConsent" : "directConsent")}
+                </label>
+              </>
+            )}
             <div className="toolbar-row">
               <button
                 className="secondary"
@@ -481,7 +495,11 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                 <ArrowLeft size={16} />
                 {t("back")}
               </button>
-              <button className="primary" disabled={!review.valid || busy} onClick={confirm}>
+              <button
+                className="primary"
+                disabled={!review.valid || busy || (!!review.creatorMode && !consent)}
+                onClick={confirm}
+              >
                 {later ? <Clock3 size={16} /> : <Send size={16} />}
                 {t(later ? "schedule" : "publish")}
               </button>

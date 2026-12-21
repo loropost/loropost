@@ -212,3 +212,146 @@ test("repeated sync updates observations rather than summing snapshots", async (
   assert.equal(result.items[0].source, "demo");
   assert.equal(result.items[0].value, 2854);
 });
+
+test("slow destinations poll a single receipt and revoked scheduling credentials never send", async (t) => {
+  const context = await fixture();
+  t.after(context.dispose);
+  const { actor, brandId, workspaceId } = context,
+    accountId = await context.addAccount("slow");
+  const create = async () =>
+    execute(actor, "create_draft", {
+      brandId,
+      requestId: randomUUID(),
+      content: { text: "One logical delivery", targets: [{ accountId }] },
+    });
+  const firstDraft = await create(),
+    secondDraft = await create();
+  await execute(actor, "publish_now", {
+    brandId,
+    requestId: randomUUID(),
+    postId: firstDraft.postId,
+    revision: 1,
+  });
+  const issued = await grant(pool(), actor, {
+    kind: "token",
+    brandId,
+    label: "Scheduler",
+    audience: "mcp",
+    accountIds: [accountId],
+    scopes: ["schedule"],
+    seconds: 600,
+  });
+  const agent = await authenticate(issued.token, "mcp");
+  await execute(agent, "schedule_post", {
+    brandId,
+    postId: secondDraft.postId,
+    revision: 1,
+    requestId: randomUUID(),
+    at: new Date(Date.now() + 60000).toISOString(),
+    timezone: "UTC",
+  });
+  await execute(actor, "revoke_access", { requestId: randomUUID(), grantId: issued.id });
+  assert.equal(await drain(1, { workspaceId }), 1);
+  const get = async (postId: string) => execute(actor, "get_post", { brandId, postId });
+  assert.equal((await get(firstDraft.postId)).state, "processing");
+  assert.equal(await drain(2, { workspaceId, now: new Date(Date.now() + 120000) }), 2);
+  assert.equal((await get(firstDraft.postId)).state, "published");
+  assert.equal((await get(secondDraft.postId)).targets[0].errorCode, "approval_revoked");
+  const stats = await first(
+    pool(),
+    "SELECT count(*)::int AS receipts,sum(r.requests)::int AS sends FROM simulation_receipts r JOIN post_targets t ON t.id=r.target_id WHERE t.workspace_id=$1",
+    [workspaceId],
+  );
+  assert.deepEqual(stats, { receipts: 1, sends: 1 });
+});
+test("TikTok creator consent only applies to one reviewed route, revision and time", async (t) => {
+  const context = await fixture(),
+    oldEnv = { ...process.env };
+  t.after(async () => {
+    process.env = oldEnv;
+    await context.dispose();
+  });
+  const { actor, brandId, workspaceId } = context,
+    accountId = await context.addAccount("success", "tiktok"),
+    mediaId = randomUUID();
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  await pool().query(
+    "INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,size_bytes,mime,status,duration_ms,width,height) VALUES($1,$2,$3,'clip.mp4',$4,100,'video/mp4','ready',4000,720,1280)",
+    [mediaId, workspaceId, brandId, randomUUID()],
+  );
+  process.env.LIVE_PROVIDERS = "tiktok";
+  process.env.TIKTOK_MODE = "inbox";
+  const draft = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { mediaIds: [mediaId], targets: [{ accountId }] },
+  });
+  const post = { brandId, postId: draft.postId, revision: 1 };
+  const row = {
+    postId: draft.postId,
+    revision: 1,
+    at: new Date(Date.now() + 60000).toISOString(),
+    timezone: "UTC",
+  };
+  const preview = await execute(actor, "preview_post", post);
+  assert.equal(preview.creatorMode, "inbox");
+  assert.equal((await execute(actor, "preview_bulk", { brandId, rows: [row] })).valid, false);
+  await assert.rejects(
+    execute(actor, "publish_now", { ...post, requestId: randomUUID() }),
+    /consent_required/,
+  );
+  await assert.rejects(
+    execute(actor, "schedule_post", {
+      brandId,
+      ...row,
+      creatorMode: "direct",
+      requestId: randomUUID(),
+    }),
+    /consent_required/,
+  );
+  const key = await grant(pool(), actor, {
+    kind: "token",
+    brandId,
+    label: "Publisher",
+    audience: "api",
+    scopes: ["publish"],
+    seconds: 600,
+  });
+  const publisher = await authenticate(key.token, "api");
+  await assert.rejects(
+    execute(publisher, "publish_now", { ...post, creatorMode: "inbox", requestId: randomUUID() }),
+    /validation_failed/,
+  );
+  await execute(actor, "schedule_post", {
+    brandId,
+    ...row,
+    creatorMode: "inbox",
+    requestId: randomUUID(),
+  });
+  await assert.rejects(
+    execute(actor, "reschedule_post", { brandId, ...row, requestId: randomUUID() }),
+    /consent_required/,
+  );
+  const approval = await first(
+    pool(),
+    "SELECT creator_mode,revision,scheduled_at FROM approvals WHERE post_id=$1 AND invalidated_at IS NULL",
+    [draft.postId],
+  );
+  assert.equal(approval?.creator_mode, "inbox");
+  assert.equal(approval?.revision, 1);
+  assert.equal(approval?.scheduled_at.toISOString(), row.at);
+  const duplicate = await execute(actor, "duplicate_post", {
+    brandId,
+    postId: draft.postId,
+    requestId: randomUUID(),
+  });
+  await assert.rejects(
+    execute(actor, "publish_now", {
+      brandId,
+      postId: duplicate.postId,
+      revision: 1,
+      requestId: randomUUID(),
+    }),
+    /consent_required/,
+  );
+});

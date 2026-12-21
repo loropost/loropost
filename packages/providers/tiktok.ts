@@ -60,7 +60,8 @@ const waiting = (checkpoint: Checkpoint, waitSeconds = 15): Receipt => ({
 export async function publishTikTok(task: Delivery, token: string, recover = false): Promise<Receipt> {
   const { data, media } = files(task),
     file = media[0];
-  if (!data.consent) return { state: "action_required", reason: "consent_required" };
+  if (!task.creatorMode || (task.creatorMode === "direct") !== directMode())
+    return { state: "action_required", reason: "consent_required" };
   let current = task.checkpoint;
   const { chunkSize, count } = chunks(file.size);
   if (!current) {

@@ -17,6 +17,7 @@ const batchRow = z.strictObject({
   at: z.iso.datetime({ offset: true }),
   timezone,
 });
+const approval = { creatorMode: z.enum(["inbox", "direct"]).optional() };
 const variant = z.strictObject({
   accountId: id,
   title: z.string().max(200).optional(),
@@ -42,7 +43,6 @@ const variant = z.strictObject({
   commercial: z.boolean().optional(),
   branded: z.boolean().optional(),
   ownBrand: z.boolean().optional(),
-  consent: z.boolean().optional(),
 });
 export const content = z.strictObject({
   title: z.string().max(200).default(""),
@@ -108,9 +108,9 @@ export const schemas = {
   duplicate_post: z.strictObject({ ...post, ...key }),
   validate_post: z.strictObject(revision),
   preview_post: z.strictObject(revision),
-  schedule_post: z.strictObject({ ...brand, ...key, ...batchRow.shape }),
-  reschedule_post: z.strictObject({ ...brand, ...key, ...batchRow.shape }),
-  publish_now: z.strictObject({ ...revision, ...key }),
+  schedule_post: z.strictObject({ ...brand, ...key, ...batchRow.shape, ...approval }),
+  reschedule_post: z.strictObject({ ...brand, ...key, ...batchRow.shape, ...approval }),
+  publish_now: z.strictObject({ ...revision, ...key, ...approval }),
   preview_bulk: z.strictObject(batch),
   bulk_schedule: z.strictObject({ ...batch, ...key }),
   cancel_schedule: z.strictObject({ ...revision, ...key }),
@@ -162,7 +162,11 @@ export const schemas = {
     ...revision,
     targetId: id,
     resolution: z.enum(["not_published", "published"]),
-    remoteId: z.string().trim().min(1).max(180).optional(),
+    remoteId: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_-]{1,180}$/)
+      .optional(),
   }),
   export_analytics: z.strictObject(analytics),
   get_creator_info: z.strictObject({ ...brand, accountId: id }),

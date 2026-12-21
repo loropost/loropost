@@ -53,6 +53,23 @@ export const removeObject = (key: string) =>
 export async function beginUpload(db: Db, actor: Actor, input: Input<"create_upload">) {
   const limit = Math.min(2048, Number(process.env.MAX_UPLOAD_MB || 512));
   ensure(input.size <= limit * 1024 * 1024, "file_too_large", 413);
+  const pending = Number(process.env.MAX_PENDING_UPLOADS || 24);
+  const budget = Number(process.env.MAX_STORAGE_MB || 0);
+  ensure(
+    Number.isSafeInteger(pending) && pending >= 1 && Number.isSafeInteger(budget) && budget >= 0,
+    "invalid_storage",
+    503,
+  );
+  // Serialize reservations in this workspace only. The caller wraps writes in one transaction.
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 38))", [actor.workspaceId]);
+  const usage = await first(
+    db,
+    `SELECT count(*) FILTER(WHERE status IN ('uploading','verifying'))::int AS pending,coalesce(sum(size_bytes),0) AS reserved
+  FROM media_assets WHERE workspace_id=$1 AND status!='deleted' AND ($2::boolean OR status IN ('uploading','verifying'))`,
+    [actor.workspaceId, budget > 0],
+  );
+  ensure(usage && usage.pending < pending, "too_many_uploads", 429);
+  ensure(!budget || Number(usage.reserved) + input.size <= budget * 1048576, "storage_quota", 413);
   const id = randomUUID(),
     key = `incoming/${actor.workspaceId}/${id}`;
   await db.query(
@@ -83,11 +100,12 @@ export async function uploadUrl(db: Db, actor: Actor, brandId: string, id: strin
 export async function completeUpload(db: Db, actor: Actor, input: Input<"complete_upload">) {
   const row = await first(
     db,
-    "SELECT object_key,size_bytes,mime,status FROM media_assets WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE",
+    "SELECT object_key,size_bytes,mime,status,created_at > now()-interval '1 hour' AS recent FROM media_assets WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE",
     [actor.workspaceId, input.brandId, input.mediaId],
   );
   ensure(row);
   if (row.status !== "uploading") return { mediaId: input.mediaId, status: row.status };
+  ensure(row.recent, "upload_expired", 410);
   const object = await storage()
     .send(new HeadObjectCommand({ Bucket: bucket(), Key: row.object_key }), {
       abortSignal: AbortSignal.timeout(8000),

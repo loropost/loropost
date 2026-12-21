@@ -25,7 +25,7 @@ export function Creator({
   });
   if (error) return <p className="error">{error}</p>;
   if (!creator) return <Spinner />;
-  const change = (patch: Partial<Variant>) => update({ ...patch, consent: false });
+  const change = update;
   return (
     <>
       {creator.mode === "inbox" ? (
@@ -121,15 +121,6 @@ export function Creator({
           )}
         </>
       )}
-      <label className="check">
-        <input
-          type="checkbox"
-          disabled={target.commercial && !target.ownBrand && !target.branded}
-          checked={!!target.consent}
-          onChange={(event) => update({ consent: event.target.checked })}
-        />
-        {t("consent")}
-      </label>
     </>
   );
 }

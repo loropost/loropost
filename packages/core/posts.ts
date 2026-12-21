@@ -44,7 +44,11 @@ export function capabilities(network: Network, simulated: boolean) {
     enabled: simulated ? demoEnabled() : liveNetworks().includes(network),
     simulated,
     requiresHuman: network === "tiktok" && !simulated,
-    mode: simulated ? "demo" : network === "tiktok" ? process.env.TIKTOK_MODE || "inbox" : "direct",
+    mode: simulated
+      ? "demo"
+      : network === "tiktok" && process.env.TIKTOK_MODE !== "direct"
+        ? "inbox"
+        : "direct",
   };
 }
 async function loadResources({ db, actor, brand }: Context, content: Content) {
@@ -148,7 +152,7 @@ async function validate(context: Context, content: Content) {
           break;
         case "tiktok":
           if (!video || media.length !== 1 || !size) flag("video_required");
-          if (context.actor.kind !== "session" || !target.consent) flag("action_required");
+          if (context.actor.kind !== "session") flag("action_required");
           if (
             cap.mode === "direct" &&
             (!privacy ||
@@ -168,7 +172,13 @@ async function validate(context: Context, content: Content) {
     }
     return { ...variant, account: account.name, network: account.network };
   });
-  return { issues, variants, valid: !issues.length };
+  const creatorMode =
+    !context.brand.simulated && accounts.some((a) => a.network === "tiktok")
+      ? process.env.TIKTOK_MODE === "direct"
+        ? "direct"
+        : "inbox"
+      : undefined;
+  return { issues, variants, creatorMode, valid: !issues.length };
 }
 export async function preview(context: Context, input: Input<"preview_post">) {
   const post = await findPost(context.db, context.actor, input.brandId, input.postId);
@@ -230,12 +240,6 @@ export async function saveDraft(
     ]);
   }
   const { accounts } = await loadResources(context, content);
-  if (
-    !brand.simulated &&
-    actor.kind !== "session" &&
-    accounts.some((account) => account.network === "tiktok")
-  )
-    ensure(!content.targets.some((target) => target.consent), "action_required", 403);
   const values = [actor.workspaceId, brand.id, id, revision];
   await db.query(
     "INSERT INTO post_revisions(workspace_id,brand_id,post_id,revision,content,author_id) VALUES ($1,$2,$3,$4,$5,$6)",
@@ -255,12 +259,9 @@ export async function saveDraft(
 }
 export async function duplicate(context: Context, id: string) {
   const post = await findPost(context.db, context.actor, context.brand.id, id);
-  return saveDraft(context, {
-    ...post.content,
-    targets: post.content.targets.map(({ consent, ...target }) => target),
-  });
+  return saveDraft(context, post.content);
 }
-type ScheduleRow = Input<"bulk_schedule">["rows"][number];
+type ScheduleRow = Input<"bulk_schedule">["rows"][number] & Pick<Input<"publish_now">, "creatorMode">;
 function checkDate(row: ScheduleRow) {
   const time = new Date(row.at).getTime();
   ensure(
@@ -281,6 +282,11 @@ async function inspectSchedule(
   if (!immediate) checkDate(row);
   const result = await validate(context, post.content);
   ensure(result.valid, "validation_failed", 422, result.issues);
+  ensure(
+    result.creatorMode === row.creatorMode && (!row.creatorMode || context.actor.kind === "session"),
+    "consent_required",
+    422,
+  );
   return post;
 }
 export async function schedule(
@@ -303,8 +309,8 @@ export async function schedule(
     values,
   );
   await db.query(
-    "INSERT INTO approvals(post_id,revision,scheduled_at,timezone,workspace_id,brand_id,grant_id) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-    [...values, actor.workspaceId, brand.id, actor.grantId],
+    "INSERT INTO approvals(post_id,revision,scheduled_at,timezone,workspace_id,brand_id,grant_id,creator_mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    [...values, actor.workspaceId, brand.id, actor.grantId, row.creatorMode || null],
   );
   const native =
     process.env.YOUTUBE_NATIVE_SCHEDULE === "true" &&
@@ -385,11 +391,16 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
   ensure(post.revision === input.revision, "stale_revision", 409);
   const valid = await first(
     db,
-    "SELECT 1 FROM approvals WHERE post_id=$1 AND revision=$2 AND invalidated_at IS NULL",
+    "SELECT creator_mode FROM approvals WHERE post_id=$1 AND revision=$2 AND invalidated_at IS NULL",
     [post.id, post.revision],
   );
   ensure(valid, "approval_missing", 409);
-  const { issues } = await validate(context, post.content);
+  const { issues, variants, creatorMode } = await validate(context, post.content);
+  if (
+    creatorMode &&
+    variants.some((v) => v.network === "tiktok" && input.accountIds.includes(v.accountId))
+  )
+    ensure(valid.creator_mode === creatorMode && actor.kind === "session", "consent_required", 422);
   ensure(
     !issues.some((issue) => input.accountIds.includes(issue.accountId)),
     "validation_failed",

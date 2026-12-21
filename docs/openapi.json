@@ -674,9 +674,6 @@
                             },
                             "ownBrand": {
                               "type": "boolean"
-                            },
-                            "consent": {
-                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -861,9 +858,6 @@
                               "type": "boolean"
                             },
                             "ownBrand": {
-                              "type": "boolean"
-                            },
-                            "consent": {
                               "type": "boolean"
                             }
                           },
@@ -1192,6 +1186,13 @@
                   "timezone": {
                     "type": "string",
                     "maxLength": 80
+                  },
+                  "creatorMode": {
+                    "type": "string",
+                    "enum": [
+                      "inbox",
+                      "direct"
+                    ]
                   }
                 },
                 "required": [
@@ -1283,6 +1284,13 @@
                   "timezone": {
                     "type": "string",
                     "maxLength": 80
+                  },
+                  "creatorMode": {
+                    "type": "string",
+                    "enum": [
+                      "inbox",
+                      "direct"
+                    ]
                   }
                 },
                 "required": [
@@ -1365,6 +1373,13 @@
                   "requestId": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9._:-]{12,128}$"
+                  },
+                  "creatorMode": {
+                    "type": "string",
+                    "enum": [
+                      "inbox",
+                      "direct"
+                    ]
                   }
                 },
                 "required": [

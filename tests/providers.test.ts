@@ -66,11 +66,12 @@ function task(network: Network, checkpoint?: Checkpoint): Delivery {
     runAt: new Date(),
     scheduledAt: new Date(),
     checkpoint,
+    creatorMode: "inbox",
     content: {
       title: "Title",
       text: "Caption",
       mediaIds: [id],
-      targets: [{ accountId, privacy: "public", consent: true }],
+      targets: [{ accountId, privacy: "public" }],
     },
     media: [{ id, mime: "video/mp4", key: "test", size: 50000000, durationMs: 6000 }],
     async check() {},
@@ -195,7 +196,16 @@ test("TikTok keeps an inbox draft pending, preserves 64-bit IDs, honors creator 
   assert.deepEqual(info.options, ["SELF_ONLY"]);
   assert(!info.comments);
   process.env.TIKTOK_MODE = "direct";
-  assert.equal((await publishTikTok(task("tiktok"), token)).state, "action_required");
+  const changed = task("tiktok");
+  const calls = mock([]);
+  assert.deepEqual(await publishTikTok(changed, token), {
+    state: "action_required",
+    reason: "consent_required",
+  });
+  changed.creatorMode = null;
+  assert.equal((await publishTikTok(changed, token)).state, "action_required");
+  assert.equal(calls.length, 0);
+  process.env.TIKTOK_MODE = "inbox";
 });
 test("untrusted hosts, invalid OAuth identities and indeterminate network responses fail closed", async () => {
   for (const url of [

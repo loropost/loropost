@@ -3,6 +3,7 @@ import type { Publisher, Receipt } from "./contract";
 import type { Delivery } from "./delivery";
 export const simulated: Publisher<Delivery> = {
   async send(task): Promise<Receipt> {
+    if (task.operation === "poll") return simulated.reconcile(task);
     if (task.behavior === "fail_once" && task.attempt === 1)
       return { state: "failed", reason: "simulated_failure" };
     if (task.behavior === "manual") return { state: "action_required", reason: "finish_in_app" };

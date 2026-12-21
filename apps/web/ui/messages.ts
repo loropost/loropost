@@ -492,8 +492,8 @@ export const messages = {
     "Los ajustes del creador han cambiado. Revisa la publicación.",
   ],
   consent_required: [
-    "Review and approve this transfer in the dashboard.",
-    "Revisa y aprueba el envío en el panel.",
+    "Open the draft and confirm the current TikTok settings and time in the dashboard.",
+    "Abre el borrador y confirma el horario y los ajustes actuales de TikTok en el panel.",
   ],
   private_or_moderating: [
     "No public ID yet. Check privacy and moderation on TikTok.",
@@ -550,6 +550,26 @@ export const messages = {
   invalid_status: [
     "This action is unavailable for the current status.",
     "Esta acción no está disponible en el estado actual.",
+  ],
+  too_many_uploads: [
+    "Too many uploads in progress. Wait for verification to finish.",
+    "Hay demasiadas subidas en curso. Espera a que termine la verificación.",
+  ],
+  storage_quota: [
+    "The workspace storage limit would be exceeded.",
+    "Se superaría el límite de almacenamiento del espacio.",
+  ],
+  invalid_storage: [
+    "Check storage configuration before uploading.",
+    "Revisa los ajustes de almacenamiento antes de subir archivos.",
+  ],
+  directConsent: [
+    "I reviewed the video, timing and privacy settings and authorize direct publication on TikTok.",
+    "He revisado el vídeo, el horario y la privacidad y autorizo la publicación directa en TikTok.",
+  ],
+  inboxConsent: [
+    "I authorize sending the video to my TikTok inbox to finish publishing in the app.",
+    "Autorizo enviar el vídeo a mi bandeja de TikTok para terminar de publicar en la aplicación.",
   ],
 } as const;
 export type Message = keyof typeof messages;
