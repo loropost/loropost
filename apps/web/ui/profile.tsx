@@ -9,10 +9,9 @@ export type Selection = { network: Network; items: Candidate[]; pending: string;
 
 function Portrait({ name, src }: { name: string; src?: string }) {
   const [failed, setFailed] = useState<string>();
-  const initials = name
-    .replace(/^@/, "")
-    .trim()
-    .split(/\s+/)
+  const initials = (
+    name.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? []
+  )
     .slice(0, 2)
     .map((part) => Array.from(part)[0])
     .join("")

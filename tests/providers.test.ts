@@ -222,6 +222,7 @@ test("TikTok's web exchange checks identity, preserves the code and only returns
   const [candidate] = await redeem("tiktok", code, nonce());
   assert.equal(candidate.id, "creator");
   assert.equal(calls[0].url.href, "https://open.tiktokapis.com/v2/oauth/token/");
+  assert.ok(calls[1].url.searchParams.get("fields")?.split(",").includes("avatar_url_100"));
   assert.equal(
     new Headers(calls[0].options.headers).get("Content-Type"),
     "application/x-www-form-urlencoded",
@@ -373,6 +374,40 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
   const ig = await collectNetwork({ ...account, network: "instagram" }, token, []);
   assert(ig.samples.some((row) => row.metric === "likes" && row.value === 0));
   assert(!ig.samples.some((row) => row.metric === "reach"));
+});
+
+test("TikTok thumbnails strip refresh parameters and try the smaller official image when needed", async () => {
+  const { thumbnail, photoUrl } = await import("../packages/providers/profile");
+  const { default: sharp } = await import("sharp");
+  const base = "https://p16-common-sign.tiktokcdn-eu.com/test.jpeg";
+  const signed = "x-expires=1900000000&x-signature=sample%2Btest%3D&shp=cdn~value";
+  const primary = base + "?refresh_token=" + secret + "&" + signed + "&refresh_token=duplicate";
+  const small = base + "?size=100&" + signed;
+  assert.equal(photoUrl("tiktok", primary)?.href, base + "?" + signed);
+  assert.equal(photoUrl("tiktok", primary + "&access_token=reject"), undefined);
+  assert.equal(photoUrl("tiktok", primary + "&%72efresh_token=reject"), undefined);
+  assert.equal(photoUrl("tiktok", base + "?refresh_token=reject"), undefined);
+  assert.equal(photoUrl("youtube", primary), undefined);
+  assert.equal(photoUrl("tiktok", primary.replace("eu.com/", "eu.com.invalid/")), undefined);
+  const image = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#143563" } })
+    .jpeg()
+    .toBuffer();
+  const calls = mock([
+    new Response(null, { status: 403 }),
+    new Response(new Uint8Array(image), { headers: { "Content-Type": "image/jpeg" } }),
+  ]);
+  const converted = await thumbnail("tiktok", primary, 3200, small);
+  assert.ok(converted);
+  assert.equal((await sharp(converted).metadata()).width, 100);
+  assert.deepEqual(
+    calls.map((c) => c.url.href),
+    [base + "?" + signed, small],
+  );
+  assert.ok(
+    calls.every(
+      (c) => c.options.credentials === "omit" && !new Headers(c.options.headers).has("authorization"),
+    ),
+  );
 });
 
 test("profile photos are bounded, re-encoded and fetched without account credentials", async () => {

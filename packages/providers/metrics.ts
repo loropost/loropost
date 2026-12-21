@@ -193,6 +193,7 @@ async function tiktokStats(account: SyncAccount, token: string) {
           open_id: identifier,
           display_name: z.string().optional(),
           avatar_url: photoField,
+          avatar_url_100: photoField,
           follower_count: count,
           likes_count: count,
           video_count: count,
@@ -200,14 +201,14 @@ async function tiktokStats(account: SyncAccount, token: string) {
       }),
     }),
     query(tiktok("user/info"), {
-      fields: "open_id,display_name,avatar_url,follower_count,likes_count,video_count",
+      fields: "open_id,display_name,avatar_url,avatar_url_100,follower_count,likes_count,video_count",
     }),
     options,
   );
   const user = profile.data.user;
   if (user.open_id !== account.remoteId) throw new ProviderError("reconnect");
   output.profileName = user.display_name;
-  output.profileImage = await thumbnail("tiktok", user.avatar_url);
+  output.profileImage = await thumbnail("tiktok", user.avatar_url, undefined, user.avatar_url_100);
   add({}, { followers: user.follower_count, likes: user.likes_count, videos: user.video_count });
   await optional(async () => {
     const result = await request(

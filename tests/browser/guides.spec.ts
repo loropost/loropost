@@ -345,7 +345,7 @@ test("profile previews distinguish channels and group private thumbnails by plat
       ["youtube", "Palm Atlas", "@palmatlas"],
       ["youtube", "Palm Atlas Films", "@palmatlasfilms"],
       ["instagram", "@sunsetstudio", null],
-      ["facebook", "Ocean Avenue", null],
+      ["facebook", "OceanAvenue | Studio", null],
     ];
     for (const [index, [network, name, handle]] of viewers.entries()) {
       await app.db.query(

@@ -72,10 +72,11 @@ export async function redeemTikTok(fields: Record<string, string>, scopes: strin
           open_id: z.string(),
           display_name: z.string().trim().min(1),
           avatar_url: photoField,
+          avatar_url_100: photoField,
         }),
       }),
     }),
-    query(tiktok("user/info"), { fields: "open_id,display_name,avatar_url" }),
+    query(tiktok("user/info"), { fields: "open_id,display_name,avatar_url,avatar_url_100" }),
     { headers: bearer(auth.token) },
   ).catch((error: unknown) => failedStep("profile", error));
   const user = profile.data.user;
@@ -84,5 +85,13 @@ export async function redeemTikTok(fields: Record<string, string>, scopes: strin
     (response.open_id !== undefined && response.open_id !== user.open_id)
   )
     throw new TikTokLoginError("identity");
-  return [{ id: user.open_id, name: user.display_name, photo: user.avatar_url, auth }];
+  return [
+    {
+      id: user.open_id,
+      name: user.display_name,
+      photo: user.avatar_url,
+      smallPhoto: user.avatar_url_100,
+      auth,
+    },
+  ];
 }

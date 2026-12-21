@@ -40,6 +40,20 @@ export function photoUrl(network: Network, candidate?: string | null) {
   if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash) return;
   if (!domains[network].some((host) => url.hostname === host || url.hostname.endsWith("." + host)))
     return;
+  // Some TikTok image links carry an extra refresh parameter. Drop it before
+  // fetching and leave the CDN's signed path and remaining query bytes intact.
+  if (
+    network === "tiktok" &&
+    url.searchParams.has("refresh_token") &&
+    url.searchParams.get("x-expires") &&
+    url.searchParams.get("x-signature")
+  ) {
+    url.search = url.search
+      .slice(1)
+      .split("&")
+      .filter((part) => part.split("=", 1)[0] !== "refresh_token")
+      .join("&");
+  }
   if (
     [...url.searchParams.keys()].some((key) =>
       /^(?:access_token|authorization|client_secret|refresh_token|oauth_token|appsecret_proof)$/i.test(
@@ -65,9 +79,19 @@ export async function thumbnail(
   network: Network,
   source?: string | null,
   timeout = 3200,
+  fallback?: string | null,
 ): Promise<Buffer | null | undefined> {
   const url = photoUrl(network, source);
-  if (!url) return null;
+  const alternate = network === "tiktok" ? photoUrl(network, fallback) : undefined;
+  if (!url) return alternate ? fetchThumbnail(alternate, timeout) : null;
+  const deadline = Date.now() + timeout;
+  const result = await fetchThumbnail(url, timeout);
+  const remaining = deadline - Date.now();
+  if (result || !alternate || alternate.href === url.href || remaining <= 0) return result;
+  return fetchThumbnail(alternate, remaining);
+}
+
+async function fetchThumbnail(url: URL, timeout: number): Promise<Buffer | undefined> {
   try {
     const response = await remote(
       url,

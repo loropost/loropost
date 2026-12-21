@@ -46,7 +46,7 @@ import {
   thumbnail,
 } from "./profile";
 type Candidate = { id: string; name: string; auth: Credentials; handle?: string; avatar?: string };
-type RemoteCandidate = Candidate & { photo?: string | null };
+type RemoteCandidate = Candidate & { photo?: string | null; smallPhoto?: string | null };
 type Pending = {
   brandId: string;
   network: Network;
@@ -306,7 +306,8 @@ async function prepareChoices(provider: Network, remote: RemoteCandidate[]) {
   async function prepare() {
     while (next < remote.length && Date.now() < deadline) {
       const index = next++;
-      const bytes = await thumbnail(provider, remote[index].photo, Math.max(1, deadline - Date.now()));
+      const { photo, smallPhoto } = remote[index];
+      const bytes = await thumbnail(provider, photo, Math.max(1, deadline - Date.now()), smallPhoto);
       if (bytes) choices[index].avatar = bytes.toString("base64");
     }
   }
