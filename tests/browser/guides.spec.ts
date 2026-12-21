@@ -5,6 +5,7 @@ import { postcards } from "../../packages/core/postcards";
 import { root, secret, standalone } from "./standalone";
 
 const guides = "/api/connect/guides";
+const instagramInvites = "https://www.instagram.com/accounts/manage_access/";
 const origin = { Origin: root };
 const networkNames = ["Instagram", "Facebook", "YouTube", "TikTok"];
 async function begin(page: Page, code: string, simulated: boolean, withPolicy = false) {
@@ -86,6 +87,11 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
         await expect(dialog).toContainText("Unified login");
         await expect(dialog).toContainText("business portfolio");
         await expect(dialog).toContainText("Permissions and features");
+        await expect(dialog).toContainText("Tester invites");
+        await expect(dialog).toContainText("-IG");
+        const invites = dialog.getByRole("link", { name: "Open Instagram tester invites" });
+        await expect(invites).toHaveAttribute("href", instagramInvites);
+        await expect(invites).toHaveAttribute("rel", "noopener noreferrer");
       }
       if (name === "YouTube") {
         await expect(dialog.getByRole("link", { name: "Test users" })).toHaveAttribute(
@@ -125,6 +131,15 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
       }
       await dialog.getByRole("button", { name: "Review connection" }).click();
       await expect(dialog).toContainText("Review missing settings");
+      if (name === "Instagram") {
+        await expect(dialog).toContainText("Continue with Instagram");
+        await dialog.getByText("Trouble signing in?", { exact: true }).click();
+        await expect(
+          dialog.getByRole("link", { name: "Open Instagram tester invites" }),
+        ).toHaveAttribute("href", instagramInvites);
+      } else {
+        await expect(dialog.locator(`a[href="${instagramInvites}"]`)).toHaveCount(0);
+      }
       await dialog.getByRole("button", { name: "Check again" }).click();
       await expect(dialog).toContainText("Server status updated");
       if (name === "Facebook") await capture(page, "guide-final");
@@ -140,6 +155,12 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
     await capture(page, "guias-es");
     await page.getByRole("button", { name: "Continuar guía · Instagram" }).click();
     await expect(dialog).toContainText("Paso 4 de 5");
+    await dialog.getByRole("button", { name: /^2\./ }).click();
+    await expect(dialog).toContainText("Invitaciones para evaluadores");
+    await expect(dialog.getByRole("link", { name: "Abrir invitaciones de Instagram" })).toHaveAttribute(
+      "href",
+      instagramInvites,
+    );
     await dialog.getByRole("button", { name: /^3\. URL/ }).click();
     await expect(dialog).toContainText("instagram_content_publish");
     for (const width of [1024, 768, 390, 320]) {

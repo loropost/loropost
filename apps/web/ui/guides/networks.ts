@@ -20,6 +20,7 @@ export type GuideContent = {
   findKeys: string;
   authorize: string;
   trouble: string;
+  troubleLink?: ActionLink;
 };
 
 export function guideContent(
@@ -30,6 +31,10 @@ export function guideContent(
 ): GuideContent {
   const text = (en: string, es: string) => (language === "es" ? es : en);
   const meta = { label: "Meta for Developers", href: "https://developers.facebook.com/apps/" };
+  const testerInvites = {
+    label: text("Open Instagram tester invites", "Abrir invitaciones de Instagram"),
+    href: "https://www.instagram.com/accounts/manage_access/",
+  };
   switch (network) {
     case "instagram":
       if (unified)
@@ -82,9 +87,10 @@ export function guideContent(
             {
               title: text("Invite the test account", "Invita a la cuenta de prueba"),
               body: text(
-                "In App roles, invite the exact @username as an Instagram Tester. In Instagram on the web, open Settings → Website permissions → Apps and websites → Tester invites and accept.",
-                "En Roles de la aplicación, invita al @usuario exacto como probador de Instagram. En Instagram web, abre Configuración → Permisos de sitios web → Apps y sitios web → Invitaciones de prueba y acepta.",
+                "In App roles, invite the exact @username as an Instagram Tester. Open the link below with that profile, even if you get no notification. Choose Tester invites, check the app name (it may end in -IG) and select Accept.",
+                "En Roles de la aplicación, invita al @usuario exacto como probador de Instagram. Abre el enlace con ese perfil aunque no recibas ningún aviso. En Invitaciones para evaluadores, comprueba el nombre de la aplicación (puede terminar en «-IG») y pulsa Aceptar.",
               ),
+              links: [testerInvites],
             },
           ],
           oauth: text(
@@ -106,13 +112,14 @@ export function guideContent(
             "Busca el ID y el secreto de Meta en Configuración de la aplicación → Básica. Copia el ID de configuración de Facebook Login for Business → Configuraciones. El antiguo Instagram Login usa credenciales propias y deja INSTAGRAM_CONFIG_ID vacío.",
           ),
           authorize: text(
-            "Choose the business portfolio that owns the account. Share only the intended Instagram profile and check its @username when you return.",
-            "Elige el portfolio dueño de la cuenta. Comparte solo el perfil de Instagram que quieres vincular y comprueba su @usuario al volver.",
+            "After accepting the invitation, choose Connect here, then Continue with Instagram. If asked, select the portfolio that owns the profile. Share only that account and check the @username and brand before confirming in LoroPost.",
+            "Tras aceptar la invitación, pulsa Conectar aquí y elige Continuar con Instagram. Si Meta lo pide, elige el portfolio del perfil. Comparte solo esa cuenta y comprueba el @usuario y la marca antes de confirmar en LoroPost.",
           ),
           trouble: text(
-            "Check the tester invitation, the profile’s portfolio and the configuration ID. Reconnect before the 60-day authorization expires.",
-            "Revisa la invitación, el portfolio del perfil y el ID de configuración. Vuelve a conectar antes de que venza el acceso de 60 días.",
+            "No notification? Sign in as the invited profile and check Tester invites under Apps and websites. If the invite is already accepted, check the portfolio and configuration ID. Reconnect before the 60-day authorization expires.",
+            "¿No te llegó nada? Entra con el perfil invitado y abre Aplicaciones y sitios web → Invitaciones para evaluadores. Si ya pone «Autorizado por ti», revisa el portfolio y el ID de configuración. Vuelve a conectar antes de que venza el acceso de 60 días.",
           ),
+          troubleLink: testerInvites,
         };
       return {
         label: text("Professional account", "Cuenta profesional"),
@@ -149,9 +156,10 @@ export function guideContent(
           {
             title: text("Add a test profile", "Añade un perfil de prueba"),
             body: text(
-              "Add your professional account to the app. If Meta sends a tester invitation, accept it in that profile’s Instagram settings. Other customers’ accounts may require Advanced Access.",
-              "Añade tu cuenta profesional a la aplicación. Si Meta envía una invitación de prueba, acéptala desde los ajustes de ese perfil en Instagram. Para cuentas de terceros, revisa el acceso avanzado.",
+              "Add your professional account to the app. If Meta requests a tester invitation, open the link with that profile and check Tester invites even if you get no notification. Verify the app name before accepting. Other customers’ accounts may require Advanced Access.",
+              "Añade tu cuenta profesional a la aplicación. Si Meta pide una invitación de prueba, abre el enlace con ese perfil y consulta Invitaciones para evaluadores aunque no te llegue ningún aviso. Comprueba el nombre de la aplicación antes de aceptar. Para cuentas de terceros, revisa el acceso avanzado.",
             ),
+            links: [testerInvites],
           },
         ],
         oauth: text(
@@ -180,6 +188,7 @@ export function guideContent(
           "Wrong profile? Check that you accepted the tester invitation and used the Instagram credentials. Sign in again with the correct account.",
           "¿Aparece otro perfil? Revisa la invitación de prueba y las credenciales de Instagram. Vuelve a entrar con la cuenta correcta.",
         ),
+        troubleLink: testerInvites,
       };
     case "facebook":
       return {

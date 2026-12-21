@@ -443,6 +443,9 @@ export function AuthorizeStep({
           {text("Trouble signing in?", "¿Problemas para conectar?")}
         </summary>
         <p>{content.trouble}</p>
+        {content.troubleLink && (
+          <Outbound href={content.troubleLink.href}>{content.troubleLink.label}</Outbound>
+        )}
         <p>
           {text(
             "For a redirect mismatch, compare the full URI including the protocol and any trailing slash.",
