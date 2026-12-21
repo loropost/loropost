@@ -10,6 +10,7 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3411",
     locale: "en-GB",
+    timezoneId: "UTC",
     viewport: { width: 1440, height: 940 },
     channel: existsSync("/Applications/Google Chrome.app") ? "chrome" : undefined,
     headless: true,

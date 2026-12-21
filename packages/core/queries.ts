@@ -89,6 +89,10 @@ export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar"
     if (accountId) filter += " AND t.account_id=" + add(accountId);
     if (network) filter += " AND a.network=" + add(network);
     if (state === "issues") filter += " AND t.state IN ('failed','action_required','uncertain')";
+    else if (state === "scheduled") filter += " AND t.state IN ('queued','sending','processing')";
+    else if (state === "delivered")
+      filter +=
+        " AND t.state='published' AND NOT EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state!='published')";
     else if (state === "partial")
       filter += ` AND EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state='published') AND EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state<>'published')`;
     else if (state) filter += " AND t.state=" + add(state);
@@ -106,12 +110,25 @@ export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar"
 export async function overview(db: Db, actor: Actor, brandId: string) {
   const counts = await first(
     db,
-    `SELECT count(*) FILTER(WHERE t.state='published')::int AS published,
- count(*) FILTER(WHERE t.state IN ('queued','sending','processing'))::int AS scheduled,
- count(*) FILTER(WHERE t.state IN ('action_required','failed','uncertain'))::int AS issues,
- count(DISTINCT p.id) FILTER(WHERE t.state='draft')::int AS drafts,
- COALESCE(max(extract(epoch from now()-t.run_at)) FILTER(WHERE t.state='queued' AND run_at<=now()),0)::int AS "queueAgeSeconds"
- FROM posts p JOIN post_targets t ON p.id=t.post_id AND t.revision=p.revision WHERE p.workspace_id=$1 AND p.brand_id=$2 AND ($3::uuid[] IS NULL OR t.account_id=ANY($3))`,
+    `WITH by_post AS (
+      SELECT p.id,p.scheduled_at,
+       bool_and(t.state='published') AS delivered,
+       bool_or(t.state IN ('queued','sending','processing')) AS scheduled,
+       bool_or(t.state IN ('action_required','failed','uncertain')) AS issues,
+       bool_or(t.state='draft') AS draft,
+       count(*) FILTER(WHERE t.state='published') AS published_count,
+       count(*) FILTER(WHERE t.state IN ('queued','sending','processing')) AS scheduled_count,
+       min(t.run_at) FILTER(WHERE t.state='queued' AND t.run_at<=now()) AS oldest
+      FROM posts p JOIN post_targets t ON p.id=t.post_id AND t.revision=p.revision
+      WHERE p.workspace_id=$1 AND p.brand_id=$2
+      GROUP BY p.id HAVING $3::uuid[] IS NULL OR bool_and(t.account_id=ANY($3))
+    ) SELECT count(*) FILTER(WHERE delivered)::int AS published,
+     count(*) FILTER(WHERE scheduled)::int AS scheduled,
+     count(*) FILTER(WHERE issues)::int AS issues,count(*) FILTER(WHERE draft)::int AS drafts,
+     coalesce(sum(published_count),0)::int AS "publishedDeliveries",
+     coalesce(sum(scheduled_count),0)::int AS "scheduledDeliveries",
+     coalesce(array_agg(DISTINCT scheduled_at) FILTER (WHERE scheduled AND scheduled_at BETWEEN now()-interval '1 day' AND now()+interval '8 days'),'{}') AS "upcomingDates",
+     coalesce(extract(epoch from now()-min(oldest)),0)::int AS "queueAgeSeconds" FROM by_post`,
     [actor.workspaceId, brandId, actor.accountIds],
   );
   const status = await first(

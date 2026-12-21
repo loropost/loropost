@@ -302,7 +302,7 @@ export function Analytics() {
           top.data.items.map((row, index) => (
             <button
               className="ranking"
-              key={row.remoteTitle || row.remoteId}
+              key={row.remoteId}
               onClick={() => {
                 setRemoteId(row.remoteId);
                 setMetric(ranking);

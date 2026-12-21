@@ -251,6 +251,8 @@
                     "type": "string",
                     "enum": [
                       "draft",
+                      "scheduled",
+                      "delivered",
                       "queued",
                       "sending",
                       "processing",

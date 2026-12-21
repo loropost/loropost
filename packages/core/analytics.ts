@@ -39,7 +39,7 @@ export async function saveMetrics(db: Db, account: SyncAccount, samples: Observa
   await db.query(
     `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,unit,source,remote_title,format,timezone)
  SELECT $1,$2,$3,coalesce(x."remoteId",''),x.metric,x.period,x.value,coalesce(x.unit,'count'),$4,x."remoteTitle",x.format,coalesce(x.timezone,'UTC') FROM jsonb_to_recordset($5) AS x("remoteId" text,metric text,period date,value numeric,unit text,"remoteTitle" text,format text,timezone text)
- ON CONFLICT(account_id,remote_id,metric,period) DO UPDATE SET value=excluded.value,unit=excluded.unit,collected_at=clock_timestamp(),source=excluded.source,remote_title=excluded.remote_title,format=excluded.format,timezone=excluded.timezone`,
+ ON CONFLICT(account_id,remote_id,metric,period) DO UPDATE SET value=excluded.value,unit=excluded.unit,collected_at=clock_timestamp(),source=excluded.source,remote_title=coalesce(excluded.remote_title,metric_samples.remote_title),format=coalesce(excluded.format,metric_samples.format),timezone=excluded.timezone`,
     [account.workspaceId, account.brandId, account.id, source, JSON.stringify([...unique.values()])],
   );
 }

@@ -15,6 +15,9 @@ export type Overview = {
   issues: number;
   drafts: number;
   queueAgeSeconds: number;
+  upcomingDates: string[];
+  publishedDeliveries: number;
+  scheduledDeliveries: number;
 };
 export type StudioContext = {
   language: Language;

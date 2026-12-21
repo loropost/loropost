@@ -142,6 +142,7 @@ export function BrandForm({
 }) {
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [simulated, setSimulated] = useState(demoEnabled);
+  const [examples, setExamples] = useState(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -154,6 +155,7 @@ export function BrandForm({
         name: new FormData(event.currentTarget).get("name"),
         timezone: zone,
         simulated,
+        examples: simulated && examples,
       });
       done(result.id);
     } catch (error) {
@@ -186,6 +188,16 @@ export function BrandForm({
           </button>
         ))}
       </div>
+      {simulated && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={examples}
+            onChange={(event) => setExamples(event.target.checked)}
+          />
+          {t("includeExamples")}
+        </label>
+      )}
       {error && <p className="error">{error}</p>}
       <div className="actions">
         {close && (

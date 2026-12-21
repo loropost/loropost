@@ -571,5 +571,13 @@ export const messages = {
     "I authorize sending the video to my TikTok inbox to finish publishing in the app.",
     "Autorizo enviar el vídeo a mi bandeja de TikTok para terminar de publicar en la aplicación.",
   ],
+  includeExamples: [
+    "Start with four simulated accounts, sample posts and 90 days of analytics",
+    "Empezar con cuatro cuentas simuladas, publicaciones de ejemplo y 90 días de analítica",
+  ],
+  sampleOnly: [
+    "Examples can only be added to a simulated brand.",
+    "Los ejemplos solo se pueden añadir a una marca simulada.",
+  ],
 } as const;
 export type Message = keyof typeof messages;

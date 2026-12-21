@@ -6,6 +6,10 @@ Plan one post for several accounts, review each version, and see exactly which d
 
 **Development preview** · The local workflow is functional with simulated Instagram, Facebook, YouTube and TikTok accounts. Live publication is disabled by default. This is not a production release.
 
+![LoroPost dashboard with fictional scheduled posts and delivery counts](docs/images/overview.png)
+
+[Sample analytics](docs/images/analytics.png) · [Mobile dashboard](docs/images/mobile.png)
+
 ## Run locally
 
 Install Docker Compose and Node.js 24 LTS or newer. From a clean checkout, run
@@ -15,7 +19,7 @@ node scripts/local.mjs
 docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --build --wait
 ```
 
-Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the one-time code in `.local/setup-code`. Choose a simulated brand. Add destinations in **Connections**. Choose **Fail the first attempt** on one to exercise recovery. Keep the environment file, setup code, client keys and signed media URLs private.
+Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the one-time code in `.local/setup-code`. Choose a simulated brand. Select **Start with four simulated accounts** for a sample calendar, illustrated media, a recoverable partial failure and 90 days of fictional analytics. Leave it unchecked for an empty brand. Add destinations in **Connections**. Choose **Fail the first attempt** on one to exercise recovery. Keep the environment file, setup code, client keys and signed media URLs private.
 
 With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
 

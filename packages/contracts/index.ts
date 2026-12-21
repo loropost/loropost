@@ -75,6 +75,8 @@ export const schemas = {
     state: z
       .enum([
         "draft",
+        "scheduled",
+        "delivered",
         "queued",
         "sending",
         "processing",
@@ -127,6 +129,7 @@ export const schemas = {
     name: z.string().trim().min(1).max(70),
     timezone,
     simulated: z.boolean(),
+    examples: z.boolean().default(false),
   }),
   update_brand: z.strictObject({ ...brand, ...key, name: z.string().trim().min(1).max(70), timezone }),
   add_simulated_account: z.strictObject({

@@ -148,11 +148,18 @@ const handlers: Handlers = {
   },
   async create_brand({ db, actor }, input) {
     if (input.simulated) ensure(demoEnabled(), "simulation_disabled", 403);
-    return first(
+    ensure(!input.examples || input.simulated, "sampleOnly", 422);
+    const created = await first<Brand>(
       db,
       "INSERT INTO brands(workspace_id,name,timezone,simulated) VALUES ($1,$2,$3,$4) RETURNING id,name,timezone,simulated",
       [actor.workspaceId, input.name, input.timezone, input.simulated],
     );
+    ensure(created);
+    if (input.examples) {
+      const { fillExample } = await import("./demo");
+      await fillExample(db, actor, created);
+    }
+    return created;
   },
   async update_brand({ db, actor, brand }, input) {
     return first(

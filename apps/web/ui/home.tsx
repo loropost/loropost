@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   ArrowUpRight,
   CalendarCheck2,
@@ -13,6 +13,7 @@ import {
   RadioTower,
   Image as ImageIcon,
 } from "lucide-react";
+import { localTime } from "@loro/contracts/time";
 import { Temporal } from "@js-temporal/polyfill";
 import { type Post } from "@loro/contracts/index";
 
@@ -61,12 +62,14 @@ export function PostList({ posts, compact = false }: { posts: Post[]; compact?: 
   );
 }
 export function Home() {
-  const { t, language, brand, accounts, overview, navigate, edit, version } = useStudio();
+  const { t, language, brand, accounts, overview, navigate, edit } = useStudio();
   const [tab, setTab] = useState<"upcoming" | "recent" | "drafts" | "issues">("upcoming");
   const [day, setDay] = useState("");
   const today = Temporal.Now.plainDateISO(brand.timezone);
   const days = Array.from({ length: 7 }, (_, offset) => today.add({ days: offset }));
-  const now = useMemo(() => new Date().toISOString(), [version]);
+  const planned = new Set(
+    overview.upcomingDates.map((instant) => localTime(instant, brand.timezone).slice(0, 10)),
+  );
   const range = day
     ? {
         from: Temporal.PlainDate.from(day).toZonedDateTime(brand.timezone).toInstant().toString(),
@@ -76,10 +79,10 @@ export function Home() {
           .toInstant()
           .toString(),
       }
-    : { from: now };
+    : {};
   const upcoming = useQuery<ListResponse>(
     "get_calendar",
-    { brandId: brand.id, ...range, limit: 8, state: "queued" },
+    { brandId: brand.id, ...range, limit: 8, state: "scheduled" },
     tab === "upcoming",
   );
   const recent = useQuery<ListResponse>(
@@ -88,7 +91,11 @@ export function Home() {
       brandId: brand.id,
       order: "recent",
       limit: 8,
-      ...(tab === "drafts" ? { state: "draft" } : tab === "issues" ? { state: "issues" } : {}),
+      ...(tab === "drafts"
+        ? { state: "draft" }
+        : tab === "issues"
+          ? { state: "issues" }
+          : { state: "delivered" }),
     },
     tab !== "upcoming",
   );
@@ -118,6 +125,15 @@ export function Home() {
               {t(metric.key)}
             </span>
             <strong>{metric.value.toLocaleString(language)}</strong>
+            {(metric.key === "scheduled" || metric.key === "delivered") && (
+              <small className="delivery-count">
+                {(metric.key === "scheduled"
+                  ? overview.scheduledDeliveries
+                  : overview.publishedDeliveries
+                ).toLocaleString(language)}{" "}
+                {t("deliveries").toLocaleLowerCase(language)}
+              </small>
+            )}
             <ArrowUpRight size={17} className="arrow" />
           </button>
         ))}
@@ -125,7 +141,7 @@ export function Home() {
       <div className="home-grid">
         <section className="card schedule">
           <header className="section-head">
-            <h2>{t(tab)}</h2>
+            <h2>{t(tab === "recent" ? "delivered" : tab)}</h2>
             <button className="text-btn" onClick={() => navigate("calendar")}>
               {t("viewCalendar")}
               <ChevronRight size={15} />
@@ -149,7 +165,7 @@ export function Home() {
                       )}
                     </small>
                     <b>{date.day}</b>
-                    <i />
+                    <i className={planned.has(key) ? "planned" : ""} />
                   </button>
                 );
               })}

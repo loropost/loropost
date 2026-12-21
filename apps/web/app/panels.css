@@ -45,7 +45,7 @@
   color: #b86516;
 }
 .metric strong {
-  display: block;
+  display: inline-block;
   font: 800 36px/1.3 var(--title);
   letter-spacing: -0.06em;
   margin-top: 12px;
@@ -106,7 +106,18 @@
   background: var(--mint);
   color: #006149;
 }
-.day-strip button.is-today i {
+.metric .delivery-count {
+  font-size: 11px;
+  white-space: nowrap;
+  margin-left: 10px;
+  font-weight: 500;
+}
+@media (max-width: 1180px) {
+  .metric .delivery-count {
+    display: none;
+  }
+}
+.day-strip button i.planned {
   background: currentColor;
 }
 .day-strip button[aria-pressed="true"] {
