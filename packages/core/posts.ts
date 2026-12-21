@@ -79,7 +79,7 @@ async function loadResources({ db, actor, brand }: Context, content: Content) {
   );
   return { accounts, assets: new Map(assets.map((asset) => [asset.id, asset])) };
 }
-async function validate(context: Context, content: Content) {
+export async function validate(context: Context, content: Content) {
   const { accounts, assets } = await loadResources(context, content);
   const issues: { accountId: string; code: string }[] = [];
   const variants = content.targets.map((target) => {
@@ -295,7 +295,7 @@ export async function duplicate(context: Context, id: string) {
   return saveDraft(context, post.content);
 }
 type ScheduleRow = Input<"bulk_schedule">["rows"][number] & Pick<Input<"publish_now">, "creatorMode">;
-function checkDate(row: ScheduleRow) {
+export function checkDate(row: Pick<ScheduleRow, "at">) {
   const time = new Date(row.at).getTime();
   ensure(
     Number.isFinite(time) && time > Date.now() && time < Date.now() + 365 * 5 * 86400000,

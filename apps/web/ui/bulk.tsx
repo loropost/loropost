@@ -1,13 +1,24 @@
 "use client";
 import { useState } from "react";
-import { CalendarRange } from "lucide-react";
+import { CalendarRange, FileUp } from "lucide-react";
+import type { Content, Input } from "@loro/contracts/index";
 import { useStudio, api, requestId, useAction, useQuery, Modal, Spinner, NetworkIcon } from "./common";
 import { type Timing, TimePicker, initialTime, instant } from "./composer";
 import type { ListResponse } from "./home";
+import { CsvImport } from "./import";
+import { BatchContent } from "./batch-content";
 type Result = {
   valid: boolean;
-  rows: { postId?: string; index: number; code?: string; valid: boolean; conflict?: boolean }[];
+  rows: {
+    postId?: string;
+    index: number;
+    code?: string;
+    valid: boolean;
+    conflict?: boolean;
+    fields?: { code: string }[];
+  }[];
 };
+type Selection = Record<string, { timing: Timing; revision: number; content: Content }>;
 export function Bulk() {
   const [open, setOpen] = useState(false);
   const { t } = useStudio();
@@ -21,61 +32,170 @@ export function Bulk() {
     </>
   );
 }
+const limit = 50;
 function BatchForm({ close }: { close: () => void }) {
   const { brand, t, refresh, notify } = useStudio();
-  const [selection, setSelection] = useState<Record<string, Timing>>({}),
-    [preview, setPreview] = useState<Result>(),
-    [key, setKey] = useState(requestId);
-  const { data, error } = useQuery<ListResponse>("get_calendar", {
-    brandId: brand.id,
-    state: "draft",
-    limit: 50,
-    order: "recent",
-  });
+  const [selection, setSelection] = useState<Selection>({}),
+    [preview, setPreview] = useState<{
+      result: Result;
+      rows: Input<"bulk_schedule">["rows"];
+      key: string;
+    }>(),
+    [offset, setOffset] = useState(0),
+    [importing, setImporting] = useState(false),
+    [imported, setImported] = useState(0);
+  const { data, error } = useQuery<ListResponse>(
+    "get_calendar",
+    {
+      brandId: brand.id,
+      state: "draft",
+      limit,
+      offset,
+      order: "recent",
+    },
+    !importing && !preview,
+  );
   const { run, busy } = useAction();
   const [issue, setIssue] = useState("");
-  const [snapshot, setSnapshot] = useState<unknown>();
-  function choose(id: string, value?: Timing) {
+  const entries = Object.entries(selection);
+  function choose(id: string, value?: Selection[string]) {
     const next = { ...selection };
     if (value) next[id] = value;
     else delete next[id];
     setSelection(next);
     setPreview(undefined);
-    setKey(requestId());
-    setSnapshot(undefined);
+    setIssue("");
   }
   function submit() {
     void run(async () => {
       try {
         setIssue("");
-        if (preview?.valid && snapshot) {
-          await api("bulk_schedule", { brandId: brand.id, rows: snapshot, requestId: key });
+        if (preview?.result.valid) {
+          await api("bulk_schedule", { brandId: brand.id, rows: preview.rows, requestId: preview.key });
           notify(t("postScheduled"));
           refresh();
           close();
           return;
         }
-        const rows = Object.entries(selection).map(([postId, timing]) => ({
+        const rows = entries.map(([postId, { timing, revision }]) => ({
           postId,
-          revision: data?.items.find((row) => row.id === postId)?.revision,
+          revision,
           at: instant(timing),
           timezone: timing.zone,
         }));
         const result = await api<Result>("preview_bulk", { brandId: brand.id, rows });
-        setSnapshot(rows);
-        setPreview(result);
+        setPreview({ rows, result, key: requestId() });
       } catch (error) {
         setIssue(t((error as Error).message));
       }
     });
   }
+  if (importing)
+    return (
+      <CsvImport
+        close={close}
+        back={() => setImporting(false)}
+        complete={(review, result) => {
+          const selected: Selection = {};
+          for (const [index, row] of review.rows.entries()) {
+            if (row.valid && row.timing && row.warnings.length === 0) {
+              const { postId, revision } = result.drafts[index];
+              selected[postId] = { timing: row.timing, content: row.content, revision };
+            }
+          }
+          setSelection(selected);
+          setImported(result.drafts.length);
+          setOffset(0);
+          setImporting(false);
+          refresh();
+        }}
+      />
+    );
   return (
-    <Modal title={t("bulk")} close={close} wide>
+    <Modal
+      title={t("bulk")}
+      close={() => {
+        if (!busy) close();
+      }}
+      wide
+    >
       <div className="modal-body flow">
+        {imported > 0 && (
+          <p className="notice" role="status">
+            {t("csvImported")} ({imported})
+          </p>
+        )}
         <p>
-          {t("bulkHelp")} · {brand.timezone}
+          {t(preview ? "batchReview" : "batchHelp")} · {brand.timezone}
         </p>
-        {error ? (
+        {!preview && (
+          <div className="toolbar-row">
+            {!entries.length ? (
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setImported(0);
+                  setIssue("");
+                  setImporting(true);
+                }}
+              >
+                <FileUp size={16} />
+                {t("importCsv")}
+              </button>
+            ) : (
+              <button
+                className="text-btn"
+                disabled={busy}
+                onClick={() => {
+                  setSelection({});
+                  setIssue("");
+                }}
+              >
+                {t("batchClear")} ({entries.length})
+              </button>
+            )}
+            <div className="row">
+              {offset > 0 && (
+                <button className="secondary" disabled={busy} onClick={() => setOffset(offset - limit)}>
+                  {t("previous")}
+                </button>
+              )}
+              {data?.hasMore && (
+                <button className="secondary" disabled={busy} onClick={() => setOffset(offset + limit)}>
+                  {t("next")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {preview ? (
+          entries.map(([id, item], index) => {
+            const result = preview.result.rows[index];
+            return (
+              <div key={id} className="delivery batch-item">
+                <b dir="auto">{item.content.title || item.content.text || t("posts")}</b>
+                <span>
+                  {item.timing.value.replace("T", " ")} · {item.timing.zone} · {preview.rows[index].at}
+                </span>
+                <BatchContent content={item.content} />
+                <small className={result.conflict || !result.valid ? "warning" : ""}>
+                  {t(result.conflict ? "slotConflict" : result.code || "valid")}
+                </small>
+                {result.fields?.map((field, index) => (
+                  <small key={index} className="warning">
+                    {t(field.code)}
+                  </small>
+                ))}
+                {!result.valid && (
+                  <button className="text-btn" disabled={busy} onClick={() => choose(id)}>
+                    {t("remove")}
+                  </button>
+                )}
+              </div>
+            );
+          })
+        ) : error ? (
           <p className="error">{error}</p>
         ) : !data ? (
           <Spinner />
@@ -83,44 +203,80 @@ function BatchForm({ close }: { close: () => void }) {
           <p>{t("noDrafts")}</p>
         ) : (
           data.items.map((post) => {
-            const timing = selection[post.id];
-            const result = preview?.rows[Object.keys(selection).indexOf(post.id)];
+            const item = selection[post.id];
+            const content = item?.content ?? post.content;
             return (
-              <div className="delivery" key={post.id}>
+              <div className="delivery batch-item" key={post.id}>
                 <label className="check">
                   <input
                     type="checkbox"
-                    checked={!!timing}
-                    onChange={() => choose(post.id, timing ? undefined : initialTime(brand.timezone))}
+                    checked={!!item}
+                    disabled={busy || (!item && entries.length >= limit)}
+                    onChange={() =>
+                      choose(
+                        post.id,
+                        item
+                          ? undefined
+                          : {
+                              timing: initialTime(brand.timezone),
+                              revision: post.revision,
+                              content: post.content,
+                            },
+                      )
+                    }
                   />
-                  <b className="truncate">{post.content.title || post.content.text}</b>
-                  {post.targets.map((target) => (
-                    <NetworkIcon key={target.id} network={target.network} size={20} />
-                  ))}
+                  <b className="truncate">{content.title || content.text || t("posts")}</b>
+                  <span className="social-stack">
+                    {post.targets.slice(0, 4).map((target) => (
+                      <NetworkIcon key={target.id} network={target.network} size={20} />
+                    ))}
+                  </span>
                 </label>
-                {timing && (
-                  <TimePicker timing={timing} change={(next) => choose(post.id, next)} compact />
-                )}
-                {result && (
-                  <small className={result.conflict || !result.valid ? "warning" : ""}>
-                    {t(result.conflict ? "slotConflict" : result.code || "valid")}
-                  </small>
+                {item && (
+                  <>
+                    {item.revision !== post.revision && (
+                      <small className="warning">{t("stale_revision")}</small>
+                    )}
+                    <fieldset disabled={busy}>
+                      <legend>{item.timing.zone}</legend>
+                      <TimePicker
+                        timing={item.timing}
+                        change={(timing) => choose(post.id, { ...item, timing })}
+                        compact
+                      />
+                    </fieldset>
+                  </>
                 )}
               </div>
             );
           })
         )}
-        {issue && <p className="error">{issue}</p>}
-        <div className="actions">
-          <button className="secondary" onClick={close}>
-            {t("cancel")}
+        {issue && (
+          <p className="error" role="alert">
+            {issue}
+          </p>
+        )}
+        <div className="actions batch-actions">
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={
+              preview
+                ? () => {
+                    setPreview(undefined);
+                    setIssue("");
+                  }
+                : close
+            }
+          >
+            {t(preview ? "back" : "cancel")}
           </button>
           <button
             className="primary"
-            disabled={busy || !Object.keys(selection).length}
+            disabled={busy || !entries.length || preview?.result.valid === false}
             onClick={submit}
           >
-            {t(preview?.valid ? "confirm" : "review")} ({Object.keys(selection).length})
+            {busy ? <Spinner /> : t(preview?.result.valid ? "confirm" : "review")} ({entries.length})
           </button>
         </div>
       </div>

@@ -201,7 +201,12 @@ export function MediaGrid({
         <Modal title={detail.name} close={() => setDetail(undefined)}>
           <div className="modal-body flow">
             {detail.status === "ready" ? (
-              <AssetPreview asset={detail} />
+              <>
+                <AssetPreview asset={detail} />
+                <small className="resource-id">
+                  {t("mediaId")} <code>{detail.id}</code>
+                </small>
+              </>
             ) : (
               <p>{t(detail.errorCode || detail.status)}</p>
             )}

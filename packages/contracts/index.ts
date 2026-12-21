@@ -60,6 +60,11 @@ const analytics = {
   format: z.enum(["video", "image", "text"]).optional(),
 };
 const batch = { ...brand, rows: z.array(batchRow).min(1).max(50) };
+const imported = {
+  ...brand,
+  csv: z.string().min(1).max(131072),
+  accountIds: z.array(id).max(32).default([]),
+};
 const writableAccount = { ...brand, accountId: id, ...key };
 export const schemas = {
   list_brands: z.strictObject({}),
@@ -144,6 +149,8 @@ export const schemas = {
   pause_account: z.strictObject({ ...writableAccount, paused: z.boolean() }),
   pause_workspace: z.strictObject({ ...key, paused: z.boolean() }),
   disconnect_account: z.strictObject(writableAccount),
+  preview_import: z.strictObject(imported),
+  import_drafts: z.strictObject({ ...imported, ...key }),
   delete_draft: z.strictObject({ ...revision, ...key }),
   delete_media: z.strictObject({ ...brand, ...key, mediaId: id }),
   list_access: z.strictObject({}),
@@ -212,6 +219,8 @@ export const permissions = {
   pause_account: "admin",
   pause_workspace: "admin",
   disconnect_account: "admin",
+  preview_import: "admin",
+  import_drafts: "admin",
   delete_draft: "admin",
   delete_media: "admin",
   list_access: "admin",

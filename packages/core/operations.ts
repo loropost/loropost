@@ -96,6 +96,14 @@ const handlers: Handlers = {
   async list_media({ db, actor }, input) {
     return listMedia(db, actor, input);
   },
+  async preview_import(context, input) {
+    const { importDrafts } = await import("./import");
+    return importDrafts(context, input, false);
+  },
+  async import_drafts(context, input) {
+    const { importDrafts } = await import("./import");
+    return importDrafts(context, input, true);
+  },
   delete_draft(context, input) {
     return deleteDraft(context, input);
   },

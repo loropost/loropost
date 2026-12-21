@@ -929,3 +929,57 @@ details .secret {
     font-size: 14px;
   }
 }
+.batch-item,
+.batch-content,
+.batch-content details,
+.batch-content summary,
+.batch-item .check,
+.batch-item fieldset {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.batch-item fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.batch-item legend {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.batch-content {
+  width: 100%;
+}
+.batch-content details {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.batch-content .row {
+  display: inline-flex;
+  vertical-align: middle;
+  flex-wrap: wrap;
+  max-width: 92%;
+  gap: 7px;
+}
+.batch-content .choice-stack {
+  padding: 12px 0 0 16px;
+}
+.batch-content p {
+  white-space: pre-wrap;
+}
+.batch-actions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  z-index: 1;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.resource-id {
+  user-select: all;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  font-size: 12px;
+}

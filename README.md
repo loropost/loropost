@@ -23,6 +23,8 @@ Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the
 
 With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
 
+Use **Calendar → Schedule in bulk** to [import drafts from CSV](docs/import.md), review account-specific content and confirm a batch of up to 50 schedules. Importing a file never schedules it automatically.
+
 ## Develop
 
 For a host development server, install pnpm 11.25, FFmpeg and FFprobe. Stop the packaged web and worker first.

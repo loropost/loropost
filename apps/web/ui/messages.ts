@@ -755,5 +755,85 @@ export const messages = {
     "Setup expired. Start again with a new QR code.",
     "Ha caducado la configuración. Empieza de nuevo con otro código QR.",
   ],
+  mediaId: ["Media ID", "ID del archivo"],
+  importCsv: ["Import CSV", "Importar CSV"],
+  csvFile: ["CSV file", "Archivo CSV"],
+  csvIntro: [
+    "Import up to 50 drafts from a UTF-8 CSV file (128 KiB). Dates are suggestions for this window. Scheduling always needs a separate review and confirmation.",
+    "Importa hasta 50 borradores desde un CSV en UTF-8 (128 KiB). Las fechas se sugieren en esta ventana. Programar requiere otra revisión y confirmación.",
+  ],
+  csvHelp: [
+    "Use the template headers. Separate multiple IDs with a vertical bar. Copy media IDs from the library. Use a future date like 2030-07-14T16:30 with an optional time zone. Leave the date blank for an unscheduled draft.",
+    "Usa los encabezados de la plantilla. Separa los ID con una barra vertical. Copia los ID de los archivos de la biblioteca. Usa una fecha futura como 2030-07-14T16:30 con zona horaria opcional. Deja la fecha vacía para un borrador sin programar.",
+  ],
+  csvFallback: [
+    "Accounts for rows with an empty accountIds field",
+    "Cuentas para las filas sin accountIds",
+  ],
+  csvTemplate: ["Download template", "Descargar plantilla"],
+  csvCreate: ["Create drafts", "Crear borradores"],
+  csvImported: [
+    "Drafts created. Nothing has been scheduled.",
+    "Borradores creados. No se ha programado nada.",
+  ],
+  csvRow: ["Row", "Fila"],
+  csvReview: ["Review file", "Revisar archivo"],
+  csv_invalid: [
+    "Use valid UTF-8 and comma-separated columns. Check quotes and column counts.",
+    "Usa UTF-8 y columnas separadas por comas. Revisa las comillas y el número de columnas.",
+  ],
+  csv_header: [
+    "Use at least text or mediaIds. Check header spelling and remove duplicate or unknown columns.",
+    "Incluye text o mediaIds. Comprueba los nombres y elimina las columnas duplicadas o desconocidas.",
+  ],
+  csv_count: [
+    "The file must have 1–50 rows plus a header.",
+    "El archivo debe tener entre 1 y 50 filas más el encabezado.",
+  ],
+  csv_size: ["Choose a file up to 128 KiB.", "Elige un archivo de hasta 128 KiB."],
+  csv_boolean: [
+    "Use true, false or a blank value for madeForKids and synthetic.",
+    "Usa true, false o un valor vacío en madeForKids y synthetic.",
+  ],
+  csv_youtube: [
+    "Visibility and video disclosures in this template require a YouTube account.",
+    "La visibilidad y las declaraciones de vídeo en esta plantilla requieren una cuenta de YouTube.",
+  ],
+  csv_row: [
+    "Check ID format, text length and number of destinations or files.",
+    "Comprueba el formato de los ID, la longitud de los textos y la cantidad de destinos o archivos.",
+  ],
+  csv_errors: [
+    "Check the file and review all rows again.",
+    "Comprueba el archivo y vuelve a revisar todas las filas.",
+  ],
+  invalid_destination: [
+    "Choose at least one account belonging to this brand.",
+    "Selecciona al menos una cuenta de esta marca.",
+  ],
+  duplicate_destination: ["Remove duplicate accounts.", "Elimina las cuentas duplicadas."],
+  duplicate_media: ["Remove duplicate files.", "Elimina los archivos duplicados."],
+  batchHelp: [
+    "Select up to 50 drafts. Review all times and destinations before confirming.",
+    "Selecciona hasta 50 borradores. Revisa las horas y los destinos antes de confirmar.",
+  ],
+  batchClear: ["Clear selection", "Borrar selección"],
+  batchDetails: ["Review exact content", "Ver contenido completo"],
+  batchWarnings: [
+    "Save as a draft and fix before scheduling",
+    "Guarda como borrador y corrige antes de programar",
+  ],
+  batchReview: [
+    "Only these drafts will be scheduled. Review each account and local time.",
+    "Solo se programarán estos borradores. Revisa cada cuenta y la hora local.",
+  ],
+  body_too_large: [
+    "This request is too large. Try a smaller batch.",
+    "La solicitud es demasiado grande. Prueba con un lote más pequeño.",
+  ],
+  csvWaiting: [
+    "Choose a CSV file and check the destinations below.",
+    "Elige un archivo CSV y comprueba los destinos.",
+  ],
 } as const;
 export type Message = keyof typeof messages;

@@ -48,6 +48,11 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     await expect(page.locator(".metric.delivered strong")).toHaveText("10");
     await page.setViewportSize({ width: 1440, height: 1040 });
     await capture("overview");
+    await page.getByRole("button", { name: "Language" }).click();
+    await expect(page.getByRole("link", { name: /Calendario/ })).toBeVisible();
+    await capture("overview-es");
+    await page.getByRole("button", { name: "Idioma" }).click();
+    await expect(page.getByRole("link", { name: /Calendar/ })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await noOverflow();
     await capture("overview-mobile");
@@ -115,6 +120,48 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
       (await app.db.query("SELECT count(*)::int AS drafts FROM posts WHERE status='draft'")).rows[0]
         .drafts,
     ).toEqual(1);
+    await page.getByRole("button", { name: "Schedule in bulk" }).click();
+    await popup.getByRole("button", { name: "Import CSV" }).click();
+    const planned = new Date(Date.now() + 72 * 3600000).toISOString().slice(0, 16) + "Z";
+    const countScheduled = async () =>
+      (await app.db.query("SELECT count(*)::int AS scheduled FROM posts WHERE status='scheduled'"))
+        .rows[0].scheduled;
+    const before = await countScheduled();
+    await popup.locator("input[type=file]").setInputFiles({
+      name: "batch.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        `title,text,publishAt,timezone\nBeach,"An early start!",${planned},UTC\nBirds,"Island, water and birds",,`,
+      ),
+    });
+    await popup.getByRole("button", { name: "Review file" }).click();
+    await expect(popup.getByRole("alert")).toBeVisible();
+    await popup.getByRole("checkbox").first().check();
+    await popup.getByRole("button", { name: "Review file" }).click();
+    await expect(popup.getByRole("button", { name: "Create drafts (2)" })).toBeEnabled();
+    await popup.locator("details").last().locator("summary").click();
+    await expect(popup.getByText("Island, water and birds")).toBeVisible();
+    await capture("csv-review");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await popup.evaluate((dialog) => dialog.scrollTo(0, 0));
+    expect(await popup.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBeTruthy();
+    await capture("csv-mobile");
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await popup.getByRole("button", { name: "Create drafts (2)" }).click();
+    await expect(popup.getByText(/Nothing has been scheduled/)).toBeVisible();
+    await expect(popup.getByRole("checkbox")).toHaveCount(3);
+    await expect(popup.getByRole("checkbox", { checked: true })).toHaveCount(1);
+    expect(await countScheduled()).toBe(before);
+    await popup.getByRole("button", { name: "Review (1)" }).click();
+    await expect(popup.getByText("Beach")).toBeVisible();
+    await expect(popup.getByText("Birds")).toHaveCount(0);
+    await popup.getByRole("button", { name: "Confirm (1)" }).click();
+    await expect(popup).toHaveCount(0);
+    expect(await countScheduled()).toBe(before + 1);
+    const scheduled = await app.db.query(
+      "SELECT scheduled_at FROM posts p JOIN post_revisions r ON p.id=r.post_id AND p.revision=r.revision WHERE r.content->>'title'='Beach'",
+    );
+    expect(scheduled.rows[0].scheduled_at.toISOString()).toBe(new Date(planned).toISOString());
     await page.getByRole("button", { name: "Switch brand" }).click();
     await page.getByRole("button", { name: "New brand" }).click();
     await page.getByPlaceholder("Senda Studio").fill("Empty Studio");
