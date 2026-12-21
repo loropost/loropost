@@ -58,6 +58,10 @@ pnpm test:browser
 
 The integration suite, load test and browser scenarios each create and dispose of an isolated database against the local demo services. Browser tests require Chrome on macOS or Playwright Chromium elsewhere. Run `pnpm test:images` to repeat them against the locally built containers. See [acceptance criteria](docs/acceptance.md), [implementation status](docs/ESTADO.md) and [security policy](SECURITY.md).
 
+## Contributing
+
+See the [contribution guide](CONTRIBUTING.md), [brand guidelines](TRADEMARK.md) and [third-party notices](THIRD_PARTY.md). Check [operator responsibilities](docs/operator-policies.md) before enabling real authorizations.
+
 ## License
 
 The platform is licensed under [AGPL-3.0-only](LICENSE). The standalone [JavaScript client](clients/sdk) uses [Apache-2.0](clients/sdk/LICENSE). The LoroPost name does not imply endorsement of third-party installations.

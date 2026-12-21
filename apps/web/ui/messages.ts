@@ -382,8 +382,8 @@ export const messages = {
   expires: ["Expires", "Caduca"],
   revoke: ["Revoke", "Revocar"],
   revokeConfirm: [
-    "Revoke this key and prevent its pending approvals from being sent?",
-    "¿Revocar esta clave e impedir sus envíos pendientes?",
+    "Revoke this key and stop pending local deliveries that it approved? Check remote schedules separately.",
+    "¿Revocar esta clave y detener los envíos locales pendientes que aprobó? Comprueba por separado las programaciones externas.",
   ],
   copyOnce: [
     "Save this key now. You will not be able to see it again.",
@@ -407,7 +407,7 @@ export const messages = {
   endpoint: ["Endpoint", "Dirección"],
   days: ["days", "días"],
   noKeys: ["No active keys", "No hay claves activas"],
-  noActivity: ["No events yet", "Todavía no hay eventos"],
+  noActivity: ["No events yet.", "Aún no hay actividad."],
   lastSync: ["Last synced", "Última sincronización"],
   sync: ["Sync", "Sincronizar"],
   syncQueued: ["Sync queued", "Sincronización en cola"],
@@ -900,5 +900,23 @@ export const messages = {
     "Al confirmar la subida, certificas que tu vídeo cumple las condiciones y las normas de la comunidad de YouTube. Respeta los derechos de autor y la privacidad de otras personas.",
   ],
   youtubeGuidelines: ["YouTube Community Guidelines", "Normas de la comunidad de YouTube"],
+  licenses: ["Third-party notices", "Licencias de terceros"],
+  sessionCurrent: ["This session", "Esta sesión"],
+  otherSessions: ["Browser sessions", "Sesiones del navegador"],
+  sessionEnded: ["Session signed out", "Sesión cerrada"],
+  sessionEndConfirm: [
+    "Sign out this browser session? The owner will need to sign in again on that device.",
+    "¿Cerrar esta sesión del navegador? Tendrás que volver a iniciar sesión en ese dispositivo.",
+  ],
+  sessionStart: ["Signed in", "Inicio de sesión"],
+  grantExpired: ["Expired", "Caducada"],
+  pendingApprovals: ["Pending approved posts", "Publicaciones aprobadas pendientes"],
+  accessScopeAll: ["All accounts in this brand", "Todas las cuentas de esta marca"],
+  activeGrants: ["Active keys and pending approvals", "Claves activas y aprobaciones pendientes"],
+  sessionNote: [
+    "Ending a session stops browser access. Existing approvals and machine keys stay active.",
+    "Al cerrar una sesión se interrumpe el acceso desde ese navegador. Las aprobaciones y las claves de API o MCP siguen activas.",
+  ],
+  revokedAccess: ["Access revoked", "Acceso revocado"],
 } as const;
 export type Message = keyof typeof messages;

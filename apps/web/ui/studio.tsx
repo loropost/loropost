@@ -347,6 +347,10 @@ function Dashboard({
               {t("source")}
               <ArrowUpRight size={14} />
             </a>
+            <a href="/licenses.txt" target="_blank" rel="noreferrer">
+              {t("licenses")}
+              <ArrowUpRight size={14} />
+            </a>
             <div className="profile">
               <span className="user-avatar">{email.slice(0, 1).toUpperCase()}</span>
               <div>

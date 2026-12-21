@@ -140,6 +140,9 @@ export function SignIn({
           <a href={source} rel="noreferrer" target="_blank">
             {t("source")} ↗
           </a>
+          <a href="/licenses.txt" rel="noreferrer" target="_blank">
+            {t("licenses")} ↗
+          </a>
           <span>AGPL-3.0</span>
         </footer>
       </div>
