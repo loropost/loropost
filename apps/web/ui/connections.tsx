@@ -28,6 +28,10 @@ import "./connections.css";
 const ProviderGuides = dynamic(() => import("./guides").then((module) => module.ProviderGuides), {
   loading: () => <Spinner />,
 });
+const InstagramSetup = dynamic(
+  () => import("./guides/instagram").then((module) => module.InstagramSetup),
+  { loading: () => <Spinner /> },
+);
 type PolicyReview = {
   policy: OperatorPolicy;
   brandId: string;
@@ -109,10 +113,12 @@ function TikTokSetup({
   );
 }
 export function Connections() {
-  const { brand, accounts, t, notify, liveNetworks, refresh, language, providerGuides } = useStudio();
+  const { brand, accounts, t, notify, liveNetworks, refresh, language, providerGuides, brands } =
+    useStudio();
   const [adding, setAdding] = useState<Network>();
   const [review, setReview] = useState<PolicyReview>();
   const [tiktokSetup, setTikTokSetup] = useState<{ target: string; source: string }>();
+  const [instagramTarget, setInstagramTarget] = useState<string>();
   const [selection, setSelection] = useState<Selection>();
   const [selectionError, setSelectionError] = useState("");
   const [error, setError] = useState("");
@@ -157,7 +163,7 @@ export function Connections() {
         {([item.publishPermission, item.analyticsPermission].includes("unverified") ||
           item.analyticsPermission === "missing") && <small>{t("permissionHint")}</small>}
         {[item.publishPermission, item.analyticsPermission].includes("missing") && (
-          <button className="text-btn" disabled={busy} onClick={() => connect(account.network)}>
+          <button className="text-btn" disabled={busy} onClick={() => reconnect(account.network)}>
             {t("reviewLinked")}
           </button>
         )}
@@ -255,6 +261,7 @@ export function Connections() {
     run(async () => {
       setReview(undefined);
       setTikTokSetup(undefined);
+      setInstagramTarget(undefined);
       setError("");
       try {
         const { url } = await send<{ url: string }>("/api/connect/start", {
@@ -279,6 +286,10 @@ export function Connections() {
       return;
     }
     const target = liveBrandId ?? brandId;
+    if (providerGuides && network === "instagram") {
+      setInstagramTarget(target);
+      return;
+    }
     if (
       providerGuides &&
       network === "tiktok" &&
@@ -290,6 +301,10 @@ export function Connections() {
     }
     await start(network, target);
   }
+  // Renewing an existing grant never requires a profile conversion.
+  const reconnect = (network: Network) =>
+    network === "instagram" && !brand.simulated ? start(network, brandId) : connect(network);
+  const instagramBrand = brands.find((item) => item.id === instagramTarget && !item.simulated);
   const cards = (
     <div className="connection-grid">
       {networks.map((network) => {
@@ -403,7 +418,7 @@ export function Connections() {
                         </>
                       ) : (
                         !brand.simulated && (
-                          <button className="secondary" onClick={() => connect(item.network)}>
+                          <button className="secondary" onClick={() => reconnect(item.network)}>
                             {t("reconnect")}
                           </button>
                         )
@@ -501,6 +516,15 @@ export function Connections() {
           review={review}
           busy={busy}
           close={() => setReview(undefined)}
+        />
+      )}
+      {providerGuides && instagramBrand && (
+        <InstagramSetup
+          key={instagramBrand.id}
+          brandName={instagramBrand.name}
+          busy={busy}
+          close={() => setInstagramTarget(undefined)}
+          proceed={() => void start("instagram", instagramBrand.id)}
         />
       )}
       {providerGuides && tiktokSetup?.source === brandId && (

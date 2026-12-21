@@ -23,6 +23,8 @@ export type GuideContent = {
   troubleLink?: ActionLink;
 };
 
+export const instagramInvites = "https://www.instagram.com/accounts/manage_access/";
+
 export function guideContent(
   network: Network,
   language: Language,
@@ -33,7 +35,7 @@ export function guideContent(
   const meta = { label: "Meta for Developers", href: "https://developers.facebook.com/apps/" };
   const testerInvites = {
     label: text("Open Instagram tester invites", "Abrir invitaciones de Instagram"),
-    href: "https://www.instagram.com/accounts/manage_access/",
+    href: instagramInvites,
   };
   switch (network) {
     case "instagram":
@@ -46,8 +48,8 @@ export function guideContent(
           ),
           account: text("An Instagram professional profile", "Un perfil profesional de Instagram"),
           accountHint: text(
-            "Switch to a professional account in Instagram if your profile is personal. A linked Facebook Page is optional for this login.",
-            "Si tu perfil es personal, cámbialo a profesional en Instagram. Para este método de acceso, vincular una página de Facebook es opcional.",
+            "Use a Business or Creator profile. You can switch in Instagram before connecting. A Facebook Page is optional.",
+            "Usa una cuenta de empresa o creador. Puedes hacer el cambio en Instagram antes de conectar. La página de Facebook es opcional.",
           ),
           access: text(
             "Access to Meta for Developers, the business portfolio that will manage the app and the Instagram account you’ll use for testing.",
@@ -112,8 +114,8 @@ export function guideContent(
             "Busca el ID y el secreto de Meta en Configuración de la aplicación → Básica. Copia el ID de configuración de Facebook Login for Business → Configuraciones. El antiguo Instagram Login usa credenciales propias y deja INSTAGRAM_CONFIG_ID vacío.",
           ),
           authorize: text(
-            "After accepting the invitation, choose Connect here, then Continue with Instagram. If asked, select the portfolio that owns the profile. Share only that account and check the @username and brand before confirming in LoroPost.",
-            "Tras aceptar la invitación, pulsa Conectar aquí y elige Continuar con Instagram. Si Meta lo pide, elige el portfolio del perfil. Comparte solo esa cuenta y comprueba el @usuario y la marca antes de confirmar en LoroPost.",
+            "Choose Connect and select your account type. For a test app, accept the invitation first. In Meta, choose Continue with Instagram. If asked, select the portfolio that owns the profile. Share only that account and check the @username and brand before confirming in LoroPost.",
+            "Pulsa Conectar y elige el tipo de cuenta. Si la aplicación está en pruebas, acepta antes la invitación. En Meta, elige Continuar con Instagram. Si Meta lo pide, elige el portfolio del perfil. Comparte solo esa cuenta y comprueba el @usuario y la marca antes de confirmar en LoroPost.",
           ),
           trouble: text(
             "No notification? Sign in as the invited profile and check Tester invites under Apps and websites. If the invite is already accepted, check the portfolio and configuration ID. Reconnect before the 60-day authorization expires.",
@@ -129,8 +131,8 @@ export function guideContent(
         ),
         account: text("An Instagram professional profile", "Un perfil profesional de Instagram"),
         accountHint: text(
-          "Switch to a professional account in Instagram if your profile is personal. A linked Facebook Page is optional for this login.",
-          "Si tu perfil es personal, cámbialo a profesional en Instagram. Para este método de acceso, vincular una página de Facebook es opcional.",
+          "Use a Business or Creator profile. You can switch in Instagram before connecting. A Facebook Page is optional.",
+          "Usa una cuenta de empresa o creador. Puedes hacer el cambio en Instagram antes de conectar. La página de Facebook es opcional.",
         ),
         access: text(
           "Access to Meta for Developers and the Instagram account you’ll use for testing.",

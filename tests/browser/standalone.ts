@@ -15,6 +15,7 @@ export async function standalone(
     mode?: "self-hosted" | "cloud";
     localYouTube?: boolean;
     localTikTok?: boolean;
+    localInstagram?: boolean;
     publicYouTubePolicies?: boolean;
     publicTikTokInboxPolicy?: boolean;
     publicInstagramPolicy?: boolean;
@@ -34,17 +35,28 @@ export async function standalone(
       : {};
   // Disposable credentials let the browser test exercise the local OAuth start
   // endpoint. The browser never follows the provider URL or receives a grant.
-  const providers = options.localYouTube
-    ? {
-        LIVE_PROVIDERS: options.localTikTok ? "youtube,tiktok" : "youtube",
-        ...(options.localTikTok
-          ? { TIKTOK_CLIENT_ID: "local-tiktok", TIKTOK_CLIENT_SECRET: secret() }
-          : {}),
-        YOUTUBE_CLIENT_ID: "local-only.example.invalid",
-        YOUTUBE_CLIENT_SECRET: secret(),
-        DISABLE_DELIVERIES: "true",
-      }
-    : { LIVE_PROVIDERS: "" };
+  const live = [
+    options.localYouTube && "youtube",
+    options.localTikTok && "tiktok",
+    options.localInstagram && "instagram",
+  ].filter(Boolean);
+  const providers = {
+    LIVE_PROVIDERS: live.join(","),
+    ...(live.length ? { DISABLE_DELIVERIES: "true" } : {}),
+    ...(options.localYouTube
+      ? { YOUTUBE_CLIENT_ID: "local-only.example.invalid", YOUTUBE_CLIENT_SECRET: secret() }
+      : {}),
+    ...(options.localTikTok
+      ? { TIKTOK_CLIENT_ID: "local-tiktok", TIKTOK_CLIENT_SECRET: secret() }
+      : {}),
+    ...(options.localInstagram
+      ? {
+          INSTAGRAM_CLIENT_ID: "12345678",
+          INSTAGRAM_CLIENT_SECRET: secret(),
+          INSTAGRAM_CONFIG_ID: "87654321",
+        }
+      : {}),
+  };
   const publicPolicies = {
     PUBLIC_YOUTUBE_OPERATOR: options.publicYouTubePolicies ? "Studio & Team" : "",
     PUBLIC_YOUTUBE_CONTACT: options.publicYouTubePolicies ? "contact@example.invalid" : "",

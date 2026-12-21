@@ -6,6 +6,7 @@ import { root, secret, standalone } from "./standalone";
 
 const guides = "/api/connect/guides";
 const instagramInvites = "https://www.instagram.com/accounts/manage_access/";
+const instagramSwitch = "https://www.instagram.com/accounts/convert_to_professional_account/";
 const origin = { Origin: root };
 const networkNames = ["Instagram", "Facebook", "YouTube", "TikTok"];
 async function begin(page: Page, code: string, simulated: boolean, withPolicy = false) {
@@ -77,7 +78,16 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
       await tile.getByRole("button", { name: "Start guide · " + name }).click();
       await expect(dialog).toHaveAccessibleName("Setup guide for " + name);
       await expect(dialog).toContainText("Step 1 of 5");
-      if (name === "Instagram") await capture(page, "guide-start");
+      if (name === "Instagram") {
+        await capture(page, "guide-start");
+        await dialog.getByText("How to switch to a professional account").click();
+        await expect(dialog.getByRole("link", { name: "Open Instagram setup" })).toHaveAttribute(
+          "href",
+          instagramSwitch,
+        );
+        await expect(dialog.getByText("I’ve switched · Connect")).toHaveCount(0);
+        await dialog.getByText("How to switch to a professional account").click();
+      }
       await dialog.getByRole("button", { name: "Create the app" }).click();
       await expect(dialog.getByRole("link", { name: "Open console" })).toHaveAttribute(
         "target",
@@ -359,7 +369,11 @@ test("an existing session reviews changed policies without logging out and can a
 test("Cloud ignores client overrides, has no server guides and keeps the normal connections page", async ({
   page,
 }) => {
-  const app = await standalone(false, false, { mode: "cloud", localYouTube: true });
+  const app = await standalone(false, false, {
+    mode: "cloud",
+    localYouTube: true,
+    localInstagram: true,
+  });
   try {
     const path = guides + "?mode=self-hosted";
     expect((await page.request.post(path, { headers: origin, data: {} })).status()).toBe(404);
@@ -387,7 +401,7 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
         .getByRole("button", { name: "Connect" }),
     ).toBeEnabled();
     await expect(
-      page.locator(".connection").filter({ hasText: "Instagram" }).getByRole("button"),
+      page.locator(".connection").filter({ hasText: "Facebook" }).getByRole("button"),
     ).toBeDisabled();
     await page.getByRole("switch", { name: "Dark mode" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -401,6 +415,13 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
       expect(await result.text()).not.toContain("LIVE_PROVIDERS");
     }
     expect((await app.db.query("SELECT 1 FROM provider_guide_progress")).rowCount).toBe(0);
+    await page.route("**/api/connect/start", (route) =>
+      route.fulfill({ json: { url: root + "/?return=cloud#connections" } }),
+    );
+    await page.locator(".connection").filter({ hasText: "Instagram" }).getByRole("button").click();
+    await page.waitForURL("**/?return=cloud#connections");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(requests).toBe(0);
   } finally {
     await app.close();
   }
@@ -546,6 +567,138 @@ test("profile previews distinguish channels and group private thumbnails by plat
     expect((await page.request.get(url.href)).status()).toBe(404);
     expect(failures).toEqual([]);
   } finally {
+    await app.close();
+  }
+});
+
+test("Instagram helps personal profiles switch, preserves the brand and waits for explicit sign-in", async ({
+  page,
+  context,
+}) => {
+  const app = await standalone(false, false, { localInstagram: true });
+  const failures: string[] = [];
+  page.on("pageerror", (error) => failures.push(error.name));
+  try {
+    await begin(page, app.setupCode, false);
+    const { id, workspace_id } = (await app.db.query("SELECT id,workspace_id FROM brands")).rows[0];
+    const starts: unknown[] = [];
+    await page.route("**/api/connect/start", async (route) => {
+      starts.push(route.request().postDataJSON());
+      const response = await route.fetch({ maxRedirects: 0 });
+      expect(response.status()).toBe(200);
+      const url = new URL((await response.json()).url);
+      expect(url.origin + url.pathname).toBe("https://www.facebook.com/dialog/oauth");
+      expect(url.searchParams.get("config_id")).toBe("87654321");
+      expect(url.searchParams.get("redirect_uri")).toBe(root + "/api/connect/callback/instagram");
+      await route.fulfill({ json: { url: root + "/?return=" + starts.length + "#connections" } });
+    });
+    // The local HTTP fixture cannot pass the guide’s public HTTPS check.
+    await page.route("**/api/connect/guides", async (route) => {
+      const response = await route.fetch();
+      const report = await response.json();
+      if (report.items) {
+        report.https = true;
+        report.items.find((item: { network: string }) => item.network === "instagram").canAuthorize =
+          true;
+      }
+      await route.fulfill({ json: report });
+    });
+    await context.route(instagramSwitch, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<p>Instagram fixture</p>" }),
+    );
+    await page.reload();
+    const modal = page.getByRole("dialog", { name: "Connect Instagram", exact: true });
+    const connect = page.getByRole("button", { name: "Connect · Instagram", exact: true });
+    await connect.click();
+    await expect(modal).toContainText("Palm Atlas");
+    await expect(modal).toContainText("Professional dashboard");
+    await modal.getByRole("button", { name: /^Personal/ }).click();
+    await expect(modal).toContainText("pending follow requests");
+    await expect(
+      modal.getByRole("heading", { name: "Switch to a professional account" }),
+    ).toBeFocused();
+    const link = modal.getByRole("link", { name: "Open Instagram setup" });
+    await expect(link).toHaveAttribute("href", instagramSwitch);
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    const opened = context.waitForEvent("page");
+    await link.click();
+    const external = await opened;
+    await expect(external.getByText("Instagram fixture")).toBeVisible();
+    await external.close();
+    await expect(modal.getByRole("button", { name: "Browser" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await modal.getByRole("button", { name: "Back" }).click();
+    await modal.getByText("Using a test app?").click();
+    await expect(modal.getByRole("link", { name: "Check Instagram invites" })).toHaveAttribute(
+      "href",
+      instagramInvites,
+    );
+    await page.keyboard.press("Escape");
+    await expect(modal).toHaveCount(0);
+    expect(starts).toEqual([]);
+    await page
+      .getByRole("article", { name: "Instagram" })
+      .getByRole("button", { name: "Review guide" })
+      .click();
+    const tour = page.getByRole("dialog", { name: "Setup guide for Instagram" });
+    await tour.getByRole("button", { name: "Connect Instagram" }).click();
+    await expect(modal).toContainText("Palm Atlas");
+    await page.keyboard.press("Escape");
+    await expect(tour).toBeVisible();
+    expect(starts).toHaveLength(0);
+    await tour.getByRole("button", { name: "Connect Instagram" }).click();
+    await modal.getByRole("button", { name: /^Professional/ }).click();
+    await page.waitForURL("**/?return=1#connections");
+    expect(starts).toEqual([{ brandId: id, network: "instagram" }]);
+    await app.db.query(
+      `WITH added AS (
+        INSERT INTO oauth_grants(workspace_id,brand_id,provider,identity,credentials,scopes)
+        VALUES($1,$2,'instagram','existing','fixture','{}') RETURNING id)
+        INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at,last_synced_at,next_sync_at)
+        SELECT $1,$2,id,'instagram','existing','Palm Atlas',now(),now(),now()+interval '1 day' FROM added`,
+      [workspace_id, id],
+    );
+    await page.reload();
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    const add = page.getByRole("button", { name: "Añadir cuenta · Instagram" });
+    const dialog = page.getByRole("dialog", { name: "Conectar Instagram", exact: true });
+    await add.click();
+    await expect(dialog.getByRole("button", { name: /^Personal/ })).toBeVisible();
+    await capture(page, "ig-assistant");
+    await dialog.getByRole("button", { name: /^Personal/ }).click();
+    await expect(dialog).toContainText("pasará a ser público");
+    await capture(page, "ig-switch");
+    await page.keyboard.press("Escape");
+    await page.getByRole("switch", { name: "Modo oscuro" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await add.click();
+    await dialog.getByRole("button", { name: /^Personal/ }).click();
+    await expect(dialog.getByRole("button", { name: "App móvil" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(dialog).toContainText("Tipo de cuenta y herramientas");
+    await capture(page, "ig-switch-mobile");
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 640 });
+      for (const device of ["Navegador", "App móvil"]) {
+        await dialog.getByRole("button", { name: device }).click();
+        expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+    }
+    await dialog.getByText("¿No encuentras la opción?").click();
+    await expect(dialog).toContainText("Editar perfil");
+    expect(starts).toHaveLength(1);
+    await dialog.getByRole("button", { name: "Ya es profesional · Conectar" }).click();
+    await page.waitForURL("**/?return=2#connections");
+    expect(starts).toEqual(Array(2).fill({ brandId: id, network: "instagram" }));
+    expect((await app.db.query("SELECT 1 FROM social_accounts WHERE state='active'")).rowCount).toBe(1);
+    expect(failures).toEqual([]);
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    await context.unrouteAll({ behavior: "wait" });
     await app.close();
   }
 });

@@ -16,6 +16,7 @@ import type { NetworkSetup, SetupReport } from "../../server/provider-setup";
 import { networkLabels, useStudio } from "../common";
 import { BrandForm } from "../auth";
 import { CheckRow, CopyField, Outbound, ReviewButton, useText } from "./controls";
+import { InstagramInstructions } from "./instagram";
 import type { GuideContent } from "./networks";
 
 type Props = { report: SetupReport; item: NetworkSetup; content: GuideContent };
@@ -37,6 +38,14 @@ export function IntroStep({ report, item, content }: Props) {
           <div>
             <h4>{content.account}</h4>
             <p>{content.accountHint}</p>
+            {media && (
+              <details className="ig-preview">
+                <summary>
+                  {text("How to switch to a professional account", "Cómo cambiar a cuenta profesional")}
+                </summary>
+                <InstagramInstructions />
+              </details>
+            )}
           </div>
         </article>
         <article>

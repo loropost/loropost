@@ -14,7 +14,7 @@ On a self-hosted installation, sign in to the dashboard as the installation owne
 2. Open the linked provider console. Create or choose the app and add the products and test accounts indicated.
 3. Copy the redirect URI exactly, including the scheme and path. Register any required callbacks and check the scopes. The values come from the same functions used to start authorization. The guide reflects YouTube native scheduling and TikTok inbox or Direct Post mode.
 4. Choose Railway, Docker Compose or another host. Copy the **names** of the variables. Enter their values directly on the host. Review the existing `LIVE_PROVIDERS` list on both services before enabling another provider. For the first live pilot, pause local sends and check the queue. The pause also affects simulated deliveries.
-5. Redeploy, check the status and choose or create a live brand. **Connect** starts sign-in at the provider. Confirm the exact channel or Page on return. A simulated brand and its posts stay separate.
+5. Redeploy, check the status and choose or create a live brand. **Connect** prepares the account and opens provider sign-in after confirmation. Confirm the exact channel or Page on return. A simulated brand and its posts stay separate.
 
 The checks inspect local configuration, policy acceptance, active grants and recent worker reports. They cannot verify that DNS, provider-side redirects or secrets work, guarantee app review, or prove that a particular format can be published. Opening a guide makes no provider request. It cannot change credentials, enable a network, resume deliveries or publish content.
 
@@ -43,6 +43,14 @@ The server retrieves eligible thumbnails without forwarding provider credentials
 | `tiktok` · `/api/connect/callback/tiktok` | Login Kit and Content Posting API, video transfer by file, inbox status and opt-in Direct Post with creator constraints. | Mocked creator info and status. Access to TikTok for Business Accounts API is a separate application and is not included. No verified public posting. |
 
 ## Meta
+
+### Switching a personal Instagram profile
+
+On a self-hosted dashboard, **Connections → Instagram → Connect** or **Add account** asks which profile you have. If your Instagram profile already has a professional dashboard, choose **Professional** to sign in directly. A reconnect skips this question. You can also preview the instructions in step 1 of the setup guide before configuring the server.
+
+For a personal account, choose **Personal** and select **Browser** or **Mobile app**. Check the @username first. Switching a private profile makes it public and accepts pending follow requests. Review them before confirming anything. The browser shortcut opens [Instagram’s setup](https://www.instagram.com/accounts/convert_to_professional_account/) in a separate tab. On mobile, open your Instagram profile menu and find **Account type and tools**. Choose **Switch to professional account**, select a category and either Creator or Business. A Facebook Page is optional. See [Instagram’s instructions](https://help.instagram.com/502981923235522/).
+
+Only Instagram can perform the switch. [Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/migration-guide) does not offer it during authorization. Return to LoroPost once the professional dashboard appears. For an app in testing, check the separate tester invitation for the new profile. Choose **I’ve switched · Connect** to begin authorization, then verify the account and destination brand. The assistant does not collect credentials, detect the switch or authorize accounts automatically.
 
 ### Instagram with Unified Login
 

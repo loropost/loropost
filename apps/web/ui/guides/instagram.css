@@ -1,0 +1,184 @@
+.ig-assistant .modal-body,
+.ig-instructions,
+.ig-instructions ol,
+.ig-choices {
+  display: grid;
+  gap: 16px;
+}
+.ig-heading,
+.ig-assistant footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.ig-heading small {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ig-assistant h3 {
+  font-size: 19px;
+  outline: none;
+}
+.ig-assistant p,
+.ig-instructions p {
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ig-choices {
+  gap: 10px;
+}
+.ig-choices button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  text-align: left;
+  border: 1px solid var(--control-line);
+  border-radius: 15px;
+  padding: 16px;
+  gap: 12px;
+  box-shadow: var(--shadow);
+}
+.ig-choices button:hover,
+.ig-choices button:focus-visible {
+  border-color: var(--selected-line);
+  background: var(--selected-bg);
+}
+.ig-choices button > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: var(--green);
+  background: var(--mint);
+}
+.ig-choices button:last-child > span:first-child {
+  color: var(--violet);
+  background: var(--violet-bg);
+}
+.ig-choices strong {
+  font-size: 15px;
+}
+.ig-choices small {
+  display: block;
+  font-size: 13px;
+}
+.ig-choices button > svg {
+  color: var(--muted);
+}
+.ig-instructions .notice {
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.ig-instructions svg {
+  flex: none;
+}
+.ig-instructions .segmented button {
+  flex: 1;
+  min-height: 36px;
+}
+.ig-instructions ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ig-instructions li {
+  position: relative;
+  padding-left: 36px;
+  counter-increment: instruction;
+}
+.ig-instructions li::before {
+  content: counter(instruction);
+  position: absolute;
+  inset: -1px auto auto 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--green);
+  background: var(--mint);
+  width: 25px;
+  height: 25px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ig-instructions a,
+.ig-testing a,
+.ig-preview,
+.ig-preview .ig-instructions {
+  margin-top: 10px;
+}
+.ig-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ig-types span {
+  background: var(--soft);
+  padding: 9px 13px;
+  border-radius: 10px;
+}
+.ig-types b {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+}
+.ig-testing {
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.ig-assistant footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 14px 24px;
+  justify-content: space-between;
+}
+.ig-assistant button,
+.ig-assistant summary {
+  overflow-wrap: anywhere;
+}
+.ig-assistant :is(a, button, summary) {
+  scroll-margin-block: 96px;
+}
+@media (max-width: 520px) {
+  .ig-assistant footer {
+    padding: 12px;
+    gap: 6px;
+  }
+  .ig-assistant footer .quiet {
+    flex-shrink: 0;
+  }
+  .ig-assistant footer .primary {
+    padding-inline: 8px;
+  }
+  .ig-assistant footer svg {
+    flex: none;
+  }
+  .ig-choices button {
+    padding: 13px 10px;
+    gap: 9px;
+  }
+  .ig-instructions .segmented button {
+    padding-inline: 5px;
+  }
+  .ig-instructions .secondary {
+    padding-inline: 10px;
+  }
+  .ig-types {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-height: 500px) {
+  .ig-assistant .modal-head,
+  .ig-assistant footer {
+    position: static;
+  }
+}
