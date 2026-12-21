@@ -226,7 +226,10 @@ test("disconnect removes an account from destinations and preserves existing dra
     await page.locator(".post-row").filter({ hasText: "Morning swim" }).click();
     await dialog.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(dialog.getByPlaceholder("Give your post a title")).toHaveValue("Morning swim");
+    await expect(dialog.getByRole("button", { name: /Customize · Disconnected/ })).toHaveCount(0);
     await dialog.getByRole("button", { name: /Disconnected/ }).click();
+    await expect(dialog.locator(".destination-toggle")).toHaveCount(0);
+    await expect(dialog.getByPlaceholder("Give your post a title")).toHaveValue("Morning swim");
     await expect(dialog.locator(".variant")).toHaveCount(0);
   } finally {
     await app.close();

@@ -1,0 +1,664 @@
+/* The frame never scrolls. A long destination list must not resize the editor. */
+dialog.post-composer[open] {
+  --gutter: clamp(18px, 2.4vw, 28px);
+  display: flex;
+  flex-direction: column;
+  width: min(1030px, 96vw);
+  max-width: 96vw;
+  height: min(696px, 94dvh);
+  max-height: 94dvh;
+  overflow: hidden;
+}
+.post-composer .modal-head {
+  position: static;
+  flex: none;
+  gap: 24px;
+  padding: 17px var(--gutter);
+}
+.composer-heading,
+.composer-steps,
+.composer-steps span,
+.composer-line,
+.composer-buttons,
+.destination-total,
+.saved-draft,
+.destination-entry,
+.destination-toggle,
+.destination-edit,
+.drop-copy,
+.variant-files .cover {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.composer-heading {
+  flex: 1;
+  gap: 13px;
+}
+.composer-heading small {
+  margin-top: 2px;
+  font-size: 13px;
+}
+.composer-symbol,
+.composer-steps i,
+.destination-check {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.composer-symbol {
+  width: 43px;
+  height: 43px;
+  background: var(--mint);
+  color: var(--green);
+  border-radius: 14px;
+}
+.composer-steps {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 580;
+}
+.composer-steps span {
+  gap: 7px;
+}
+.composer-steps span + span::before {
+  content: "";
+  background: var(--field-line);
+  width: 34px;
+  height: 1px;
+  margin-right: 3px;
+}
+.composer-steps i {
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  background: var(--soft);
+  font-size: 12px;
+  font-style: normal;
+}
+.composer-steps [aria-current] {
+  color: var(--green);
+  font-weight: 680;
+}
+.composer-steps [aria-current] i {
+  background: var(--green);
+  color: var(--on-green);
+}
+.composer-controls {
+  min-inline-size: 0;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.composer-frame {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.composer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.52fr) minmax(337px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  outline: 0;
+}
+.composer-paper,
+.composer-destinations,
+.composer-timing,
+.composer-picker {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px var(--gutter);
+  scrollbar-width: thin;
+}
+.composer-body.picking {
+  grid-template-columns: 100%;
+}
+.composer-stack:not([hidden]),
+.composer-destinations,
+.composer-paper,
+.variant-head,
+.creator-fields,
+.variant-files,
+.preview,
+.preview-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.composer-stack > *,
+.composer-paper > *,
+.composer-destinations > *,
+.creator-fields > *,
+.youtube-fields .field {
+  flex: none;
+}
+.composer-line {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.composer-line small {
+  font-variant-numeric: tabular-nums;
+  font-weight: 470;
+}
+.composer-field {
+  gap: 7px;
+}
+.shared-content h3 svg,
+.saved-draft {
+  color: var(--green);
+}
+.composer-field textarea {
+  min-height: 108px;
+}
+.variant-files,
+.creator-fields {
+  gap: 10px;
+}
+.media-drop {
+  border: 1px dashed var(--highlight-line);
+  border-radius: 14px;
+  background: var(--well);
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  padding: 18px 12px;
+}
+.media-drop.dragging {
+  border-color: var(--green);
+  background: var(--selected-bg);
+  box-shadow: inset 0 0 0 2px var(--selected-line);
+}
+.media-drop > .row {
+  justify-content: center;
+}
+.drop-copy {
+  gap: 12px;
+  font-size: 13px;
+}
+.drop-copy small {
+  display: block;
+  margin-top: 1px;
+}
+.drop-copy svg {
+  color: var(--green);
+}
+.media-order:not(:empty),
+.youtube-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(99px, 100%), 1fr));
+  gap: 10px;
+}
+.media-order:empty {
+  display: none;
+}
+.media-order > div {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.media-order .thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1.35;
+  border-radius: 0;
+}
+.media-order > div > div {
+  display: flex;
+}
+.media-order button {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  flex: 1;
+}
+.media-order button:hover:not(:disabled) {
+  background: var(--soft);
+}
+.media-order button:focus-visible {
+  outline-offset: -3px;
+}
+.variant-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+.variant-head .row {
+  gap: 13px;
+}
+.variant-head p,
+.creator-fields p,
+.composer-timing p {
+  font-size: 13px;
+}
+.youtube-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+.youtube-fields .field:last-child {
+  grid-column: 1/-1;
+}
+.variant-files .composer-line {
+  flex-wrap: wrap;
+}
+.variant-files .cover {
+  gap: 4px;
+}
+.composer-destinations,
+.composer-timing {
+  background: var(--well);
+  border-left: 1px solid var(--line);
+  padding-inline: clamp(16px, 2vw, 24px);
+}
+.destination-count {
+  padding: 3px 10px;
+  border-radius: 20px;
+  background: var(--mint);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.destination-list {
+  display: grid;
+  gap: 9px;
+}
+.destination-entry {
+  border: 1px solid var(--line);
+  gap: 0;
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+.destination-entry:hover {
+  border-color: var(--highlight-line);
+}
+.destination-entry.selected {
+  border-color: var(--selected-line);
+  background: var(--selected-bg);
+}
+.destination-entry.editing {
+  box-shadow: 0 0 0 2px var(--selected-line);
+}
+.destination-toggle {
+  flex: 1;
+  gap: 11px;
+  padding: 13px 10px 13px 13px;
+  border-radius: 13px;
+  text-align: left;
+}
+.destination-check {
+  border: 1px solid var(--field-line);
+  border-radius: 5px;
+  width: 18px;
+  height: 18px;
+  color: var(--on-green);
+}
+.selected .destination-check {
+  background: var(--green);
+  border-color: var(--green);
+}
+.destination-check svg {
+  stroke-width: 3;
+}
+.destination-photo {
+  position: relative;
+  display: block;
+  flex: none;
+  margin-right: 3px;
+}
+.destination-photo .account-portrait {
+  --side: 38px;
+}
+.destination-photo .network {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.destination-copy {
+  line-height: 1.4;
+}
+.remove-destination {
+  margin-left: auto;
+  font-size: 12px;
+}
+.destination-entry.selected:has(.remove-destination) {
+  background: var(--error-bg);
+  border-color: var(--danger);
+}
+.destination-copy b {
+  font-size: 13px;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.destination-copy small {
+  margin-top: 2px;
+}
+.destination-edit {
+  flex: none;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 630;
+  border-radius: 9px;
+  padding: 6px;
+  margin-right: 7px;
+  min-width: 56px;
+  min-height: 44px;
+  justify-content: center;
+}
+.destination-edit.pending {
+  color: var(--caution);
+  background: var(--caution-bg);
+}
+.destination-edit:hover,
+.destination-edit[aria-pressed="true"] {
+  color: var(--on-green);
+  background: var(--green);
+}
+.destination-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--muted);
+  line-height: 1.55;
+  font-size: 12px;
+}
+.destination-tip svg {
+  margin-top: 1px;
+}
+.destination-tip.warning {
+  background: var(--caution-bg);
+  color: var(--caution);
+  padding: 12px;
+  border-radius: 12px;
+}
+.preview {
+  padding: 16px;
+  gap: 9px;
+  border-radius: 14px;
+}
+.preview.has-issues {
+  border-color: var(--danger);
+}
+.preview .grow small {
+  display: block;
+}
+.preview p {
+  white-space: pre-wrap;
+}
+.preview-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 7px;
+}
+.preview-media .thumb.large {
+  object-fit: contain;
+  background: var(--well);
+  max-height: 218px;
+}
+.preview-media .preview-file {
+  max-height: 320px;
+}
+.composer-timing .segmented button {
+  flex: 1;
+  align-self: stretch;
+  padding: 9px 5px;
+}
+.composer-timing .time-picker .field {
+  flex-basis: 100%;
+}
+.composer-timing input[type="datetime-local"] {
+  min-width: 0;
+}
+.composer-timing .check {
+  align-items: flex-start;
+}
+.composer-timing .check input {
+  margin-top: 2px;
+}
+.composer-timing .notice {
+  padding: 12px;
+}
+.composer-timing .policy-links {
+  align-items: flex-start;
+}
+.composer-footer {
+  display: grid;
+  gap: 10px;
+  padding: 16px var(--gutter);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.composer-footer .error {
+  padding: 9px 12px;
+  max-height: 18dvh;
+  overflow: auto;
+}
+.composer-buttons {
+  justify-content: space-between;
+}
+.composer-buttons .destination-total,
+.composer-buttons .variant-done {
+  margin-right: auto;
+  gap: 7px;
+  font-size: 13px;
+}
+.composer-buttons .primary,
+.composer-buttons .secondary {
+  min-height: 42px;
+  padding-inline: 18px;
+}
+.post-composer .jump-destinations,
+.post-composer .jump-timing {
+  display: none;
+}
+.composer-body > aside:focus-visible {
+  outline: 2px solid var(--selected-line);
+  outline-offset: -2px;
+}
+@media (min-width: 741px) and (max-height: 730px) {
+  .post-composer .modal-head {
+    padding-block: 12px;
+  }
+  .composer-footer {
+    padding-block: 12px;
+  }
+  .composer-paper,
+  .composer-destinations,
+  .composer-timing {
+    padding-block: 17px;
+  }
+  .composer-stack:not([hidden]),
+  .composer-destinations {
+    gap: 14px;
+  }
+  .composer-field textarea {
+    height: 112px;
+  }
+  .media-drop {
+    padding-block: 13px;
+    gap: 10px;
+  }
+}
+@media (max-width: 740px) {
+  .post-composer .jump-destinations,
+  .post-composer .jump-timing {
+    display: inline-flex;
+    background: var(--mint);
+    padding: 6px 9px;
+    font-weight: 600;
+    font-size: 12px;
+    gap: 4px;
+    min-height: 32px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  dialog.post-composer[open] {
+    --gutter: 18px;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .post-composer .modal-head {
+    gap: 10px;
+    padding-block: 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+  }
+  .composer-heading {
+    gap: 10px;
+  }
+  .composer-symbol {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+  .composer-heading h2 {
+    font-size: 18px;
+  }
+  .composer-heading small {
+    font-size: 12px;
+  }
+  .composer-steps,
+  .composer-buttons .destination-total {
+    display: none;
+  }
+  .composer-body {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .composer-paper,
+  .composer-destinations,
+  .composer-timing,
+  .composer-picker {
+    flex: none;
+    padding: 18px var(--gutter);
+    overflow: visible;
+    border-left: 0;
+  }
+  .composer-destinations,
+  .composer-timing {
+    border-top: 1px solid var(--line);
+    flex: 1 0 auto;
+  }
+  .composer-stack:not([hidden]),
+  .composer-destinations,
+  .composer-paper {
+    gap: 14px;
+  }
+  .composer-field textarea {
+    height: 112px;
+  }
+  .media-drop {
+    padding: 12px 8px;
+    gap: 10px;
+  }
+  .media-drop .row {
+    gap: 6px;
+  }
+  .media-drop .secondary,
+  .variant-files .secondary {
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+  .destination-toggle {
+    padding: 10px;
+    gap: 10px;
+  }
+  .composer-footer {
+    padding: 12px var(--gutter) max(12px, env(safe-area-inset-bottom));
+  }
+  .composer-buttons {
+    gap: 7px;
+  }
+  .composer-buttons .primary,
+  .composer-buttons .secondary {
+    padding-inline: 11px;
+  }
+  .composer-buttons .secondary + .primary {
+    flex: 1;
+  }
+  .composer-buttons .variant-done {
+    font-size: 12px;
+  }
+  .preview {
+    padding: 12px;
+  }
+}
+@media (max-width: 430px) {
+  .composer-buttons .variant-done svg {
+    display: none;
+  }
+  .composer-buttons .primary,
+  .composer-buttons .secondary {
+    padding-inline: 9px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .composer-stack .variant-files .secondary {
+    padding-inline: 8px;
+  }
+  .drop-copy {
+    display: none;
+  }
+  .media-drop {
+    padding: 10px 6px;
+  }
+}
+@media (max-width: 360px) {
+  dialog.post-composer[open] {
+    --gutter: 12px;
+  }
+  .composer-buttons .secondary svg,
+  .composer-buttons .primary .lucide-arrow-right {
+    display: none;
+  }
+  .destination-edit {
+    margin-right: 4px;
+    min-width: 48px;
+  }
+  .destination-copy b {
+    font-size: 12px;
+  }
+  .composer-timing .segmented button {
+    font-size: 12px;
+  }
+  .youtube-fields {
+    grid-template-columns: 1fr;
+  }
+  .composer-heading h2 {
+    font-size: 16px;
+  }
+  .variant-files .secondary {
+    font-size: 12px;
+  }
+}
+@media (max-height: 480px) {
+  .post-composer .modal-head,
+  .composer-footer {
+    padding-block: 6px;
+  }
+  .composer-heading small,
+  .composer-symbol,
+  .composer-steps {
+    display: none;
+  }
+  .composer-buttons .primary,
+  .composer-buttons .secondary {
+    min-height: 34px;
+    padding-block: 5px;
+  }
+}

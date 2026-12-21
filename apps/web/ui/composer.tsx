@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { VariantSummary } from "./variant-summary";
 import { UploadNotice } from "./policy";
 import { Creator, Agreement } from "./creator";
@@ -10,11 +10,17 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Save,
   Send,
   Images,
   X,
   Clock3,
+  Layers,
+  SquarePen,
+  UsersRound,
+  Image as ImageIcon,
+  CircleAlert,
 } from "lucide-react";
 import {
   type Account,
@@ -38,6 +44,8 @@ import {
   networkLabels,
 } from "./common";
 import { FileUpload, MediaGrid } from "./library";
+import { AccountBadge, Destinations } from "./composer-destinations";
+import "./composer.css";
 type Saved = { postId: string; revision: number };
 type Review = Saved & {
   nativeEligible: boolean;
@@ -165,67 +173,164 @@ function MediaOrder({ ids, change }: { ids: string[]; change: (ids: string[]) =>
     </div>
   );
 }
+function TextField({
+  title = false,
+  value,
+  limit,
+  placeholder,
+  change,
+}: {
+  title?: boolean;
+  value: string;
+  limit: number;
+  placeholder: string;
+  change: (value: string) => void;
+}) {
+  const { t, language } = useStudio();
+  const label = t(title ? "postTitle" : "caption");
+  const props = { value, maxLength: limit, placeholder, "aria-label": label, dir: "auto" };
+  return (
+    <label className="field composer-field">
+      <span className="composer-line">
+        {label}
+        <small aria-hidden="true">
+          {value.length.toLocaleString(language)} / {limit.toLocaleString(language)}
+        </small>
+      </span>
+      {title ? (
+        <input {...props} onChange={(event) => change(event.target.value)} />
+      ) : (
+        <textarea {...props} rows={5} onChange={(event) => change(event.target.value)} />
+      )}
+    </label>
+  );
+}
+
 function VariantFields({
   account,
   target,
   content,
   update,
   pick,
+  back,
 }: {
   account: Account;
   target: Variant;
   content: Content;
   update: (patch: Partial<Variant>) => void;
   pick: (cover: boolean) => void;
+  back: () => void;
 }) {
   const { t, brand } = useStudio();
   const youtube = account.network === "youtube";
   return (
-    <details
-      className="variant"
-      open={!brand.simulated && (youtube || account.network === "tiktok") ? true : undefined}
-    >
-      <summary>
-        <NetworkIcon network={account.network} size={20} />
-        {account.name}
-      </summary>
-      <div className="flow">
-        {youtube && (
-          <Group label={t("postTitle")}>
-            <input
-              maxLength={100}
-              value={target.title ?? ""}
-              placeholder={content.title || t("titleHint")}
-              onChange={(e) => update({ title: e.target.value || undefined })}
-            />
+    <section className="variant composer-stack" aria-label={account.name}>
+      <div className="variant-head">
+        <button className="text-btn" type="button" onClick={back}>
+          <ArrowLeft size={15} />
+          {t("backToShared")}
+        </button>
+        <div className="row">
+          <AccountBadge account={account} />
+          <div>
+            <h3 dir="auto">{account.name}</h3>
+            <small>
+              {[networkLabels[account.network], account.handle !== account.name && account.handle]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          </div>
+        </div>
+        <p>{t("sharedHint")}</p>
+      </div>
+      {youtube && (
+        <div className="youtube-fields">
+          <Group label={t("privacy")}>
+            <select
+              value={target.privacy || ""}
+              onChange={(e) => update({ privacy: (e.target.value || undefined) as Variant["privacy"] })}
+            >
+              <option value="">{t("select")}</option>
+              {["private", "unlisted", "public"].map((key) => (
+                <option key={key} value={key}>
+                  {t(key)}
+                </option>
+              ))}
+            </select>
           </Group>
-        )}
-        <Group label={t("caption")}>
-          <textarea
-            rows={3}
-            maxLength={10000}
-            value={target.text ?? ""}
-            placeholder={content.text || t("inherit")}
-            onChange={(e) => update({ text: e.target.value || undefined })}
-          />
-        </Group>
-        <div className="row wrap">
-          <button className="secondary" onClick={() => pick(false)}>
-            <Images size={15} />
-            {t("selectMedia")}
-          </button>
+          {(["madeForKids", "synthetic"] as const).map((field) => (
+            <Group key={field} label={t(field === "madeForKids" ? "kids" : "synthetic")}>
+              <select
+                value={target[field] === undefined ? "" : String(target[field])}
+                onChange={(e) =>
+                  update({ [field]: e.target.value ? e.target.value === "true" : undefined })
+                }
+              >
+                <option value="">{t("select")}</option>
+                <option value="true">{t("yes")}</option>
+                <option value="false">{t("no")}</option>
+              </select>
+            </Group>
+          ))}
+        </div>
+      )}
+      {account.network === "tiktok" && !brand.simulated && (
+        <div className="creator-fields">
+          <Creator target={target} update={update} />
+        </div>
+      )}
+      {youtube && (
+        <TextField
+          title
+          value={target.title ?? ""}
+          limit={100}
+          placeholder={content.title || t("titleHint")}
+          change={(value) => update({ title: value || undefined })}
+        />
+      )}
+      <TextField
+        value={target.text ?? ""}
+        limit={10000}
+        placeholder={content.text || t("inherit")}
+        change={(value) => update({ text: value || undefined })}
+      />
+      <div className="variant-files">
+        <div className="composer-line">
+          <b>
+            {t(target.mediaIds ? "otherMedia" : "sharedFiles")} ·{" "}
+            {(target.mediaIds ?? content.mediaIds).length}
+          </b>
           {target.mediaIds && (
             <button className="text-btn" onClick={() => update({ mediaIds: undefined })}>
-              {t("remove")}
+              {t("useSharedFiles")}
             </button>
           )}
-          {["youtube", "instagram"].includes(account.network) && (
-            <button className="secondary" onClick={() => pick(true)}>
+        </div>
+        {target.mediaIds ? (
+          <MediaOrder ids={target.mediaIds} change={(mediaIds) => update({ mediaIds })} />
+        ) : (
+          content.mediaIds.length > 0 && (
+            <div className="row wrap">
+              {content.mediaIds.map((id) => (
+                <MediaThumb id={id} key={id} />
+              ))}
+            </div>
+          )
+        )}
+        <div className="row wrap">
+          <button type="button" className="secondary" onClick={() => pick(false)}>
+            <Images size={16} />
+            {t("selectMedia")}
+          </button>
+          {(youtube || account.network === "instagram") && (
+            <button type="button" className="secondary" onClick={() => pick(true)}>
+              <ImageIcon size={16} />
               {t("cover")}
             </button>
           )}
           {target.coverId && (
             <button
+              type="button"
               className="cover"
               aria-label={t("remove") + " · " + t("cover")}
               onClick={() => update({ coverId: undefined })}
@@ -235,51 +340,113 @@ function VariantFields({
             </button>
           )}
         </div>
-        {target.mediaIds && (
-          <MediaOrder ids={target.mediaIds} change={(mediaIds) => update({ mediaIds })} />
-        )}
-        {youtube && (
-          <>
-            <Group label={t("privacy")}>
-              <select
-                value={target.privacy || ""}
-                onChange={(e) =>
-                  update({ privacy: (e.target.value || undefined) as Variant["privacy"] })
-                }
-              >
-                <option value="">{t("select")}</option>
-                {["private", "unlisted", "public"].map((key) => (
-                  <option key={key} value={key}>
-                    {t(key)}
-                  </option>
-                ))}
-              </select>
-            </Group>
-            {(["madeForKids", "synthetic"] as const).map((field) => (
-              <Group key={field} label={t(field === "madeForKids" ? "kids" : "synthetic")}>
-                <select
-                  value={target[field] === undefined ? "" : String(target[field])}
-                  onChange={(e) =>
-                    update({ [field]: e.target.value ? e.target.value === "true" : undefined })
-                  }
-                >
-                  <option value="">{t("select")}</option>
-                  <option value="true">{t("yes")}</option>
-                  <option value="false">{t("no")}</option>
-                </select>
-              </Group>
-            ))}
-          </>
-        )}
-        {account.network === "tiktok" && !brand.simulated && (
-          <Creator target={target} update={update} />
-        )}
       </div>
-    </details>
+    </section>
   );
 }
+
+function PostPreview({ review, edit }: { review: Review; edit: (accountId: string) => void }) {
+  const { t, brand, allAccounts } = useStudio();
+  const byId = new Map(allAccounts.map((account) => [account.id, account]));
+  return (
+    <section className="composer-paper" aria-label={t("preview")}>
+      <div className="composer-line">
+        <h3>{t("preview")}</h3>
+        <small className="saved-draft">
+          <Check size={15} />
+          {t("draftSaved")} · {t("revision")} {review.revision}
+        </small>
+      </div>
+      {!review.valid && (
+        <p className="error">
+          <CircleAlert size={16} />
+          {t("reviewProblems")}
+        </p>
+      )}
+      <div className="preview-grid">
+        {review.variants.map((variant) => {
+          const account = byId.get(variant.accountId);
+          const issues = review.issues.filter((issue) => issue.accountId === variant.accountId);
+          return (
+            <section
+              className={"card preview" + (issues.length ? " has-issues" : "")}
+              key={variant.accountId}
+            >
+              <div className="row">
+                {account ? (
+                  <AccountBadge account={account} />
+                ) : (
+                  <NetworkIcon network={variant.network} />
+                )}
+                <div className="grow">
+                  <b dir="auto">{variant.account}</b>
+                  <small>
+                    {[
+                      networkLabels[variant.network],
+                      account?.handle !== variant.account && account?.handle,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </div>
+                {account && account.state !== "disconnected" && (
+                  <button
+                    className="text-btn"
+                    type="button"
+                    aria-label={t("edit") + " · " + variant.account}
+                    onClick={() => edit(variant.accountId)}
+                  >
+                    <SquarePen size={15} />
+                    {t("edit")}
+                  </button>
+                )}
+              </div>
+              {issues.map((issue) => (
+                <p className="error" key={issue.code}>
+                  {t(issue.code)}
+                </p>
+              ))}
+              {variant.mediaIds.length > 0 && (
+                <div className="preview-media">
+                  {variant.mediaIds.map((id) =>
+                    variant.network === "tiktok" && !brand.simulated ? (
+                      <video
+                        controls
+                        playsInline
+                        key={id}
+                        preload="metadata"
+                        className="preview-file"
+                        src={"/api/media/" + id + "?original"}
+                      />
+                    ) : (
+                      <MediaThumb large key={id} id={id} />
+                    ),
+                  )}
+                </div>
+              )}
+              {variant.coverId && (
+                <div className="row">
+                  <MediaThumb id={variant.coverId} />
+                  <small>{t("cover")}</small>
+                </div>
+              )}
+              {variant.title && <strong dir="auto">{variant.title}</strong>}
+              {variant.text && <p dir="auto">{variant.text}</p>}
+              <VariantSummary
+                network={variant.network}
+                variant={variant}
+                direct={review.creatorMode === "direct"}
+              />
+            </section>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function Composer({ editor, close }: { editor: Editor; close: () => void }) {
-  const { brand, allAccounts: accounts, t, notify, refresh, inspect, language } = useStudio();
+  const { brand, allAccounts: accounts, t, notify, refresh, inspect } = useStudio();
   const { post, asset } = editor,
     brandId = brand.id;
   const { busy, run } = useAction();
@@ -304,6 +471,9 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   );
   const [review, setReview] = useState<Review>();
   const [picker, setPicker] = useState<{ accountId?: string; cover?: boolean }>();
+  const [editing, setEditing] = useState<string>();
+  const variant = content.targets.find((target) => target.accountId === editing);
+  const account = variant && accounts.find((item) => item.id === variant.accountId);
   const [timing, setTiming] = useState<Timing>(() =>
     post?.scheduledAt
       ? storedTiming(post.scheduledAt, post.timezone)
@@ -313,9 +483,6 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     [error, setError] = useState("");
   const [decisionKey, setDecisionKey] = useState(requestId);
   const pendingSave = useRef<{ signature: string; id: string } | null>(null);
-  const active = accounts.filter(
-    (a) => a.state === "active" || content.targets.some((target) => target.accountId === a.id),
-  );
   function updateTarget(accountId: string, patch: Partial<Variant>) {
     setContent((current) => ({
       ...current,
@@ -324,15 +491,20 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
       ),
     }));
   }
-  function toggle(accountId: string) {
-    const included = content.targets.some((target) => target.accountId === accountId);
-    setContent({
-      ...content,
-      targets: included
-        ? content.targets.filter((target) => target.accountId !== accountId)
-        : [...content.targets, { accountId }],
-    });
-  }
+  const editAccount = useCallback((id?: string) => {
+    setError("");
+    setEditing(id);
+  }, []);
+  const toggle = useCallback((accountId: string) => {
+    setEditing((current) => (current === accountId ? undefined : current));
+    setError("");
+    setContent((current) => ({
+      ...current,
+      targets: current.targets.some((target) => target.accountId === accountId)
+        ? current.targets.filter((target) => target.accountId !== accountId)
+        : [...current.targets, { accountId }],
+    }));
+  }, []);
   function add(asset: Asset) {
     setContent((value) =>
       value.mediaIds.length >= 10 || value.mediaIds.includes(asset.id)
@@ -354,6 +526,7 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
         setError(t("invalid_cover"));
         return;
       }
+      setError("");
       updateTarget(chosen.accountId, { coverId: asset.id });
       setPicker(undefined);
       return;
@@ -434,12 +607,69 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     });
   }
   const title = picker ? t("selectMedia") : review ? t("reviewPost") : t(post ? "editPost" : "newPost");
+  const count = content.targets.length;
+  const view = picker ? "picker" : review ? "review" : editing || "shared";
+  const previousView = useRef(view);
+  const panel = useRef<HTMLDivElement>(null);
+  function showSidebar() {
+    const side = panel.current?.querySelector("aside");
+    side?.focus({ preventScroll: true });
+    side?.scrollIntoView({ block: "start" });
+  }
+  useEffect(() => {
+    if (previousView.current === view) return;
+    previousView.current = view;
+    if (panel.current) {
+      panel.current.scrollTop = 0;
+      panel.current.querySelector(".composer-paper")?.scrollTo(0, 0);
+      panel.current.focus({ preventScroll: true });
+    }
+  }, [view]);
+  function returnToEditor(id?: string) {
+    setReview(undefined);
+    setConsent(false);
+    editAccount(id);
+  }
+  function finishPicking() {
+    setPicker(undefined);
+    setError("");
+  }
+  const HeaderIcon = picker ? Images : review ? CalendarClock : SquarePen;
+  const controlsDisabled = busy || uploading || !count;
   return (
     <Modal
       title={title}
+      className="post-composer"
+      heading={
+        <>
+          <div className="composer-heading">
+            <span className="composer-symbol">
+              <HeaderIcon size={21} />
+            </span>
+            <div>
+              <h2>{title}</h2>
+              <small className="truncate" dir="auto">
+                {brand.name}
+              </small>
+            </div>
+          </div>
+          {!picker && (
+            <div className="composer-steps">
+              <span aria-current={review ? undefined : "step"}>
+                <i>{review ? <Check size={14} /> : 1}</i>
+                {t("composeStep")}
+              </span>
+              <span aria-current={review ? "step" : undefined}>
+                <i>2</i>
+                {t("review")}
+              </span>
+            </div>
+          )}
+        </>
+      }
       close={() => {
         if (!busy) {
-          if (picker) setPicker(undefined);
+          if (picker) finishPicking();
           else if (
             (!dirty && !uploading) ||
             window.confirm(t(uploading ? "discardUpload" : "discardChanges"))
@@ -447,250 +677,266 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
             close();
         }
       }}
-      wide
     >
-      <fieldset className="modal-body flow composer-controls" disabled={busy} aria-busy={busy}>
-        {picker ? (
-          <>
-            <MediaGrid selected={selected} choose={pick} />
-            <div className="actions">
-              <button className="primary" onClick={() => setPicker(undefined)}>
-                <Check size={16} />
-                {t("continue")} ({selected.length})
-              </button>
-            </div>
-          </>
-        ) : review ? (
-          <>
-            <small>
-              {t("draftSaved")} · {t("revision")} {review.revision}
-            </small>
-            <div className="preview-grid">
-              {review.variants.map((variant) => {
-                return (
-                  <section className="card preview" key={variant.accountId}>
-                    <div className="row">
-                      <NetworkIcon network={variant.network} />
-                      <b>{variant.account}</b>
-                    </div>
-                    {variant.mediaIds.map((id) =>
-                      variant.network === "tiktok" && !brand.simulated ? (
-                        <video
-                          controls
-                          playsInline
-                          key={id}
-                          preload="metadata"
-                          className="preview-file"
-                          src={"/api/media/" + id + "?original"}
-                        />
-                      ) : (
-                        <MediaThumb large key={id} id={id} />
-                      ),
-                    )}
-                    {variant.coverId && (
-                      <div className="row">
-                        <MediaThumb id={variant.coverId} />
-                        <small>{t("cover")}</small>
-                      </div>
-                    )}
-                    {variant.title && <strong dir="auto">{variant.title}</strong>}
-                    <p dir="auto">{variant.text}</p>
-                    <VariantSummary
-                      network={variant.network}
-                      variant={variant}
-                      direct={review.creatorMode === "direct"}
-                    />
-                    {review.issues
-                      .filter((issue) => issue.accountId === variant.accountId)
-                      .map((issue) => (
-                        <p className="error" key={issue.code}>
-                          {t(issue.code)}
-                        </p>
-                      ))}
-                  </section>
-                );
-              })}
-            </div>
-            <div className="segmented fit">
-              <button
-                aria-pressed={later}
-                onClick={() => {
-                  setLater(true);
-                  setConsent(false);
-                  setDecisionKey(requestId());
-                }}
-              >
-                <CalendarClock size={16} />
-                {t("schedule")}
-              </button>
-              <button
-                aria-pressed={!later}
-                onClick={() => {
-                  setLater(false);
-                  setConsent(false);
-                  setDecisionKey(requestId());
-                }}
-              >
-                <Send size={16} />
-                {t("publish")}
-              </button>
-            </div>
-            {later && (
-              <TimePicker
-                timing={timing}
-                change={(next) => {
-                  setTiming(next);
-                  setConsent(false);
-                  setDecisionKey(requestId());
-                }}
-              />
-            )}
-            {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
-            <UploadNotice contents={[content]} />
-            {later &&
-              review.nativeEligible &&
-              content.targets.length === 1 &&
-              content.targets[0].privacy === "public" && (
-                <p className="notice">{t("nativeAvailable")}</p>
-              )}
-            {review.creatorMode && (
-              <>
-                <Agreement branded={content.targets.some((target) => !!target.branded)} />
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={consent}
-                    disabled={!review.valid || busy}
-                    onChange={(event) => setConsent(event.target.checked)}
-                  />
-                  {t(review.creatorMode === "inbox" ? "inboxConsent" : "directConsent")}
-                </label>
-              </>
-            )}
-            <div className="toolbar-row">
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => {
-                  setReview(undefined);
-                  setError("");
-                }}
-              >
-                <ArrowLeft size={16} />
-                {t("back")}
-              </button>
-              <button
-                className="primary"
-                disabled={!review.valid || busy || (!!review.creatorMode && !consent)}
-                onClick={confirm}
-              >
-                {later ? <Clock3 size={16} /> : <Send size={16} />}
-                {t(later ? "schedule" : "publish")}
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            {post?.status === "scheduled" && saved?.revision === post.revision && (
-              <div className="notice">{t("editNotice")}</div>
-            )}
-            <div className="composer-layout">
-              <div className="flow">
-                <Group label={t("postTitle")}>
-                  <input
-                    value={content.title}
-                    maxLength={200}
-                    onChange={(e) => setContent({ ...content, title: e.target.value })}
-                    placeholder={t("titleHint")}
-                  />
-                </Group>
-                <Group label={t("caption")}>
-                  <textarea
-                    rows={7}
-                    maxLength={10000}
-                    placeholder={t("textHint")}
-                    value={content.text}
-                    onChange={(e) => setContent({ ...content, text: e.target.value })}
-                  />
-                  <small>{content.text.length.toLocaleString(language)} / 10 000</small>
-                </Group>
-                <div className="row wrap">
-                  <FileUpload
-                    onReady={add}
-                    onPending={setUploading}
-                    remaining={10 - content.mediaIds.length}
-                  />
-                  <button className="secondary" disabled={uploading} onClick={() => setPicker({})}>
-                    <Images size={16} />
-                    {t("library")}
-                  </button>
-                </div>
-                <MediaOrder
-                  ids={content.mediaIds}
-                  change={(mediaIds) => setContent({ ...content, mediaIds })}
-                />
+      <fieldset className="composer-controls" disabled={busy} aria-busy={busy}>
+        <div className="composer-frame">
+          <div
+            ref={panel}
+            tabIndex={-1}
+            role="group"
+            aria-label={account && !review && !picker ? account.name : title}
+            className={"composer-body" + (picker ? " picking" : review ? " reviewing" : "")}
+          >
+            {picker ? (
+              <div className="composer-picker">
+                <MediaGrid selected={selected} choose={pick} />
               </div>
-              <div className="flow">
-                <div className="choice-stack">
-                  <b>{t("targets")}</b>
-                  {active.map((account) => {
-                    const checked = content.targets.some((target) => target.accountId === account.id);
-                    return (
+            ) : review ? (
+              <>
+                <PostPreview review={review} edit={returnToEditor} />
+                <aside
+                  className="composer-timing composer-stack"
+                  tabIndex={-1}
+                  aria-label={t("postingTime")}
+                >
+                  <h3>{t("postingTime")}</h3>
+                  <div className="segmented">
+                    <button
+                      aria-pressed={later}
+                      onClick={() => {
+                        setLater(true);
+                        setConsent(false);
+                        setDecisionKey(requestId());
+                      }}
+                    >
+                      <CalendarClock size={16} />
+                      {t("schedule")}
+                    </button>
+                    <button
+                      aria-pressed={!later}
+                      onClick={() => {
+                        setLater(false);
+                        setConsent(false);
+                        setDecisionKey(requestId());
+                      }}
+                    >
+                      <Send size={16} />
+                      {t("publish")}
+                    </button>
+                  </div>
+                  {later && (
+                    <TimePicker
+                      timing={timing}
+                      change={(next) => {
+                        setTiming(next);
+                        setConsent(false);
+                        setDecisionKey(requestId());
+                      }}
+                    />
+                  )}
+                  {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
+                  <UploadNotice contents={[content]} />
+                  {later &&
+                    review.nativeEligible &&
+                    content.targets.length === 1 &&
+                    content.targets[0].privacy === "public" && (
+                      <p className="notice">{t("nativeAvailable")}</p>
+                    )}
+                  {review.creatorMode && (
+                    <>
+                      <Agreement branded={content.targets.some((target) => !!target.branded)} />
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={consent}
+                          disabled={!review.valid || busy}
+                          onChange={(event) => setConsent(event.target.checked)}
+                        />
+                        {t(review.creatorMode === "inbox" ? "inboxConsent" : "directConsent")}
+                      </label>
+                    </>
+                  )}
+                </aside>
+              </>
+            ) : (
+              <>
+                <section className="composer-paper" key="edit">
+                  {post?.status === "scheduled" && saved?.revision === post.revision && (
+                    <div className="notice">{t("editNotice")}</div>
+                  )}
+                  <div className="composer-stack shared-content" hidden={!!account}>
+                    <div className="composer-line">
+                      <h3 className="row">
+                        <Layers size={18} />
+                        {t("sharedPost")}
+                      </h3>
                       <button
-                        key={account.id}
-                        className="choice"
-                        aria-pressed={checked}
-                        onClick={() => toggle(account.id)}
+                        className="jump-destinations text-btn"
+                        type="button"
+                        onClick={showSidebar}
                       >
-                        <NetworkIcon network={account.network} size={28} />
-                        <span>
-                          <b className="truncate">{account.name}</b>
-                          <small>{networkLabels[account.network]}</small>
-                        </span>
-                        <i className="checkbox">{checked && <Check size={13} />}</i>
+                        {t("targets")} · {count}
+                        <ChevronDown size={15} />
                       </button>
-                    );
-                  })}
-                </div>
-                {content.targets.length > 0 && (
-                  <div className="choice-stack">
-                    <b>{t("customize")}</b>
-                    {content.targets.map((target) => (
-                      <VariantFields
-                        key={target.accountId}
-                        target={target}
-                        account={accounts.find((a) => a.id === target.accountId)!}
-                        content={content}
-                        update={(patch) => updateTarget(target.accountId, patch)}
-                        pick={(cover) =>
-                          uploading
-                            ? setError(t("waitingMedia"))
-                            : setPicker({ accountId: target.accountId, cover })
+                    </div>
+                    <TextField
+                      title
+                      value={content.title}
+                      limit={200}
+                      placeholder={t("titleHint")}
+                      change={(title) => setContent({ ...content, title })}
+                    />
+                    <TextField
+                      value={content.text}
+                      limit={10000}
+                      placeholder={t("textHint")}
+                      change={(text) => setContent({ ...content, text })}
+                    />
+                    <div className="variant-files">
+                      <div className="composer-line">
+                        <b>{t("mediaFiles")}</b>
+                        <small>{content.mediaIds.length} / 10</small>
+                      </div>
+                      <MediaOrder
+                        ids={content.mediaIds}
+                        change={(mediaIds) => setContent({ ...content, mediaIds })}
+                      />
+                      <FileUpload
+                        onReady={add}
+                        onPending={setUploading}
+                        onError={setError}
+                        remaining={10 - content.mediaIds.length}
+                        dropZone={
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={uploading}
+                            onClick={() => {
+                              setError("");
+                              setPicker({});
+                            }}
+                          >
+                            <Images size={16} />
+                            {t("library")}
+                          </button>
                         }
                       />
-                    ))}
+                    </div>
                   </div>
-                )}
-              </div>
-            </div>
+                  {account && variant && (
+                    <VariantFields
+                      key={account.id}
+                      target={variant}
+                      account={account}
+                      content={content}
+                      back={() => editAccount()}
+                      update={(patch) => updateTarget(account.id, patch)}
+                      pick={(cover) => {
+                        if (uploading) return setError(t("waitingMedia"));
+                        setError("");
+                        setPicker({ accountId: account.id, cover });
+                      }}
+                    />
+                  )}
+                </section>
+                <Destinations
+                  targets={content.targets}
+                  toggle={toggle}
+                  editing={editing}
+                  edit={editAccount}
+                />
+              </>
+            )}
+          </div>
+          <div className="composer-footer">
+            {review && !picker && (
+              <button type="button" className="jump-timing text-btn" onClick={showSidebar}>
+                <CalendarClock size={15} />
+                {later && timing.value
+                  ? timing.value.replace("T", " ") + " · " + timing.zone
+                  : t("postingTime")}
+                <ChevronDown size={15} />
+              </button>
+            )}
             {uploading && <small role="status">{t("waitingMedia")}</small>}
-            <div className="actions">
-              <button className="secondary" disabled={busy || uploading} onClick={() => save(false)}>
-                <Save size={16} />
-                {t("saveDraft")}
-              </button>
-              <button className="primary" disabled={busy || uploading} onClick={() => save(true)}>
-                {t("review")}
-                <ArrowRight size={16} />
-              </button>
+            {error && (
+              <p role="alert" className="error">
+                <CircleAlert size={16} />
+                {error}
+              </p>
+            )}
+            <div className="composer-buttons">
+              {picker ? (
+                <>
+                  <span className="truncate">
+                    {picker.cover ? t("cover") : account?.name || t("sharedPost")}
+                  </span>
+                  <button type="button" className="primary" onClick={finishPicking}>
+                    <Check size={16} />
+                    {t("continue")} ({selected.length})
+                  </button>
+                </>
+              ) : review ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => returnToEditor(editing)}
+                  >
+                    <ArrowLeft size={16} />
+                    {t("back")}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!review.valid || busy || (!!review.creatorMode && !consent)}
+                    onClick={confirm}
+                  >
+                    {later ? <Clock3 size={16} /> : <Send size={16} />}
+                    {t(later ? "schedule" : "publish")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {account ? (
+                    <button
+                      type="button"
+                      className="text-btn variant-done"
+                      onClick={() => editAccount()}
+                    >
+                      <Check size={16} />
+                      {t("done")}
+                    </button>
+                  ) : (
+                    <small className="destination-total">
+                      <UsersRound size={16} />
+                      {count} {t(count === 1 ? "destination" : "targets").toLocaleLowerCase()}
+                    </small>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={controlsDisabled}
+                    onClick={() => save(false)}
+                  >
+                    <Save size={16} />
+                    {t("saveDraft")}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={controlsDisabled}
+                    onClick={() => save(true)}
+                  >
+                    {t("review")}
+                    <ArrowRight size={16} />
+                  </button>
+                </>
+              )}
             </div>
-          </>
-        )}
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
+          </div>
+        </div>
       </fieldset>
     </Modal>
   );

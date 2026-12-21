@@ -168,11 +168,15 @@ export function Modal({
   children,
   close,
   wide = false,
+  className,
+  heading,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
+  className?: string;
+  heading?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useStudio();
@@ -184,7 +188,7 @@ export function Modal({
   return (
     <dialog
       aria-label={title}
-      className={wide ? "wide" : ""}
+      className={[wide && "wide", className].filter(Boolean).join(" ")}
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
@@ -192,7 +196,7 @@ export function Modal({
       }}
     >
       <div className="modal-head">
-        <h2>{title}</h2>
+        {heading ?? <h2>{title}</h2>}
         <button className="icon-btn" type="button" aria-label={t("close")} onClick={close}>
           <X size={20} />
         </button>

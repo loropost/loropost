@@ -570,65 +570,32 @@
   object-fit: contain;
   background: var(--soft);
 }
-.composer-layout {
+.account-portrait {
+  --side: 46px;
+  width: var(--side);
+  height: var(--side);
+  border-radius: 50%;
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: 26px;
-}
-.variant {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-.variant summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px;
-  overflow-wrap: anywhere;
-}
-.variant summary:after {
-  content: "+";
-  margin-left: auto;
-  font-size: 17px;
-}
-.variant[open] summary:after {
-  content: "−";
-}
-.variant .flow {
-  padding: 3px 12px 12px;
-  gap: 12px;
-}
-.media-order {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.media-order > div {
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  place-items: center;
+  flex: none;
+  background: var(--mint);
+  color: var(--green);
+  font-size: calc(var(--side) * 0.35);
+  font-weight: 750;
+  letter-spacing: -0.03em;
   overflow: hidden;
+  isolation: isolate;
 }
-.media-order .thumb {
-  width: 78px;
-  height: 78px;
-  border-radius: 0;
+.account-portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
-.media-order button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-}
-.cover {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.composer-controls {
-  min-inline-size: 0;
-  border: 0;
-  margin: 0;
+.account-portrait > span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .time-picker .instant {
   flex-basis: 100%;
@@ -642,30 +609,6 @@
 }
 .time-picker .field {
   flex: 1 1 200px;
-}
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-  gap: 15px;
-}
-.preview {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-height: 420px;
-  overflow: auto;
-  padding: 17px;
-}
-.preview {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.preview p {
-  white-space: pre-wrap;
-}
-.preview .thumb.large {
-  object-fit: contain;
-  background: var(--bg);
 }
 .delivery {
   padding: 15px;
@@ -823,13 +766,11 @@ details .secret {
 }
 @media (max-width: 700px) {
   .stats,
-  .settings-grid,
-  .composer-layout {
+  .settings-grid {
     grid-template-columns: 1fr 1fr;
     gap: 11px;
   }
   .settings-grid,
-  .composer-layout,
   .home-grid > .flow {
     grid-template-columns: 1fr;
   }

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
+import { postcards } from "../../packages/core/postcards";
 import { standalone, secret, root } from "./standalone";
 
 test("mobile composer protects pending media, reviews the persisted variants and schedules the requested occurrence", async ({
@@ -62,15 +63,18 @@ test("mobile composer protects pending media, reviews the persisted variants and
     await page.keyboard.press("Escape");
     await expect(title).toHaveValue("Island diary");
     await page.getByPlaceholder("What would you like to share?").fill("A shared caption");
+    await button("Destinations · 0").click();
+    await expect(modal.getByRole("complementary", { name: "Destinations" })).toBeFocused();
     await modal.getByRole("button", { name: /Lagoon Photo/ }).click();
     await modal.getByRole("button", { name: /Lagoon Films/ }).click();
-    const film = modal.locator("details.variant").filter({ hasText: "Lagoon Films" });
-    await film.locator("summary").click();
+    const film = modal.getByRole("region", { name: "Lagoon Films" });
+    await modal.getByRole("button", { name: /Customize · Lagoon Films/ }).click();
     await film.locator("input").fill("Longer edition");
     await film.locator("textarea").fill("Video edition");
     await film.getByLabel("Visibility").selectOption("unlisted");
     await film.getByLabel("Made for kids").selectOption("false");
     await film.getByLabel("Contains altered or synthetic content").selectOption("true");
+    await button("Done").click();
     const buffer = await sharp({
       create: { width: 720, height: 720, channels: 3, background: "#1a9473" },
     })
@@ -86,6 +90,7 @@ test("mobile composer protects pending media, reviews the persisted variants and
     await expect(button("Review")).toBeDisabled();
     await expect(button("Save draft")).toBeDisabled();
     await expect(modal.getByText(/Wait for all files/)).toBeVisible();
+    await modal.getByRole("button", { name: /Customize · Lagoon Films/ }).click();
     uploads.resolve();
     await expect(modal.locator(".media-order img")).toHaveCount(1, { timeout: 25000 });
     await expect(button("Review")).toBeEnabled();
@@ -105,8 +110,15 @@ test("mobile composer protects pending media, reviews the persisted variants and
     await expect(preview).toContainText("Visibility · Unlisted");
     await expect(preview).toContainText("Made for kids · No");
     await expect(preview).toContainText("Contains altered or synthetic content · Yes");
-    await expect(modal.locator(".preview img")).toHaveCount(2);
+    await expect(modal.locator(".preview-media img")).toHaveCount(2);
     await noOverflow();
+    await page.screenshot({ path: ".local/composer-review-mobile.png" });
+    await modal.locator(".jump-timing").click();
+    await expect(modal.getByRole("complementary", { name: "When to publish" })).toBeInViewport();
+    await page.setViewportSize({ width: 1024, height: 740 });
+    await page.screenshot({ path: ".local/composer-review.png" });
+    await noOverflow();
+    await page.setViewportSize({ width: 390, height: 844 });
     const year = new Date().getUTCFullYear() + 1;
     const october = new Date(Date.UTC(year, 10, 0));
     october.setUTCDate(october.getUTCDate() - october.getUTCDay());
@@ -161,6 +173,213 @@ test("mobile composer protects pending media, reviews the persisted variants and
   } finally {
     uploads.resolve();
     writes.resolve();
+    await app.close();
+  }
+});
+
+test("four destinations keep a compact shared editor and independent channel settings", async ({
+  page,
+}) => {
+  const app = await standalone();
+  const accounts = [
+    { name: "Luna", network: "youtube", handle: "@luna.studio" },
+    { name: "Island Trails | Travel Journal", network: "tiktok" },
+    { name: "Camp North", network: "youtube", handle: "@campnorth" },
+    { name: "@palm.atlas", network: "instagram" },
+  ].map((item) => ({ ...item, id: randomUUID(), state: "active", avatarVersion: "test" }));
+  const dialog = page.getByRole("dialog");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.name));
+  const capture = async (name: string) => {
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: ".local/composer-" + name + ".png", animations: "disabled" });
+  };
+  const geometry = async () => {
+    const layout = await dialog.evaluate((el) => {
+      const footer = el.querySelector(".composer-footer")!.getBoundingClientRect();
+      const bounds = el.getBoundingClientRect();
+      const overflow = [
+        el,
+        ...el.querySelectorAll(
+          ".composer-controls,.composer-frame,.composer-body,.composer-paper,.composer-destinations,.composer-footer,.destination-list,.composer-timing,.preview,.variant,.media-drop",
+        ),
+      ]
+        .filter((node) => node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.className);
+      return {
+        overflow,
+        visible:
+          footer.top >= bounds.top && footer.bottom <= Math.min(window.innerHeight, bounds.bottom) + 1,
+        height: el.scrollHeight - el.clientHeight,
+      };
+    });
+    expect(layout).toEqual({ overflow: [], visible: true, height: 0 });
+  };
+  const customize = (name: string) =>
+    dialog.getByRole("button", { name: new RegExp("^Personalizar · " + name) });
+  try {
+    const call = async (path: string, data: unknown) => {
+      const result = await page.request.post(root + path, { data, headers: { Origin: root } });
+      expect(result.ok()).toBe(true);
+    };
+    await call("/api/session", {
+      action: "setup",
+      email: "owner@example.invalid",
+      password: secret(),
+      code: app.setupCode,
+    });
+    await call("/api/v1/create_brand", {
+      name: "Palm Studio",
+      timezone: "Europe/Madrid",
+      simulated: false,
+      requestId: randomUUID(),
+    });
+    const photos = await Promise.all(
+      (await postcards()).slice(0, 4).map((image) => sharp(image).resize(96).webp().toBuffer()),
+    );
+    await page.route("**/api/v1/list_accounts", (route) =>
+      route.fulfill({ json: { items: accounts } }),
+    );
+    await page.route("**/api/connect/avatar?*", (route) => {
+      const id = new URL(route.request().url()).searchParams.get("accountId");
+      return route.fulfill({
+        contentType: "image/webp",
+        body: photos[accounts.findIndex((account) => account.id === id)],
+      });
+    });
+    await page.route("**/api/v1/get_creator_info", (route) =>
+      route.fulfill({ json: { mode: "inbox" } }),
+    );
+    await page.setViewportSize({ width: 861, height: 884 });
+    await page.goto("/#connections");
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    await page.getByRole("button", { name: "Nueva publicación", exact: true }).click();
+    await expect(dialog.locator(".destination-photo img")).toHaveCount(4);
+    await expect
+      .poll(() =>
+        dialog
+          .locator(".destination-photo img")
+          .evaluateAll((images) => images.every((img) => (img as HTMLImageElement).naturalWidth > 0)),
+      )
+      .toBe(true);
+    await capture("start");
+    const shared = dialog.locator(".shared-content");
+    const caption = shared.getByLabel("Texto", { exact: true });
+    const before = (await caption.boundingBox())!.y;
+    await caption.fill("Una escapada a la costa al amanecer.");
+    await shared.getByLabel("Título", { exact: true }).fill("Los colores del norte");
+    for (const account of accounts)
+      await dialog.locator(".destination-toggle").filter({ hasText: account.name }).click();
+    await expect(dialog.locator(".destination-toggle[aria-pressed=true]")).toHaveCount(4);
+    await expect(dialog.locator(".destination-edit.pending")).toHaveCount(2);
+    expect((await caption.boundingBox())!.y).toBe(before);
+    await geometry();
+    await capture("four");
+    await customize("Luna").click();
+    const settings = dialog.locator(".variant");
+    await settings.getByLabel("Visibilidad").selectOption("unlisted");
+    await settings.getByLabel("Creado para niños").selectOption("false");
+    await settings.getByLabel("Contiene material alterado o sintético").selectOption("true");
+    await settings.getByLabel("Título", { exact: true }).fill("Una historia al amanecer");
+    await expect(dialog.locator(".destination-edit.pending")).toHaveCount(1);
+    await geometry();
+    await capture("channel");
+    await customize("Camp North").click();
+    await expect(settings.getByLabel("Visibilidad")).toHaveValue("");
+    await settings.getByLabel("Visibilidad").selectOption("private");
+    await settings.getByLabel("Creado para niños").selectOption("true");
+    await settings.getByLabel("Contiene material alterado o sintético").selectOption("false");
+    await settings.getByLabel("Texto", { exact: true }).fill("Un nuevo camino");
+    await expect(dialog.locator(".destination-edit.pending")).toHaveCount(0);
+    await customize("Island Trails").click();
+    await expect(settings).toContainText("Tendrás que abrir TikTok");
+    await customize("@palm").click();
+    await expect(settings.getByRole("button", { name: "Portada" })).toBeVisible();
+    await customize("Luna").click();
+    await expect(settings.getByLabel("Visibilidad")).toHaveValue("unlisted");
+    await expect(settings.getByLabel("Título", { exact: true })).toHaveValue(
+      "Una historia al amanecer",
+    );
+    await dialog.getByRole("button", { name: "Listo" }).click();
+    await expect(caption).toHaveValue("Una escapada a la costa al amanecer.");
+    for (const [width, height] of [
+      [1440, 920],
+      [1024, 690],
+      [768, 760],
+      [390, 844],
+      [320, 620],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await geometry();
+      if ([1440, 390, 320].includes(width)) await capture("shared-" + width);
+      await customize("Camp North").click();
+      await expect(settings.getByLabel("Visibilidad")).toHaveValue("private");
+      await expect(settings.getByLabel("Texto", { exact: true })).toHaveValue("Un nuevo camino");
+      await geometry();
+      if (width === 390) await capture("channel-mobile");
+      await dialog.getByRole("button", { name: "Listo" }).click();
+    }
+    await page.setViewportSize({ width: 1280, height: 768 });
+    page.once("dialog", (prompt) => prompt.accept());
+    await page.keyboard.press("Escape");
+    await page.getByRole("switch", { name: "Modo oscuro" }).click();
+    await page.getByRole("button", { name: "Nueva publicación", exact: true }).click();
+    await dialog.getByRole("button", { name: /^Luna ·/ }).click();
+    await dialog.getByRole("button", { name: /^Island Trails/ }).click();
+    await capture("dark");
+    // Drop a real file into the isolated media pipeline. No provider is contacted.
+    const dataTransfer = await page.evaluateHandle(
+      (bytes) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([new Uint8Array(bytes)], "island.jpg", { type: "image/jpeg" }));
+        return transfer;
+      },
+      Array.from(await sharp(photos[0]).resize(720).jpeg().toBuffer()),
+    );
+    await dialog.locator(".media-drop").dispatchEvent("drop", { dataTransfer });
+    await dataTransfer.dispose();
+    await expect(dialog.locator(".media-order img")).toHaveCount(1, { timeout: 25000 });
+    await dialog.getByRole("button", { name: "Biblioteca", exact: true }).click();
+    await expect(dialog.locator(".media-tile[aria-pressed=true]")).toHaveCount(1);
+    await geometry();
+    await dialog.getByRole("button", { name: /^Continuar/ }).click();
+    await expect(dialog.locator(".destination-toggle[aria-pressed=true]")).toHaveCount(2);
+    const saved = { postId: randomUUID(), revision: 1 };
+    await page.route("**/api/v1/create_draft", (route) => route.fulfill({ json: saved }));
+    await page.route("**/api/v1/preview_post", (route) =>
+      route.fulfill({
+        json: {
+          ...saved,
+          valid: false,
+          creatorMode: "inbox",
+          variants: accounts.slice(0, 2).map((item) => ({
+            accountId: item.id,
+            network: item.network,
+            account: item.name,
+            mediaIds: [],
+            title: "",
+            text: "A new story",
+          })),
+          issues: [{ accountId: accounts[0].id, code: "video_disclosures_required" }],
+        },
+      }),
+    );
+    await dialog.getByRole("button", { name: "Revisar", exact: true }).click();
+    await expect(dialog.locator(".preview.has-issues")).toContainText("Luna");
+    await expect(dialog.locator(".preview .destination-photo img")).toHaveCount(2);
+    await expect(dialog.locator(".composer-footer .primary")).toBeDisabled();
+    await expect(dialog.getByRole("checkbox")).toBeDisabled();
+    await geometry();
+    await capture("review-dark");
+    await page.setViewportSize({ width: 320, height: 620 });
+    await geometry();
+    await dialog.getByRole("button", { name: "Editar · Luna" }).click();
+    await expect(settings.getByLabel("Visibilidad")).toHaveValue("");
+    await expect(dialog.locator(".destination-toggle[aria-pressed=true]")).toHaveCount(2);
+    await geometry();
+    expect(errors).toEqual([]);
+  } finally {
     await app.close();
   }
 });

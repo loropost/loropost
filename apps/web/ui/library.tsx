@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Upload, Images, Check, Plus, Trash2, Play, ExternalLink } from "lucide-react";
 import type { Asset } from "@loro/contracts/index";
 import {
@@ -19,20 +19,30 @@ export function FileUpload({
   onReady,
   onPending,
   remaining,
+  dropZone,
+  onError,
 }: {
   onReady?: (asset: Asset) => void;
   onPending?: (pending: boolean) => void;
   remaining?: number;
+  dropZone?: ReactNode;
+  onError?: (message: string) => void;
 }) {
   const { brand, t, notify, refresh } = useStudio();
   const picker = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState("");
+  const [dragging, setDragging] = useState(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  function report(message: string) {
+    if (onError) onError(message);
+    else notify(message, true);
+  }
   async function upload(files: File[]) {
-    if (!files.length || controller.current) return;
+    if (!files.length || controller.current || picker.current?.matches(":disabled")) return;
+    onError?.("");
     if (remaining !== undefined && files.length > remaining) {
-      notify(t("mediaLimit"), true);
+      report(t("mediaLimit"));
       return;
     }
     onPending?.(true);
@@ -88,9 +98,8 @@ export function FileUpload({
       }
     } catch (error) {
       if (!signal.aborted)
-        notify(
+        report(
           t(error instanceof Error && !(error instanceof TypeError) ? error.message : "upload_failed"),
-          true,
         );
     } finally {
       controller.current = null;
@@ -99,7 +108,7 @@ export function FileUpload({
       refresh();
     }
   }
-  return (
+  const control = (
     <>
       <input
         type="file"
@@ -116,13 +125,44 @@ export function FileUpload({
       <button
         type="button"
         className="secondary"
-        disabled={!!progress}
+        disabled={!!progress || remaining === 0}
         onClick={() => picker.current?.click()}
       >
         {progress ? <Spinner /> : <Upload size={16} />}
         {progress || t("upload")}
       </button>
     </>
+  );
+  if (!dropZone) return control;
+  return (
+    <div
+      className={"media-drop" + (dragging ? " dragging" : "")}
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (event.dataTransfer.types.includes("Files") && !progress && remaining !== 0)
+          setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        void upload(Array.from(event.dataTransfer.files));
+      }}
+    >
+      <div className="drop-copy">
+        <Images size={22} />
+        <span>
+          <b>{t("dropMedia")}</b>
+          <small>{t("uploadHelp")}</small>
+        </span>
+      </div>
+      <div className="row wrap">
+        {control}
+        {dropZone}
+      </div>
+    </div>
   );
 }
 export function MediaGrid({
