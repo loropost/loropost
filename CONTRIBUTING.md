@@ -17,6 +17,7 @@ Use Node.js 24 LTS or newer, pnpm 11.25, Docker Compose, FFmpeg and a supported 
 From the repository root, run
 
 ```sh
+pnpm run doctor
 pnpm format
 pnpm check
 pnpm lint

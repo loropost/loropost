@@ -20,10 +20,9 @@ x-service: &service
 services:
   migrate:
     <<: *service
+    # Worker builds this image once. A second export of the same tag can race on fresh installs.
     image: loropost-worker:local
-    build:
-      context: .
-      target: worker
+    pull_policy: never
     command: ["node", "--import", "tsx", "scripts/migrate.ts"]
     restart: "no"
     healthcheck:

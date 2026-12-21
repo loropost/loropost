@@ -1,5 +1,7 @@
 # LoroPost
 
+[Español](README.es.md) · [Verification](docs/ESTADO.md) · [Changelog](CHANGELOG.md) · [GitHub Actions](https://github.com/loropost/loropost/actions/workflows/ci.yml)
+
 **Open-source social media scheduling and analytics for humans and AI agents.**
 
 Plan one post for several accounts, review each version, and see exactly which delivery needs attention. Manage multiple brands through the same publishing rules in the English and Spanish dashboard, the HTTP API and MCP tools.
@@ -12,26 +14,39 @@ Plan one post for several accounts, review each version, and see exactly which d
 
 ## Run locally
 
-Install Docker Compose and Node.js 24 LTS or newer. From a clean checkout, run
+Install Git, Docker Compose and Node.js 24 LTS or newer. To start a new installation, run
 
 ```sh
+git clone https://github.com/loropost/loropost.git
+cd loropost
 node scripts/local.mjs
 docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --build --wait
 ```
 
 Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the one-time code in `.local/setup-code`. Choose a simulated brand. Select **Start with four simulated accounts** for a sample calendar, illustrated media, a recoverable partial failure and 90 days of fictional analytics. Leave it unchecked for an empty brand. Add destinations in **Connections**. Choose **Fail the first attempt** on one to exercise recovery. Keep the environment file, setup code, client keys and signed media URLs private. Enable [two-step verification](docs/operations.md#secure-the-owner-account) in Settings and save the one-time recovery codes separately.
 
-With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
+Already cloned the project? Start with `node scripts/local.mjs` in the repository root. The script keeps an existing `.env`. With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
 
 Use **Calendar → Schedule in bulk** to [import drafts from CSV](docs/import.md), review account-specific content and confirm a batch of up to 50 schedules. Importing a file never schedules it automatically.
 
+## Operator guides
+
+| Task | Guide |
+| --- | --- |
+| Understand delivery status, post rankings and reporting gaps | [Analytics](docs/analytics.md) |
+| Check media permissions and provider review requirements | [Social connectors](docs/providers.md) and [operator policies](docs/operator-policies.md) |
+| Plan a controlled migration from another scheduler | [Account pilot](docs/pilot.md) |
+| Run a local installation or prepare a deployment | [Operations](docs/operations.md), [upgrades](docs/upgrading.md) and [Railway](docs/railway.md) |
+| Integrate a client | [MCP and Codex](docs/mcp.md), [OpenAPI](docs/openapi.json) and [JavaScript SDK](clients/sdk) |
+
 ## Develop
 
-For a host development server, install pnpm 11.25, FFmpeg and FFprobe. Stop the packaged web and worker first.
+For a host development server, install pnpm 11.25, FFmpeg and FFprobe. The offline `doctor` command checks configuration without connecting to external services. Stop the packaged web and worker first.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm local
+pnpm run doctor
 pnpm services
 pnpm migrate
 pnpm dev
@@ -56,7 +71,7 @@ pnpm bench:http
 pnpm test:browser
 ```
 
-The integration suite, load test and browser scenarios each create and dispose of an isolated database against the local demo services. Browser tests require Chrome on macOS or Playwright Chromium elsewhere. Run `pnpm test:images` to repeat them against the locally built containers. See [acceptance criteria](docs/acceptance.md), [implementation status](docs/ESTADO.md) and [security policy](SECURITY.md).
+The integration suite, load test and browser scenarios each create and dispose of an isolated database against the local demo services. Browser tests require Chrome on macOS or Playwright Chromium elsewhere. Run `pnpm test:images` to repeat them against the locally built containers. Run `pnpm test:codex` with an installed Codex CLI for a separate, local MCP interoperability check. Each uses port 3411. Run them sequentially. See [acceptance criteria](docs/acceptance.md), [implementation status](docs/ESTADO.md) and [security policy](SECURITY.md).
 
 ## Contributing
 

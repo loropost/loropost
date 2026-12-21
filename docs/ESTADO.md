@@ -1,19 +1,75 @@
-# Implementation status
+# Implementation and verification
 
-Updated 2026-12-21. Public development log. All example brands and measurements below use simulated destinations.
+Development preview, checked 2026-12-21. The results below cover [application revision 4cfc941](https://github.com/loropost/loropost/commit/4cfc9410b02a2727858dfbac92ff9da089718ca9) with isolated data. Real social accounts were never used in these checks.
 
-## Verified locally
+## Local verification
 
-- Local bootstrap, PostgreSQL 18, private S3-compatible storage, signed uploads, FFprobe, thumbnails and a persistent worker.
-- English and Spanish dashboard with brand isolation, calendar, media, per-account variants, draft revisions, batch preview, delivery attempts, analytics and scoped access.
-- Shared REST and Streamable HTTP MCP operations. Browser OAuth authorization-code flow with exact, pre-registered redirect URLs and S256 PKCE. API and MCP keys are separate.
-- A clean browser test creates a brand, uploads a video via a signed URL, schedules a post via MCP, checks its calendar entry, restarts the worker, observes one simulated failure, retries it and confirms one receipt per account. The same test checks browser uploads, a second read-only client and an authorization-code replay.
-- A local burst with two independent Node processes and four consumers each against PostgreSQL in Docker. The workers handled 498 and 502 simulated deliveries. The run produced 1,000 unique receipts with zero duplicate sends. Median start delay was 1.51 seconds and p95 was 2.38 seconds. This does not measure external provider throughput.
+| Check | Result |
+| --- | --- |
+| Locked install, TypeScript, formatting, generated OpenAPI and license notices | Passed |
+| Configuration, connector, time zone, security and SDK unit tests | 23 passed |
+| PostgreSQL and S3 integration suite | 29 passed |
+| Browser scenarios against the production build | 6 passed |
+| Same six scenarios against the Compose images | 6 passed |
+| Same six scenarios against both Railway Dockerfiles on local Docker | 6 passed |
+| Optional Codex CLI 0.178.0 check | Discovered nine read-only tools and retrieved the single authorized brand |
+| Production package audit | No known vulnerabilities reported by `pnpm audit --prod --audit-level high` during this check |
+| Railway configuration | Both service files passed schema validation. Hosted deployment remains untested. |
+
+A separate installation from a fresh public checkout exposed a duplicate image export when both the migrator and worker were building the same tag. The corrected Compose configuration builds the worker image once. With fresh image names, credentials, volumes and isolated ports, startup, simulated scheduling and a complete stop and restart passed. Replaying a two-destination schedule produced one calendar record, two distinct receipts and two accepted sends after the restart.
+
+The browser runs repeat the same six scenarios. They cover owner setup, two-step authentication, recovery codes, browser revocation, operator consent, mobile editing and upload safety, a repeated local time, bulk review, CSV import, analytics export, brand switches, the independent SDK and MCP access. The mobile composer test uses simulated destinations. It checks account-specific text and time handling. It does not certify real provider format acceptance.
+
+The MCP scenario uploads a short video, creates and schedules a draft, restarts the worker, then observes one confirmed delivery and one simulated failure. Retrying just the failed account produces two receipts from two accepted sends. The successful account has one attempt and the second has two. Another read-only client cannot issue the publish operation. The server rejects a reused OAuth code.
+
+The integration suite covers concurrent work, interrupted replies, target-level revocation, provider cooldowns, stale revisions, media immutability, encryption-key rotation, restoration with later erasures and scope isolation. See the [release checks](acceptance.md).
+
+## Local load samples
+
+Two independent Node processes ran four consumers each against PostgreSQL in Docker. A burst of 250 posts to four simulated destinations yielded 502 and 498 claims. The run produced **1,000 confirmed targets, 1,000 receipts and zero duplicate sends**. Median delay to first attempt was 1.11 seconds, p95 was 1.71 seconds and the maximum was 1.77 seconds. Provider throughput and processing delay are outside this test.
+
+A separate loopback HTTP run used 2,000 historical posts, 8,000 targets, four concurrent clients and 160 authenticated requests. Each route was warmed once. Overall throughput in this run was 356 requests per second.
+
+| Operation | Requests | Median | p95 |
+| --- | ---: | ---: | ---: |
+| `get_overview` | 40 | 12.02 ms | 22.05 ms |
+| `get_calendar` | 40 | 8.94 ms | 17.22 ms |
+| `get_analytics` | 40 | 8.85 ms | 18.76 ms |
+| `get_top_posts` | 40 | 7.72 ms | 20.59 ms |
+
+Host Node.js was 26.12.1 with pnpm 11.25.0, Docker 28.5.1 and Compose 2.40.3. Packaged services use Node.js 24. Load, storage, network and host resources vary. These numbers describe individual local runs. They do not predict hosted performance or guarantee exactly-once behavior on third-party APIs.
 
 ## Reproduce
 
-Follow the [quick start](../README.md). Run `pnpm test`, `pnpm test:integration`, `pnpm bench`, `pnpm build` and `pnpm test:browser`. Browser tests use loopback port 3411. Start the dashboard on port 3410 with `pnpm start` and run `pnpm worker` separately.
+From the repository root, follow the [local installation](../README.md#run-locally) or [Spanish quick start](../README.es.md). The developer verification commands require the locked dependencies, FFmpeg and Playwright's browser. Keep the demo settings, empty `LIVE_PROVIDERS` and loopback ports. Browser and HTTP checks use port 3411 sequentially.
 
-## Remaining checks
+```sh
+pnpm install --frozen-lockfile
+pnpm local
+pnpm run doctor
+pnpm services
+pnpm migrate
+pnpm migrate
+pnpm check
+pnpm lint
+node scripts/railway.mjs --check
+node scripts/notices.mjs --check
+pnpm openapi
+git diff --exit-code -- docs/openapi.json
+pnpm test
+pnpm test:integration
+pnpm bench
+pnpm build
+pnpm bench:http
+pnpm test:browser
+pnpm run up
+pnpm test:images
+```
 
-Provider APIs have local contract tests. Live account authorizations, production metrics comparisons, platform reviews and pilot cutover require separate validation. Keep production credentials and private planning documents out of the source tree.
+Open [the local dashboard](http://127.0.0.1:3410) and check [health](http://127.0.0.1:3410/api/health). The optional `pnpm test:codex` check uses a temporary client configuration. Follow the [Railway image verification steps](railway.md#deployment-verification) for the other packaging path.
+
+## External validation still required
+
+The four adapters use controlled provider responses in tests. Registration, real OAuth grants, review outcomes, quotas, live posts and comparisons with native analytics remain unverified. TikTok inbox delivery still requires creator action. Public Direct Post and unattended scheduling have separate conditions. YouTube native scheduling is optional. No public SaaS, hosted template or package-registry release is part of this verification.
+
+For the next phase, verify the [provider matrix](providers.md), complete [operator disclosures](operator-policies.md) and run a [controlled account pilot](pilot.md). Keep private credentials, account inventories and test evidence outside the public repository.

@@ -1,5 +1,7 @@
 # Operating LoroPost
 
+Follow the [upgrade checklist](upgrading.md) when replacing an existing release. Use the [pilot checklist](pilot.md) before transferring responsibility for live schedules.
+
 ## Host and runtime
 
 Keep the database and bucket private. The packaged web and worker run as the Node user with a read-only root filesystem in Compose. Only the worker image contains FFmpeg. Use the same release, database, storage configuration, flags and token keyring on both. Avoid exposing the local Compose ports through a public proxy. A production installation needs a public HTTPS origin with the exact provider callback URLs, a private database and a bucket with browser access limited to signed requests.

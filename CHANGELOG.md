@@ -1,0 +1,27 @@
+# Changelog
+
+## Unreleased
+
+LoroPost is a development preview. Live provider approval, deployment and cutover are separate checkpoints. See the [verification record](docs/ESTADO.md).
+
+### Publishing and analytics
+
+- English and Spanish dashboard for multiple brands with a calendar, private media library, per-account variants, saved previews, explicit review and CSV imports.
+- Durable PostgreSQL delivery queue with independent targets, revision approvals, request IDs, receipt reconciliation, operator pause, bounded retries and late delivery review.
+- Instagram Professional, Facebook Pages, YouTube and TikTok adapters with provider-specific checks. Optional native YouTube scheduling. TikTok defaults to creator inbox transfer.
+- Account and post observations with source and date, history, rankings, permission states and restricted exports.
+
+### Interfaces and operations
+
+- HTTP API, OpenAPI schemas, Streamable HTTP MCP with scoped keys and pre-registered OAuth clients, and an independent JavaScript client with TypeScript declarations.
+- One-time owner setup, optional authenticator and recovery codes, browser session management, access audit, encrypted social credentials and rotation.
+- Operator telemetry, original-media budgets, content export, deletion ledger, encrypted local snapshots and quarantined restoration.
+- Docker Compose startup, two Railway service definitions, isolated integration and browser tests and reproducible load checks.
+
+### Installation fixes
+
+- A clean Compose build now exports the worker image once. The migration service uses that same local image.
+
+### Upgrade notes
+
+Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `015_retry_authorization.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.

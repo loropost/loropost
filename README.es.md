@@ -1,0 +1,59 @@
+# LoroPost
+
+[English](README.md) · [Estado de las pruebas](docs/ESTADO.md) · [Instalación en Railway](docs/railway.md)
+
+Gestiona varias marcas desde un mismo calendario. Puedes preparar una publicación, personalizar el texto y los archivos para cada cuenta, programarla y comprobar qué ha ocurrido en cada red. El panel está disponible en español e inglés. También puedes usar la API o conectar un agente por MCP.
+
+**Versión en desarrollo.** La instalación local incluye un simulador de Instagram, páginas de Facebook, YouTube y TikTok. Los envíos reales vienen desactivados. Los conectores necesitan credenciales y pruebas con cuentas autorizadas antes de usarlos en producción.
+
+![Resumen de una marca ficticia con seis publicaciones programadas, tres borradores y una incidencia](docs/images/overview-es.png)
+
+## Arranque rápido
+
+Necesitas Git, Node.js 24 LTS y Docker con Compose. Abre una terminal y ejecuta estos comandos desde el directorio donde quieras instalar el proyecto.
+
+```sh
+git clone https://github.com/loropost/loropost.git
+cd loropost
+node scripts/local.mjs
+docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --build --wait
+```
+
+Si ya tienes el repositorio, comienza en su carpeta y omite los dos primeros comandos. La primera compilación descarga las dependencias y las imágenes. El instalador conserva el archivo `.env` si ya existe.
+
+1. Abre [LoroPost en tu equipo](http://127.0.0.1:3410). Si la página aparece en inglés, pulsa **Español**.
+2. En la terminal de tu equipo, ejecuta `cat .local/setup-code`. Copia el código de un solo uso en **Código de instalación**. Crea la cuenta propietaria con un correo y una contraseña de 12 caracteres como mínimo. Guarda el código y los secretos fuera de cualquier chat o repositorio.
+3. Elige un nombre de marca y tu zona horaria. Selecciona **Cuentas simuladas** y marca **Empezar con cuatro cuentas simuladas** si quieres un calendario con ejemplos y 90 días de estadísticas ficticias. Deja la casilla vacía si prefieres empezar desde cero.
+4. En **Ajustes → Marca**, activa la verificación en dos pasos y guarda los códigos de recuperación por separado.
+
+## Prueba una publicación
+
+1. Pulsa **Nueva publicación**, escribe el texto común y selecciona dos cuentas. Puedes subir un MP4 con vídeo H.264, un JPEG o un PNG. Espera a que termine la verificación del archivo.
+2. En **Personalizar por cuenta**, cambia una descripción. Pulsa **Revisar** para guardar la versión y comprueba los datos de cada destino.
+3. Elige **Programar** y verifica la fecha, la zona y la hora equivalente en UTC. También puedes elegir **Publicar de inmediato**. Las marcas simuladas se quedan en tu instalación.
+4. Abre la publicación desde el calendario. Si una entrega falla, reintenta solo ese destino. Ante un resultado incierto, comprueba primero si la red ya publicó la pieza.
+5. En **Analítica**, elige una cuenta y un periodo. Un hueco indica que faltan datos. Consulta la [guía de métricas](docs/analytics.md) para interpretar los contadores.
+
+Para preparar varias piezas, abre **Calendario → Programar lote** y descarga la [plantilla CSV](apps/web/public/loropost.csv). Puedes importar hasta 50 borradores. Revisa los horarios y los posibles conflictos antes de confirmar. Consulta la [guía de importación](docs/import.md) para conocer las columnas admitidas.
+
+## Conectar una IA
+
+En **Ajustes → Acceso API y MCP**, crea una clave para MCP, elige una marca y empieza con **Leer cuentas y publicaciones**. Usa el endpoint `http://127.0.0.1:3410/mcp` desde un cliente local. Guarda la clave en una variable de entorno. La [guía de MCP y Codex](docs/mcp.md) incluye los comandos y una explicación de los permisos. Los clientes HTTP usan una clave de API distinta.
+
+## Mantener la instalación
+
+Con pnpm puedes usar `pnpm run up` y `pnpm run stop`. Si has instalado las dependencias del repositorio con `pnpm install --frozen-lockfile`, ejecuta `pnpm run doctor` para revisar la configuración sin llamar a las redes. Para detener todos los servicios conservando los datos con Docker Compose, ejecuta
+
+```sh
+docker compose -f compose.yaml -f infra/compose-app.yaml --profile app stop
+```
+
+Las programaciones locales necesitan el publicador en marcha. Apagar el equipo interrumpe los envíos locales. Una programación que YouTube ya haya aceptado puede ejecutarse aunque el equipo esté apagado. Antes de actualizar, haz una [copia y un ensayo de restauración](docs/operations.md).
+
+## Pasar a cuentas reales
+
+Prepara un dominio HTTPS y un almacenamiento privado con enlaces firmados. Revisa los [permisos por red](docs/providers.md) y las [políticas de tu instalación](docs/operator-policies.md). En TikTok, el modo inicial envía el vídeo a la bandeja del creador para terminar en la aplicación. La publicación directa requiere acceso y consentimiento específicos. En YouTube, la programación nativa es opcional.
+
+Haz un [piloto por cuenta](docs/pilot.md) antes de trasladar una cola desde otro servicio. Mantén un único responsable para cada envío y verifica las publicaciones programadas directamente en la red.
+
+La plataforma se distribuye bajo [AGPL-3.0-only](LICENSE) y el [cliente JavaScript y TypeScript](clients/sdk) bajo [Apache-2.0](clients/sdk/LICENSE). Consulta también [seguridad](SECURITY.md), [contribuciones](CONTRIBUTING.md) y [marca](TRADEMARK.md).
