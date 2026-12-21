@@ -57,9 +57,9 @@ jobs:
           pnpm test:browser
       - name: Build and verify both images
         run: |
-          pnpm up
+          pnpm run up
           curl --fail --silent http://127.0.0.1:3410/api/health
           pnpm test:images
       - name: Stop services
         if: always() && hashFiles('.env') != ''
-        run: pnpm stop
+        run: pnpm run stop

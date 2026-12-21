@@ -17,7 +17,7 @@ docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --b
 
 Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the one-time code in `.local/setup-code`. Choose a simulated brand. Add destinations in **Connections**. Choose **Fail the first attempt** on one to exercise recovery. Keep the environment file, setup code, client keys and signed media URLs private.
 
-With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm up`. Run `pnpm stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
+With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
 
 ## Develop
 
