@@ -1,0 +1,53 @@
+{
+  "name": "loropost",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24.14"
+  },
+  "scripts": {
+    "local": "node scripts/local.mjs",
+    "services": "docker compose up -d --wait db s3",
+    "migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
+    "demo": "node --env-file-if-exists=.env --import tsx scripts/demo.ts",
+    "dev": "node --env-file-if-exists=.env node_modules/next/dist/bin/next dev apps/web -H 127.0.0.1 -p 3410",
+    "build": "next build apps/web",
+    "start": "node --env-file-if-exists=.env node_modules/next/dist/bin/next start apps/web -H 127.0.0.1 -p 3410",
+    "worker": "node --env-file-if-exists=.env --import tsx apps/worker/main.ts",
+    "check": "tsc --noEmit",
+    "format": "prettier --write .",
+    "lint": "prettier --check .",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:integration": "node --env-file-if-exists=.env --import tsx --test --test-concurrency=1 tests/integration/*.test.ts",
+    "test:browser": "node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test",
+    "bench": "node --env-file-if-exists=.env --import tsx tests/benchmark.ts",
+    "openapi": "node --import tsx scripts/openapi.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/s3-request-presigner": "3.1194.0",
+    "@js-temporal/polyfill": "0.5.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "jose": "6.3.1",
+    "lucide-react": "1.94.0",
+    "next": "16.5.3",
+    "oauth4webapi": "3.8.9",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsx": "4.23.16",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2"
+  }
+}

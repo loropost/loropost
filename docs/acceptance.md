@@ -1,0 +1,11 @@
+# Release checks
+
+All ordinary tests use a local, simulated workspace. A successful response to an upload, a scheduled remote post and an inbox draft each fall short of publication. A provider must return a verifiable post identifier after confirming publication.
+
+1. From empty volumes, create the owner and a fictional brand. Upload a short MP4 once using the private S3 signing flow. Verify its contents in the worker.
+2. Connect two simulated destinations. Create a draft with an MCP client and approve the exact revision and time. Replay the request with its original key. Expect the same operation. Reject the same key with changed input.
+3. Read the web calendar. Exit and restart the worker before the deadline. Deliver to one account and fail once on the other. The first receipt stays intact while the second account alone is retried. Check API, UI and MCP results.
+4. Reject stale approvals, foreign brands, revoked keys, the wrong audience and untrusted input. Verify cancellation, timezone folds and gaps, lost replies and duplicate worker claims.
+5. Exercise two workers under a burst of 1,000 simulated deliveries. Report the observed distribution of start delays and count independent remote receipts. Test restoration with outbound delivery disabled.
+
+Production verification requires explicitly authorized accounts, provider approvals and a separate pilot.

@@ -1,0 +1,282 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  createHash,
+  timingSafeEqual,
+  scrypt,
+} from "node:crypto";
+import { z } from "zod";
+import { pool, first, transaction, type Db } from "../db/index";
+export class AppError extends Error {
+  constructor(
+    public code: string,
+    public status = 400,
+    public fields?: unknown,
+  ) {
+    super(code);
+  }
+}
+export function ensure(
+  value: unknown,
+  code = "not_found",
+  status = 404,
+  fields?: unknown,
+): asserts value {
+  if (!value) throw new AppError(code, status, fields);
+}
+export const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+export const nonce = () => randomBytes(32).toString("base64url");
+export const same = (left: string, right: string) =>
+  timingSafeEqual(Buffer.from(digest(left), "hex"), Buffer.from(digest(right), "hex"));
+export function required(name: string) {
+  const value = process.env[name];
+  ensure(value, "missing_configuration", 503);
+  return value;
+}
+export function origin() {
+  const url = new URL(required("APP_URL"));
+  ensure(
+    url.protocol === "https:" ||
+      (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)),
+    "insecure_origin",
+    503,
+  );
+  ensure(url.origin === required("APP_URL"), "invalid_origin", 503);
+  return url.origin;
+}
+export function liveNetworks() {
+  return (process.env.LIVE_PROVIDERS || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+export const demoEnabled = () => process.env.DEMO_ENABLED === "true";
+export function keys() {
+  const versions = new Map<string, Buffer>();
+  for (const entry of required("TOKEN_KEYS").split(",")) {
+    const [version, raw, extra] = entry.split(":");
+    ensure(
+      /^\d{1,5}$/.test(version) &&
+        raw &&
+        !extra &&
+        !versions.has(version) &&
+        Buffer.from(raw, "base64url").length === 32,
+      "invalid_keyring",
+      503,
+    );
+    versions.set(version, Buffer.from(raw, "base64url"));
+  }
+  return versions;
+}
+// Bind every encrypted record to its purpose and database identifier.
+export function seal(data: unknown, context: string) {
+  const [[version, key]] = keys(),
+    iv = randomBytes(12),
+    cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(context));
+  const body = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
+  return [
+    version,
+    iv.toString("base64url"),
+    body.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+  ].join(".");
+}
+export function unseal<T>(value: string, context: string): T {
+  const [version, iv, body, tag] = value.split("."),
+    key = keys().get(version);
+  ensure(key, "missing_key", 503);
+  const cipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+  cipher.setAAD(Buffer.from(context));
+  cipher.setAuthTag(Buffer.from(tag, "base64url"));
+  return JSON.parse(
+    Buffer.concat([cipher.update(Buffer.from(body, "base64url")), cipher.final()]).toString("utf8"),
+  );
+}
+async function derive(password: string, salt: string) {
+  return new Promise<Buffer>((resolve, reject) =>
+    scrypt(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }, (error, output) =>
+      error ? reject(error) : resolve(output),
+    ),
+  );
+}
+export async function hashPassword(password: string) {
+  const salt = nonce();
+  return salt + "." + (await derive(password, salt)).toString("base64url");
+}
+export async function verifyPassword(password: string, encoded?: string) {
+  const [salt, value] = (encoded || nonce() + ".").split(".");
+  const result = await derive(password, salt);
+  return same(result.toString("base64url"), value) && Boolean(encoded);
+}
+export const scopes = ["read", "analytics", "draft", "schedule", "publish"] as const;
+export type Scope = (typeof scopes)[number] | "admin";
+export type Actor = {
+  grantId: string;
+  userId: string;
+  workspaceId: string;
+  brandId: string | null;
+  accountIds: string[] | null;
+  scopes: Scope[];
+  kind: "session" | "token" | "oauth";
+  email: string;
+  role: string;
+};
+export function requireScope(actor: Actor, scope: Scope) {
+  ensure(
+    actor.scopes.includes(scope) &&
+      (scope !== "admin" || (actor.kind === "session" && actor.role === "owner")),
+    "forbidden",
+    403,
+  );
+}
+export function checkAccounts(actor: Actor, ids: string[]) {
+  ensure(
+    !actor.accountIds || ids.every((id) => actor.accountIds!.includes(id)),
+    "account_forbidden",
+    403,
+  );
+}
+export async function brandFor(db: Db, actor: Actor, brandId: string) {
+  ensure(!actor.brandId || actor.brandId === brandId, "forbidden", 403);
+  const brand = await first<{ id: string; name: string; timezone: string; simulated: boolean }>(
+    db,
+    "SELECT id,name,timezone,simulated FROM brands WHERE workspace_id=$1 AND id=$2",
+    [actor.workspaceId, brandId],
+  );
+  ensure(brand);
+  return brand;
+}
+export async function audit(
+  db: Db,
+  actor: Actor,
+  action: string,
+  subjectId?: string,
+  outcome = "success",
+) {
+  await db.query(
+    "INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome) VALUES ($1,$2,$3,$4,$5)",
+    [actor.workspaceId, actor.grantId, action, subjectId || null, outcome],
+  );
+}
+export async function limit(key: string, max: number, seconds = 60) {
+  const result = await first(
+    pool(),
+    `INSERT INTO rate_limits(bucket,hits,reset_at) VALUES($1,1,now()+$2*interval '1 second')
+ ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<=now() THEN 1 ELSE rate_limits.hits+1 END,reset_at=CASE WHEN rate_limits.reset_at<=now() THEN excluded.reset_at ELSE rate_limits.reset_at END RETURNING hits`,
+    [digest(key), seconds],
+  );
+  ensure(result && result.hits <= max, "rate_limited", 429);
+}
+export async function grant(
+  db: Db,
+  who: { workspaceId: string; userId: string },
+  access: {
+    kind: Actor["kind"];
+    label: string;
+    audience: string;
+    scopes: readonly Scope[];
+    seconds: number;
+    brandId?: string;
+    accountIds?: string[];
+  },
+) {
+  const token = "lp_" + nonce();
+  const result = await first(
+    db,
+    `INSERT INTO access_grants(workspace_id,user_id,label,kind,fingerprint,scopes,brand_id,account_ids,audience,expires_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+$10*interval '1 second') RETURNING id,expires_at AS "expiresAt"`,
+    [
+      who.workspaceId,
+      who.userId,
+      access.label,
+      access.kind,
+      digest(token),
+      access.scopes,
+      access.brandId,
+      access.accountIds,
+      access.audience,
+      access.seconds,
+    ],
+  );
+  return { id: result!.id as string, token, expiresAt: result!.expiresAt as Date };
+}
+export async function authenticate(
+  token: string | undefined,
+  audience: "web" | "mcp" | "api",
+): Promise<Actor> {
+  ensure(token && /^lp_[a-zA-Z0-9_-]{43}$/.test(token), "unauthorized", 401);
+  const actor = await first<Actor>(
+    pool(),
+    `SELECT a.id AS "grantId",a.workspace_id AS "workspaceId",a.user_id AS "userId",a.brand_id AS "brandId",a.account_ids AS "accountIds",a.kind,a.scopes,u.email,m.role FROM access_grants a JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=a.user_id WHERE a.fingerprint=$1 AND audience=$2 AND revoked_at IS NULL AND expires_at>now()`,
+    [digest(token), audience],
+  );
+  ensure(actor && (actor.kind === "session") === (audience === "web"), "unauthorized", 401);
+  return actor;
+}
+const credentials = z.strictObject({
+  email: z.email().max(254).toLowerCase(),
+  password: z.string().min(12).max(256),
+  code: z.string().max(256).optional(),
+});
+export async function signIn(input: unknown, setup: boolean) {
+  const { email, password, code } = credentials.parse(input);
+  await limit("login", 30, 60);
+  await limit("login:" + email, 8, 300);
+  if (setup) {
+    ensure(code && same(digest(code), required("BOOTSTRAP_HASH")), "invalid_credentials", 401);
+    keys();
+    const passwordHash = await hashPassword(password);
+    return transaction(async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(534820042)");
+      ensure(!(await first(db, "SELECT 1 FROM installation")), "already_configured", 409);
+      const user = await first(
+        db,
+        "INSERT INTO users(email,password_hash) VALUES ($1,$2) RETURNING id",
+        [email, passwordHash],
+      );
+      await db.query("INSERT INTO installation(owner_id) VALUES ($1)", [user!.id]);
+      const workspace = await first(db, "INSERT INTO workspaces(name) VALUES ('Studio') RETURNING id");
+      await db.query("INSERT INTO memberships(workspace_id,user_id,role) VALUES ($1,$2,'owner')", [
+        workspace!.id,
+        user!.id,
+      ]);
+      return session(db, workspace!.id, user!.id);
+    });
+  }
+  const row = await first(
+    pool(),
+    "SELECT u.id,u.password_hash,m.workspace_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1 AND m.role='owner'",
+    [email],
+  );
+  ensure((await verifyPassword(password, row?.password_hash)) && row, "invalid_credentials", 401);
+  return session(pool(), row.workspace_id, row.id);
+}
+function session(db: Db, workspaceId: string, userId: string) {
+  return grant(
+    db,
+    { workspaceId, userId },
+    { kind: "session", label: "Web", scopes: [...scopes, "admin"], audience: "web", seconds: 43200 },
+  );
+}
+export function publicError(error: unknown): AppError {
+  if (error instanceof AppError) return error;
+  if (error instanceof z.ZodError)
+    return new AppError(
+      "invalid_input",
+      400,
+      error.issues.slice(0, 12).map((issue) => issue.path.join(".")),
+    );
+  if (error instanceof SyntaxError) return new AppError("invalid_input", 400);
+  const code = (error as { code?: string })?.code;
+  if (code === "23505") return new AppError("conflict", 409);
+  if (code === "23503") return new AppError("in_use", 409);
+  if (code === "40001" || code === "40P01") return new AppError("concurrent_update", 409);
+  console.error(
+    "Internal error",
+    error instanceof Error ? error.name : "unknown",
+    /^[A-Z0-9_]{3,24}$/.test(code ?? "") ? code : "",
+  );
+  return new AppError("internal_error", 500);
+}

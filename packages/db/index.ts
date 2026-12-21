@@ -1,0 +1,48 @@
+import pg, { type PoolClient, type QueryResultRow } from "pg";
+export type Db = Pick<PoolClient, "query">;
+const globals = globalThis as typeof globalThis & { loroPool?: pg.Pool };
+export function pool() {
+  if (!process.env.DATABASE_URL) throw new Error("Missing DATABASE_URL");
+  if (!globals.loroPool) {
+    const size = Number(process.env.DB_POOL_SIZE || 8);
+    if (!Number.isInteger(size) || size < 1 || size > 64) throw new Error("Invalid pool size");
+    globals.loroPool = new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: size,
+      connectionTimeoutMillis: 5000,
+      idleTimeoutMillis: 30000,
+      statement_timeout: 15000,
+      idle_in_transaction_session_timeout: 30000,
+      application_name: "loropost",
+      options: "-c timezone=UTC",
+    });
+    globals.loroPool.on("error", () => console.error("Database connection closed"));
+  }
+  return globals.loroPool;
+}
+export async function transaction<T>(work: (db: PoolClient) => Promise<T>) {
+  const db = await pool().connect();
+  try {
+    await db.query("BEGIN");
+    const result = await work(db);
+    await db.query("COMMIT");
+    return result;
+  } catch (error) {
+    await db.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+export async function first<T extends QueryResultRow = pg.QueryResultRow>(
+  db: Db,
+  sql: string,
+  params: unknown[] = [],
+): Promise<T | undefined> {
+  return (await db.query<T>(sql, params)).rows[0];
+}
+export async function closeDb() {
+  const existing = globals.loroPool;
+  delete globals.loroPool;
+  await existing?.end();
+}

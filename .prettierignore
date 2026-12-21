@@ -1,0 +1,9 @@
+pnpm-lock.yaml
+**/.next
+**/next-env.d.ts
+.local/
+coverage/
+*.md
+test-results/
+playwright-report/
+docs/openapi.json
