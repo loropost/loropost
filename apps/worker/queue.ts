@@ -14,8 +14,13 @@ export type Options = {
 type ClaimRow = Omit<Delivery, "save" | "check" | "checkpoint"> & {
   encrypted: string | null;
   approved: boolean;
+  requestedAt: Date;
   state: string;
 };
+// Session logout preserves owner approvals. A revoked machine grant must stop its retries.
+const retryAuthorized = `(t.retry_grant_id IS NULL OR EXISTS(
+  SELECT 1 FROM access_grants retry WHERE retry.id=t.retry_grant_id AND retry.workspace_id=t.workspace_id
+  AND (retry.kind='session' OR retry.revoked_at IS NULL)))`;
 async function claim(options: Options) {
   const maxDelay = deliveryWindowMs();
   if (maxDelay === null) return;
@@ -27,9 +32,10 @@ async function claim(options: Options) {
       db,
       `SELECT t.id,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",t.post_id AS "postId",t.account_id AS "accountId",
  t.revision,t.attempt,t.polls,t.native_at AS "nativeAt",t.state,t.run_at AS "runAt",t.checkpoint AS encrypted,p.scheduled_at AS "scheduledAt",
+ COALESCE(t.retry_requested_at,t.native_at-interval '15 minutes',p.scheduled_at) AS "requestedAt",
  (SELECT ok.creator_mode FROM approvals ok WHERE ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL) AS "creatorMode",
  a.network,a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,a.behavior,r.content,
- (p.revision=t.revision AND p.status='scheduled' AND EXISTS(
+ (p.revision=t.revision AND p.status='scheduled' AND ${retryAuthorized} AND EXISTS(
  SELECT 1 FROM approvals ok JOIN access_grants g ON ok.grant_id=g.id WHERE ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL
  AND ok.scheduled_at=p.scheduled_at AND (g.kind='session' OR g.revoked_at IS NULL))) AS approved
  FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN post_revisions r ON r.post_id=t.post_id AND r.revision=t.revision
@@ -45,7 +51,9 @@ async function claim(options: Options) {
     const enabled = row.simulated
       ? demoEnabled()
       : liveNetworks().includes(row.network) && !!options.live;
-    const late = operation === "send" && now.getTime() - row.runAt.getTime() > maxDelay;
+    const late =
+      operation === "send" &&
+      (!row.requestedAt || now.getTime() - row.requestedAt.getTime() > maxDelay);
     if (!row.approved || !enabled || late) {
       const reason = !row.approved ? "approval_revoked" : !enabled ? "provider_disabled" : "too_late";
       await db.query(
@@ -106,7 +114,7 @@ async function claim(options: Options) {
  JOIN social_accounts a ON a.id=t.account_id AND a.state='active' JOIN workspaces w ON w.id=t.workspace_id AND NOT w.paused
  JOIN approvals ok ON ok.post_id=t.post_id AND ok.revision=t.revision AND ok.scheduled_at=p.scheduled_at AND ok.invalidated_at IS NULL
  JOIN access_grants g ON g.id=ok.grant_id AND (g.kind='session' OR g.revoked_at IS NULL)
- WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending'
+ WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending' AND ${retryAuthorized}
    AND a.grant_id IS NOT DISTINCT FROM $3 AND a.remote_id=$4`,
             [row.id, lease, row.grantId, row.remoteId],
           ),

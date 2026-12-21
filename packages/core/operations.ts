@@ -263,10 +263,14 @@ const handlers: Handlers = {
       WHERE a.workspace_id=g.workspace_id AND a.brand_id=g.brand_id AND a.id=ANY(g.account_ids) ORDER BY a.created_at,a.id
     ) END AS accounts,approved.pending
     FROM access_grants g CROSS JOIN LATERAL (
-     SELECT count(*)::int AS pending FROM approvals ok
-     WHERE ok.grant_id=g.id AND ok.invalidated_at IS NULL AND EXISTS (
-       SELECT 1 FROM post_targets t WHERE t.post_id=ok.post_id AND t.revision=ok.revision
-       AND t.state IN ('queued','sending','processing'))
+     SELECT count(*)::int AS pending FROM (
+       SELECT ok.post_id FROM approvals ok
+       WHERE ok.grant_id=g.id AND ok.invalidated_at IS NULL AND EXISTS (
+         SELECT 1 FROM post_targets t WHERE t.post_id=ok.post_id AND t.revision=ok.revision
+         AND t.state IN ('queued','sending','processing'))
+       UNION
+       SELECT t.post_id FROM post_targets t WHERE t.retry_grant_id=g.id AND t.state IN ('queued','sending','processing')
+     ) work
     ) approved
     WHERE g.workspace_id=$1 AND g.user_id=$2 AND g.kind<>'session' AND g.revoked_at IS NULL
     AND (g.expires_at>now() OR approved.pending>0)
@@ -324,8 +328,10 @@ const handlers: Handlers = {
     // rewrite provider work already in progress or awaiting reconciliation.
     const posts = await db.query(
       `SELECT p.id FROM approvals ok JOIN posts p ON p.id=ok.post_id AND p.revision=ok.revision
-      WHERE ok.grant_id=$1 AND ok.invalidated_at IS NULL AND p.status='scheduled'
-      AND EXISTS(SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state='queued')
+      WHERE ok.invalidated_at IS NULL AND p.status='scheduled'
+      AND (ok.grant_id=$1 OR p.id IN (SELECT post_id FROM post_targets WHERE retry_grant_id=$1 AND state='queued'))
+      AND EXISTS(SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state='queued'
+      AND (ok.grant_id=$1 OR t.retry_grant_id=$1))
       ORDER BY p.id FOR UPDATE OF p`,
       [row.id],
     );
@@ -333,7 +339,7 @@ const handlers: Handlers = {
       const ids = posts.rows.map((post) => post.id);
       await db.query(
         `UPDATE post_targets t SET state='cancelled',error_code='approval_revoked',run_at=NULL,native_at=NULL
-        FROM approvals ok WHERE ok.post_id=ANY($1) AND ok.grant_id=$2 AND ok.invalidated_at IS NULL
+        FROM approvals ok WHERE ok.post_id=ANY($1) AND (ok.grant_id=$2 OR t.retry_grant_id=$2) AND ok.invalidated_at IS NULL
         AND ok.post_id=t.post_id AND ok.revision=t.revision AND t.state='queued' AND t.checkpoint IS NULL`,
         [ids, row.id],
       );
@@ -344,7 +350,8 @@ const handlers: Handlers = {
         [ids],
       );
       await db.query(
-        `UPDATE approvals SET invalidated_at=now() WHERE post_id=ANY($1) AND grant_id=$2 AND invalidated_at IS NULL`,
+        `UPDATE approvals SET invalidated_at=now() WHERE post_id=ANY($1) AND invalidated_at IS NULL
+          AND (grant_id=$2 OR EXISTS (SELECT 1 FROM posts p WHERE p.id=approvals.post_id AND p.status='cancelled'))`,
         [ids, row.id],
       );
     }

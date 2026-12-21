@@ -439,9 +439,10 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
     issues,
   );
   const result = await db.query(
-    `UPDATE post_targets SET state='queued',error_code=NULL,run_at=now(),lease_until=NULL,lease_id=NULL,started_at=NULL
+    `UPDATE post_targets SET state='queued',error_code=NULL,run_at=now(),lease_until=NULL,lease_id=NULL,started_at=NULL,
+    retry_requested_at=now(),retry_grant_id=$4
  WHERE post_id=$1 AND revision=$2 AND state='failed' AND remote_id IS NULL AND checkpoint IS NULL AND account_id=ANY($3) RETURNING id`,
-    [post.id, post.revision, input.accountIds],
+    [post.id, post.revision, input.accountIds, actor.grantId],
   );
   ensure(result.rowCount === input.accountIds.length, "not_retryable", 409);
   await db.query("UPDATE posts SET status='scheduled',updated_at=now() WHERE id=$1", [post.id]);
