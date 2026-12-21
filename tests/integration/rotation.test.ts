@@ -37,6 +37,11 @@ test("key rotation preserves pending revocations and delivery checkpoints and wa
     targetId,
     seal(checkpoint, "delivery:" + targetId),
   ]);
+  const seed = { base32: nonce() };
+  await pool().query(
+    "INSERT INTO authenticators(user_id,secret,last_counter,recovery_hashes) VALUES ($1,$2,100,'{}')",
+    [actor.userId, seal(seed, "authenticator:" + actor.userId)],
+  );
   const id = digest(nonce());
   await pool().query(
     "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES($1,$2,$3,'selection',$4,now()+interval '10 minutes')",
@@ -58,6 +63,11 @@ test("key rotation preserves pending revocations and delivery checkpoints and wa
     [grantId, targetId],
   );
   assert.deepEqual(unseal(row!.credentials, "grant:" + grantId), credentials);
+  const factor = await first(pool(), "SELECT secret FROM authenticators WHERE user_id=$1", [
+    actor.userId,
+  ]);
+  assert.match(factor!.secret, /^2\./);
+  assert.deepEqual(unseal(factor!.secret, "authenticator:" + actor.userId), seed);
   assert.deepEqual(unseal(row!.pending, "revoke:" + grantId), credentials);
   assert.deepEqual(unseal(row!.checkpoint, "delivery:" + targetId), checkpoint);
 });

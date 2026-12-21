@@ -108,6 +108,7 @@ async function sanitize(db: pg.Client) {
  DELETE FROM request_keys;
  DELETE FROM media_staging;
  DELETE FROM auth_flows;
+ DELETE FROM authenticators;
  DELETE FROM pending_revocations;
  DELETE FROM rate_limits;
  DELETE FROM worker_heartbeats;

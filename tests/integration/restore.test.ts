@@ -27,6 +27,10 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
     await rm(root, { force: true, recursive: true });
   });
   await pool().query("INSERT INTO installation(owner_id) VALUES($1)", [actor.userId]);
+  await pool().query(
+    "INSERT INTO authenticators(user_id,secret,last_counter,recovery_hashes) VALUES($1,'disabled',1,'{}')",
+    [actor.userId],
+  );
   await execute(actor, "create_brand", {
     name: "Archive example",
     requestId: randomUUID(),
@@ -87,6 +91,7 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
         .rowCount,
       0,
     );
+    assert.equal((await recovered.query("SELECT user_id FROM authenticators")).rowCount, 0);
     const owner = await recovered.query("SELECT password_hash FROM users WHERE id=$1", [actor.userId]);
     const password = (await readFile(retained.passwordFile!, "utf8")).trim();
     assert(await verifyPassword(password, owner.rows[0].password_hash));

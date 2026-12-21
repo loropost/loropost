@@ -5,6 +5,7 @@ if (!current) throw new Error("Missing active key version");
 try {
   let outstanding = 0;
   for (const [table, id, column, context] of [
+    ["authenticators", "user_id", "secret", "authenticator"],
     ["oauth_grants", "id", "credentials", "grant"],
     ["post_targets", "id", "checkpoint", "delivery"],
     ["pending_revocations", "grant_id", "credentials", "revoke"],

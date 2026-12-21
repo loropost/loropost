@@ -693,5 +693,67 @@ export const messages = {
     "Access removed locally. Provider confirmation is pending. Check System health.",
     "Acceso local retirado. Falta la confirmación de la red. Consulta Estado del sistema.",
   ],
+  twoStep: ["Two-step verification", "Verificación en dos pasos"],
+  factorIntro: [
+    "Add a code from an authenticator app when signing in. Your other sessions will close when you change this setting.",
+    "Añade un código de una app de autenticación al iniciar sesión. Tus otras sesiones se cerrarán al cambiar este ajuste.",
+  ],
+  factorOn: ["Authenticator connected", "Aplicación de autenticación conectada"],
+  factorOnHint: [
+    "Use a fresh code from your authenticator app. You can also use a single recovery code.",
+    "Utiliza un código nuevo de tu app de autenticación. También puedes usar un código de recuperación.",
+  ],
+  factorCode: ["Authenticator or recovery code", "Código de autenticación o recuperación"],
+  factorSetup: ["Set up authenticator", "Configurar autenticador"],
+  factorConfirm: ["Turn on two-step verification", "Activar verificación en dos pasos"],
+  factorReset: ["Replace recovery codes", "Renovar códigos de recuperación"],
+  factorRemove: ["Turn off two-step verification", "Desactivar verificación en dos pasos"],
+  factorRemoved: [
+    "Two-step verification is off. Your other sessions have been closed.",
+    "Se ha desactivado la verificación en dos pasos y se han cerrado tus otras sesiones.",
+  ],
+  factorLoss: [
+    "Disabling this protection will invalidate all recovery codes. Your password alone will allow sign-in.",
+    "Si desactivas esta protección se invalidarán todos los códigos de recuperación. Bastará con tu contraseña para iniciar sesión.",
+  ],
+  factorReplaceHelp: [
+    "All previous recovery codes will stop working. Save the new ones before closing this window.",
+    "Todos los códigos anteriores dejarán de funcionar. Guarda los nuevos antes de cerrar esta ventana.",
+  ],
+  factorScan: [
+    "Scan this QR code or enter the setup key in an authenticator app. Confirm within five minutes.",
+    "Escanea este código QR o introduce la clave en una app de autenticación. Confirma en cinco minutos.",
+  ],
+  factorQR: ["Authenticator setup QR code", "Código QR del autenticador"],
+  factorManual: ["Enter a setup key manually", "Introducir la clave manualmente"],
+  factorDigits: ["Six-digit code", "Código de seis dígitos"],
+  factorCodes: ["Save your recovery codes", "Guarda tus códigos de recuperación"],
+  factorRemaining: ["Recovery codes remaining", "Códigos de recuperación restantes"],
+  factorCodesHelp: [
+    "Each code works once with your password. Store them in a secure place separate from this device. They appear only now.",
+    "Cada código funciona una sola vez junto con tu contraseña. Guárdalos en un lugar seguro y separado de este dispositivo. Solo se muestran ahora.",
+  ],
+  factorDownload: ["Download codes", "Descargar códigos"],
+  factorSaved: ["I saved the codes", "He guardado los códigos"],
+  factorRequired: [
+    "Enter a fresh code to confirm your identity.",
+    "Introduce un código nuevo para confirmar tu identidad.",
+  ],
+  factor_required: [
+    "Enter a fresh code to confirm your identity.",
+    "Introduce un código nuevo para confirmar tu identidad.",
+  ],
+  invalid_factor: [
+    "This code is invalid or has already been used. Try a fresh code.",
+    "Este código no es válido o ya se ha utilizado. Prueba con un código nuevo.",
+  ],
+  already_enrolled: [
+    "An authenticator is already active. Refresh Settings.",
+    "Ya hay un autenticador activo. Actualiza los ajustes.",
+  ],
+  enrollment_expired: [
+    "Setup expired. Start again with a new QR code.",
+    "Ha caducado la configuración. Empieza de nuevo con otro código QR.",
+  ],
 } as const;
 export type Message = keyof typeof messages;

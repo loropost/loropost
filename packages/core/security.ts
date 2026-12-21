@@ -219,9 +219,10 @@ const credentials = z.strictObject({
   email: z.email().max(254).toLowerCase(),
   password: z.string().min(12).max(256),
   code: z.string().max(256).optional(),
+  factor: z.string().trim().max(64).optional(),
 });
 export async function signIn(input: unknown, setup: boolean) {
-  const { email, password, code } = credentials.parse(input);
+  const { email, password, code, factor } = credentials.parse(input);
   await limit("login", 30, 60);
   await limit("login:" + email, 8, 300);
   if (setup) {
@@ -252,17 +253,26 @@ export async function signIn(input: unknown, setup: boolean) {
   );
   ensure((await verifyPassword(password, row?.password_hash)) && row, "invalid_credentials", 401);
   return transaction(async (db) => {
-    const current = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR SHARE", [row.id]);
+    const current = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [row.id]);
     ensure(current?.password_hash === row.password_hash, "invalid_credentials", 401);
-    return session(db, row.workspace_id, row.id);
+    const { consumeFactor } = await import("./factors");
+    const method = await consumeFactor(db, row.id, factor);
+    const created = await session(db, row.workspace_id, row.id);
+    if (method)
+      await db.query(
+        "INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome) VALUES ($1,$2,$3,$4,'success')",
+        [row.workspace_id, created.id, "sign_in_" + method, row.id],
+      );
+    return created;
   });
 }
 export async function changePassword(actor: Actor, input: unknown) {
   requireScope(actor, "admin");
-  const { currentPassword, newPassword } = z
+  const { currentPassword, newPassword, factor } = z
     .strictObject({
       currentPassword: z.string().min(12).max(256),
       newPassword: z.string().min(12).max(256),
+      factor: z.string().trim().max(64).optional(),
     })
     .parse(input);
   await limit("password:" + actor.userId, 6, 300);
@@ -272,18 +282,23 @@ export async function changePassword(actor: Actor, input: unknown) {
       actor.userId,
     ]);
     ensure(await verifyPassword(currentPassword, user?.password_hash), "invalid_credentials", 401);
+    const { consumeFactor } = await import("./factors");
+    await consumeFactor(db, actor.userId, factor);
     await db.query("UPDATE users SET password_hash=$1 WHERE id=$2", [
       await hashPassword(newPassword),
       actor.userId,
     ]);
-    await db.query(
-      "UPDATE access_grants SET revoked_at=now() WHERE kind='session' AND user_id=$1 AND revoked_at IS NULL",
-      [actor.userId],
-    );
-    await db.query("DELETE FROM auth_flows WHERE user_id=$1", [actor.userId]);
     await audit(db, actor, "change_password", actor.userId);
-    return session(db, actor.workspaceId, actor.userId);
+    return replaceSessions(db, actor);
   });
+}
+export async function replaceSessions(db: Db, actor: Actor) {
+  await db.query(
+    "UPDATE access_grants SET revoked_at=now() WHERE kind='session' AND user_id=$1 AND revoked_at IS NULL",
+    [actor.userId],
+  );
+  await db.query("DELETE FROM auth_flows WHERE user_id=$1", [actor.userId]);
+  return session(db, actor.workspaceId, actor.userId);
 }
 function session(db: Db, workspaceId: string, userId: string) {
   return grant(

@@ -696,6 +696,28 @@
 .connection-row .grow {
   min-width: 120px;
 }
+.factor-qr {
+  max-width: 100%;
+  height: auto;
+  align-self: center;
+  image-rendering: pixelated;
+}
+.factor-codes {
+  display: grid;
+  gap: 4px;
+}
+.factor-codes code {
+  text-align: center;
+  user-select: all;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  letter-spacing: 0.02em;
+}
+details .secret {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
 .secret {
   padding: 17px;
   user-select: all;

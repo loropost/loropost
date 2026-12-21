@@ -26,13 +26,22 @@ An owner can download each brand from **Settings → Brand**. The private NDJSON
 
 Only an owner can delete a local draft or a cancelled item. The server checks its current revision and every past delivery. A send attempt, remote evidence or active reservation prevents erasure through this action. Deleting a draft erases its revision history while keeping the media library intact. Remove unused media separately. Audit records and a deletion ledger retain IDs without draft content. Preserve later erasures separately from old archives.
 
-## Rotate social token encryption keys
+## Secure the owner account
+
+1. Open **Settings → Brand → Set up authenticator** and verify your current password. In the next five minutes, scan the QR code with a trusted authenticator app or enter the setup key manually. The server renders the QR code locally. Confirm one six-digit code to enable the factor.
+2. Keep the ten recovery codes in a secure place separate from this installation. Each works once alongside your password. Sign in again with a fresh app code to verify enrollment. Your other sessions close when you enable or change the factor.
+3. To replace a lost device, sign in with a recovery code. Use another unused recovery code with your password to disable the old authenticator. Enroll the new device immediately. Replace the remaining recovery codes while you still have access to your factor. Enabling or replacing recovery codes does not revoke machine keys. Review those separately.
+4. Keep host and phone clocks synchronized. Time-based codes follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) with a 30-second step. Only the current or immediately preceding step can pass and a consumed step cannot be replayed. Password changes also require a fresh code. The enrollment seed stays encrypted with the server keyring. Recovery codes have high entropy and are stored as one-way digests. See [OWASP's MFA guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) for operational considerations.
+
+An installation backup contains sensitive credentials even if the backup is encrypted. Restoration deliberately clears authenticator enrollment and recovery codes along with sessions. Re-enroll before exposing the recovered application. There is no email or support bypass.
+
+## Rotate credential encryption keys
 
 Keep `TOKEN_KEYS` in a secret manager outside the database. Use independent 32-byte random values encoded as base64url and a unique numeric version for every key.
 
 1. Add the new version to the end of the current list on every instance. Reload all instances so they can decrypt both versions.
 2. On every instance, move the new version to the front, for example `2:<new>,1:<old>`. Wait until all old processes have drained.
-3. Run `pnpm run rotate` with the same environment, or `node --import tsx scripts/rotate.ts` in a maintenance worker. It rewrites social grants, recovery checkpoints and pending revocations in batches. Exit status 2 means old keys are still needed by open flows or locked rows. Repeat after outstanding work finishes.
+3. Run `pnpm run rotate` with the same environment, or `node --import tsx scripts/rotate.ts` in a maintenance worker. It rewrites authenticator seeds, social grants, recovery checkpoints and pending revocations in batches. Exit status 2 means old keys are still needed by open flows or locked rows. Repeat after outstanding work finishes.
 4. Only retire active access to a previous key when counts are zero and the new deployment is stable. Follow the retention policy for offline backups. Changing an encryption key by itself does not revoke a provider grant.
 
 ## Back up a local Compose installation
@@ -61,7 +70,7 @@ pnpm run restore .local/backups/snapshot-EXAMPLE .local/erased-items.json
 The command creates a new `loropost_recovery_*` database. It never switches or replaces the active one. It pauses workspaces, invalidates approvals, cancels queued deliveries, flags in-flight items as uncertain, revokes sessions and machine keys, removes provider credentials and live network observations, clears remote identities and generates a new password file for the existing owner. Authored posts and simulated examples remain unless excluded by the erasure ledger. Verify later takedowns and workspace-level erasure requests independently before allowing access. Native schedules and remote grants survive outside this installation.
 
 1. Check the printed counts. Record the previous connection settings. Point `POSTGRES_DATABASE` and the database name in `DATABASE_URL` at the new database. Keep a fresh token keyring and independent service credentials.
-2. Start the local stack with `pnpm run up`. Use the recovery password file to sign in and immediately change the password. Recheck account deletions, restored content and the activity log. Remove the temporary password file securely.
+2. Start the local stack with `pnpm run up`. Use the recovery password file to sign in and immediately change the password. Enroll a new authenticator. Recheck account deletions, restored content and the activity log. Remove the temporary password file securely.
 3. Reconcile all remote and uncertain deliveries before reauthorizing accounts. Recreate required machine keys with minimal scopes. Only approve reviewed drafts again, one destination at a time. Enable delivery and resume the workspace after a supervised rehearsal.
 4. A rollback must also start paused. Do not start a previous database against live credentials while another installation can own the same queue.
 

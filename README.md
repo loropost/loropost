@@ -19,7 +19,7 @@ node scripts/local.mjs
 docker compose -f compose.yaml -f infra/compose-app.yaml --profile app up -d --build --wait
 ```
 
-Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the one-time code in `.local/setup-code`. Choose a simulated brand. Select **Start with four simulated accounts** for a sample calendar, illustrated media, a recoverable partial failure and 90 days of fictional analytics. Leave it unchecked for an empty brand. Add destinations in **Connections**. Choose **Fail the first attempt** on one to exercise recovery. Keep the environment file, setup code, client keys and signed media URLs private.
+Open [the local dashboard](http://127.0.0.1:3410) and create the owner using the one-time code in `.local/setup-code`. Choose a simulated brand. Select **Start with four simulated accounts** for a sample calendar, illustrated media, a recoverable partial failure and 90 days of fictional analytics. Leave it unchecked for an empty brand. Add destinations in **Connections**. Choose **Fail the first attempt** on one to exercise recovery. Keep the environment file, setup code, client keys and signed media URLs private. Enable [two-step verification](docs/operations.md#secure-the-owner-account) in Settings and save the one-time recovery codes separately.
 
 With pnpm 11.25, the equivalent commands are `pnpm local` and `pnpm run up`. Run `pnpm run stop` to stop all four services and retain the volumes. The app binds to loopback. Review the [provider configuration](docs/providers.md) before enabling real accounts.
 

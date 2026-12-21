@@ -27,6 +27,7 @@ export function SignIn({
   change: (locale: Language) => void;
   source: string;
 }) {
+  const [needsFactor, setNeedsFactor] = useState(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [shown, setShown] = useState(false);
@@ -42,7 +43,11 @@ export function SignIn({
       });
       window.location.reload();
     } catch (error) {
-      setError(t(error instanceof Error ? error.message : "network_error"));
+      const reason = error instanceof Error ? error.message : "network_error";
+      if (reason === "factor_required") {
+        setNeedsFactor(true);
+        setError("");
+      } else setError(t(reason));
       setBusy(false);
     }
   }
@@ -90,6 +95,23 @@ export function SignIn({
               </button>
             </span>
           </Group>
+          {needsFactor && !setup && (
+            <>
+              <p>{t("factorOnHint")}</p>
+              <Group label={t("factorCode")}>
+                <input
+                  name="factor"
+                  required
+                  autoFocus
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  minLength={6}
+                  maxLength={64}
+                />
+              </Group>
+            </>
+          )}
           {setup && (
             <Group label={t("code")}>
               <input

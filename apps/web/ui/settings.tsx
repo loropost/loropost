@@ -1,4 +1,5 @@
 "use client";
+import { FactorPanel, FactorInput, useFactorStatus } from "./factors";
 import { Health } from "./monitoring";
 import { useState } from "react";
 import { KeyRound, Copy, ShieldCheck, Plus, Pause, Play } from "lucide-react";
@@ -33,6 +34,7 @@ export function Settings() {
   const [creating, setCreating] = useState(false),
     [limited, setLimited] = useState(false);
   const [zone, setZone] = useState(brand.timezone);
+  const security = useFactorStatus();
   const [token, setToken] = useState("");
   const { busy, run } = useAction();
   const grants = useQuery<{ items: Grant[] }>("list_access", {}, tab === "access");
@@ -114,7 +116,8 @@ export function Settings() {
               {t(overview.paused ? "resumeAll" : "pauseAll")}
             </button>
           </section>
-          <PasswordForm />
+          <PasswordForm needsFactor={security.status?.enabled} />
+          <FactorPanel state={security} />
           <section className="card padded flow">
             <h2>{t("exportBrand")}</h2>
             <p>{t("exportBrandHelp")}</p>
@@ -310,7 +313,7 @@ export function Settings() {
     </div>
   );
 }
-function PasswordForm() {
+function PasswordForm({ needsFactor }: { needsFactor?: boolean }) {
   const { t, notify } = useStudio();
   const { run, busy } = useAction();
   return (
@@ -326,6 +329,7 @@ function PasswordForm() {
           await send("/api/session", {
             action: "change_password",
             currentPassword: values.get("currentPassword"),
+            factor: values.get("factor") || undefined,
             newPassword: values.get("newPassword"),
           });
           form.reset();
@@ -347,7 +351,8 @@ function PasswordForm() {
           />
         </Group>
       ))}
-      <button className="secondary" disabled={busy}>
+      {needsFactor && <FactorInput />}
+      <button className="secondary" disabled={busy || needsFactor === undefined}>
         {t("changePassword")}
       </button>
     </form>
