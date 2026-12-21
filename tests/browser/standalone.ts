@@ -14,6 +14,7 @@ export async function standalone(
   options: {
     mode?: "self-hosted" | "cloud";
     localYouTube?: boolean;
+    localTikTok?: boolean;
     publicYouTubePolicies?: boolean;
     publicTikTokInboxPolicy?: boolean;
     publicInstagramPolicy?: boolean;
@@ -35,7 +36,10 @@ export async function standalone(
   // endpoint. The browser never follows the provider URL or receives a grant.
   const providers = options.localYouTube
     ? {
-        LIVE_PROVIDERS: "youtube",
+        LIVE_PROVIDERS: options.localTikTok ? "youtube,tiktok" : "youtube",
+        ...(options.localTikTok
+          ? { TIKTOK_CLIENT_ID: "local-tiktok", TIKTOK_CLIENT_SECRET: secret() }
+          : {}),
         YOUTUBE_CLIENT_ID: "local-only.example.invalid",
         YOUTUBE_CLIENT_SECRET: secret(),
         DISABLE_DELIVERIES: "true",

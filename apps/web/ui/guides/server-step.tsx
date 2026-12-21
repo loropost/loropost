@@ -127,8 +127,8 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
           <h4>{text("Operator pages on Web", "Páginas del operador en Web")}</h4>
           <p>
             {text(
-              "Set these names to the public HTTPS pages for your installation. Sign out and in to accept the current policies after you deploy.",
-              "Asigna a estas variables las páginas HTTPS públicas de tu instalación. Tras desplegar, cierra la sesión y vuelve a entrar para aceptar las políticas actualizadas.",
+              "Use your installation’s public HTTPS pages. When the text changes, update POLICY_VERSION. The owner can review the new version from Connections.",
+              "Usa las páginas HTTPS públicas de tu instalación. Cuando cambie el texto, actualiza POLICY_VERSION. El propietario podrá aceptar la nueva versión desde Conexiones.",
             )}
           </p>
           <CopyField

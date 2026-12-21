@@ -189,18 +189,25 @@ test("TikTok browser authorization consumes each state once and only connects th
   const denied = new URLSearchParams({ state, error: "access_denied", error_description: nonce() });
   await assert.rejects(callback(actor, "tiktok", denied), /tiktok_cancelled/);
   await assert.rejects(callback(actor, "tiktok", denied), /invalid_state/);
+  const notListed = new URLSearchParams({
+    state: (await start()).searchParams.get("state")!,
+    error: "invalid_request",
+    error_description: "non_sandbox_target: " + nonce(),
+  });
+  await assert.rejects(callback(actor, "tiktok", notListed), { message: "tiktok_sandbox" });
   const authorization = await start();
   const code = "one+/time=*&";
   const parameters = new URLSearchParams({ state: authorization.searchParams.get("state")!, code });
   const scope = authorization.searchParams.get("scope");
   assert.equal(scope, "user.info.basic,user.info.stats,video.list,video.upload");
+  let openId = "example";
   globalThis.fetch = async (input, options) => {
     const url = new URL(String(input));
     assert.equal(url.hostname, "open.tiktokapis.com");
     if (url.pathname === "/v2/oauth/token/") {
       assert.equal(new URLSearchParams(String(options?.body)).get("code"), code);
       return Response.json({
-        open_id: "example",
+        open_id: openId,
         access_token: nonce(),
         refresh_token: nonce(),
         expires_in: 7200,
@@ -209,7 +216,7 @@ test("TikTok browser authorization consumes each state once and only connects th
     }
     assert.equal(url.pathname, "/v2/user/info/");
     return Response.json({
-      data: { user: { open_id: "example", display_name: "Test account" } },
+      data: { user: { open_id: openId, display_name: "Test account" } },
       error: { code: "ok" },
     });
   };
@@ -225,6 +232,23 @@ test("TikTok browser authorization consumes each state once and only connects th
   );
   const result = await selectConnection(actor, { brandId, pending, identity: "example" }, true);
   assert.ok(result.accountId);
+  openId = "second";
+  const second = await callback(
+    actor,
+    "tiktok",
+    new URLSearchParams({ state: (await start()).searchParams.get("state")!, code }),
+  );
+  const next = await selectConnection(actor, { brandId, pending: second, identity: openId }, true);
+  assert.notEqual(result.accountId, next.accountId);
+  assert.equal(
+    (
+      await pool().query(
+        "SELECT id FROM social_accounts WHERE brand_id=$1 AND network='tiktok' AND state='active'",
+        [brandId],
+      )
+    ).rowCount,
+    2,
+  );
 });
 test("OAuth state is single use, encrypted refreshes serialize and disconnect removes remote data", async (t) => {
   const context = await fixture();

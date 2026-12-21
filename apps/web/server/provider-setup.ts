@@ -86,6 +86,13 @@ async function report(db: Db, actor: Actor) {
       reconnectCount: link?.reconnect ?? 0,
       workerReady: workers.length > 0 && matches.length === workers.length,
       deliveryEnabled: matches.some((worker) => worker.enabled),
+      needsConsent:
+        provider === "youtube" &&
+        enabled &&
+        clientId &&
+        clientSecret &&
+        !!policy.fingerprint &&
+        !consent,
       canAuthorize:
         enabled &&
         clientId &&

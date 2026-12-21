@@ -6,7 +6,7 @@ import {
   generateRandomState,
 } from "oauth4webapi";
 import { network, type Network } from "../contracts/index";
-import { acceptedCurrentPolicy } from "../core/policies";
+import { acceptedCurrentPolicy, operatorPolicy, recordAcceptance } from "../core/policies";
 import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
 import { InstagramLoginError, redeemUnifiedInstagram, unifiedPermissions } from "./instagram-login";
 import { pool, transaction, first, type Db } from "../db/index";
@@ -115,13 +115,38 @@ async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, cons
   );
   return value;
 }
+const acceptedVersion = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
+
+// An existing session may predate a policy change. Check the version the
+// owner actually saw, including on the way back from the account picker.
+async function youtubeConsent(db: Db, actor: Actor, accepted?: string) {
+  const policy = operatorPolicy();
+  ensure(policy.fingerprint, "operator_policies_required", 403);
+  if (accepted !== undefined) {
+    ensure(accepted === policy.fingerprint, "policy_consent_required", 403, policy);
+    await recordAcceptance(db, actor.userId, accepted);
+  } else ensure(await acceptedCurrentPolicy(db, actor.userId), "policy_consent_required", 403, policy);
+}
 export async function startConnection(actor: Actor, input: unknown) {
   requireScope(actor, "admin");
-  const { brandId, network: provider } = z.strictObject({ brandId: z.uuid(), network }).parse(input);
+  const {
+    brandId,
+    network: provider,
+    acceptedPolicy,
+  } = z.strictObject({ brandId: z.uuid(), network, acceptedPolicy: acceptedVersion }).parse(input);
   const brand = await brandFor(pool(), actor, brandId);
   ensure(!brand.simulated && liveNetworks().includes(provider), "provider_disabled", 403);
-  if (provider === "youtube")
-    ensure(await acceptedCurrentPolicy(pool(), actor.userId), "operator_policies_required", 403);
+  if (provider === "youtube") {
+    if (acceptedPolicy)
+      await transaction(async (db) => {
+        await lockGrant(db, actor, brandId);
+        await youtubeConsent(db, actor, acceptedPolicy);
+      });
+    else await youtubeConsent(pool(), actor);
+  }
   const { id } = client(provider),
     state = generateRandomState(),
     verifier = generateRandomCodeVerifier();
@@ -150,7 +175,7 @@ export async function startConnection(actor: Actor, input: unknown) {
   });
   if (provider === "youtube") {
     url.searchParams.set("access_type", "offline");
-    url.searchParams.set("prompt", "consent");
+    url.searchParams.set("prompt", "select_account consent");
     url.searchParams.set("code_challenge", await calculatePKCECodeChallenge(verifier));
     url.searchParams.set("code_challenge_method", "S256");
   }
@@ -346,8 +371,15 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
   ensure(pending.network === provider, "invalid_state", 400);
   if (provider === "instagram" && params.has("error"))
     throw new InstagramLoginError(params.get("error") === "access_denied" ? "cancelled" : "scope");
-  if (provider === "tiktok" && params.has("error"))
+  if (provider === "tiktok" && params.has("error")) {
+    if (
+      ["error", "error_description", "error_reason"].some((name) =>
+        /\bnon_sandbox_target\b/i.test(params.get(name) ?? ""),
+      )
+    )
+      throw new TikTokLoginError("sandbox");
     throw new TikTokLoginError(params.get("error") === "access_denied" ? "cancelled" : "request");
+  }
   const code = z.string().min(1).max(8192).parse(params.get("code"));
   const candidates = await prepareChoices(provider, await redeem(provider, code, pending.verifier!));
   ensure(candidates.length > 0, "no_accounts", 403);
@@ -356,11 +388,12 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
   return key;
 }
 export async function selectConnection(actor: Actor, input: unknown, confirm: boolean) {
-  const { pending, brandId, identity } = z
+  const { pending, brandId, identity, acceptedPolicy } = z
     .strictObject({
       pending: z.string().min(20).max(128),
       brandId: z.uuid(),
       identity: identifier.optional(),
+      acceptedPolicy: acceptedVersion,
     })
     .parse(input);
   return transaction(async (db) => {
@@ -382,8 +415,7 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     const chosen = context.candidates.find((item) => item.id === identity);
     ensure(chosen);
     const provider = context.network;
-    if (provider === "youtube")
-      ensure(await acceptedCurrentPolicy(db, actor.userId), "operator_policies_required", 403);
+    if (provider === "youtube") await youtubeConsent(db, actor, acceptedPolicy);
     const existing = await first(
       db,
       "SELECT id FROM oauth_grants WHERE workspace_id=$1 AND brand_id=$2 AND provider=$3 AND identity=$4 FOR UPDATE",

@@ -136,6 +136,7 @@ test("setup diagnostics share OAuth settings, redact credentials and separate We
   delete process.env.INSTAGRAM_CONFIG_ID;
   assert(!fb.enabled && !fb.clientSecret);
   assert(!yt.canAuthorize && yt.scopes.some((s) => s.endsWith("youtube.force-ssl")));
+  assert(yt.needsConsent);
   assert.equal(yt.webhook, null);
   assert(tt.scopes.includes("video.publish"));
   await recordAcceptance(db, actor.userId, operatorPolicy().fingerprint);
@@ -146,6 +147,7 @@ test("setup diagnostics share OAuth settings, redact credentials and separate We
   const middle = await status();
   assert(middle[0].workerReady && !middle[0].deliveryEnabled);
   assert(middle[2].canAuthorize && !middle[2].workerReady);
+  assert(!middle[2].needsConsent);
   await db.query("UPDATE worker_heartbeats SET last_seen_at=now()-interval '2 minutes' WHERE id=$1", [
     heartbeat,
   ]);

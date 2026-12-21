@@ -14,6 +14,7 @@ import {
 import { photoField } from "./profile";
 
 type Problem =
+  | "sandbox"
   | "client"
   | "grant"
   | "request"

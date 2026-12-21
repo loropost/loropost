@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Pause, Play, Plus, Unplug, RefreshCw, ArrowUpRight } from "lucide-react";
 import type { Network, Account } from "@loro/contracts/index";
+import type { OperatorPolicy } from "@loro/core/policies";
 import { messages } from "./messages";
 import {
   useStudio,
   useAction,
+  ApiError,
   useQuery,
   requestId,
   NetworkIcon,
@@ -20,20 +22,109 @@ import {
   dateLabel,
   Spinner,
 } from "./common";
-import { PolicyLinks } from "./policy";
+import { PolicyLinks, PolicyProvider } from "./policy";
 import { ProfileAvatar, ProfilePicker, type Selection } from "./profile";
 import "./connections.css";
 const ProviderGuides = dynamic(() => import("./guides").then((module) => module.ProviderGuides), {
   loading: () => <Spinner />,
 });
+type PolicyReview = {
+  policy: OperatorPolicy;
+  brandId: string;
+  retry: (accepted: string) => void;
+};
+function ReviewPolicies({
+  review,
+  close,
+  busy,
+}: {
+  review: PolicyReview;
+  close: () => void;
+  busy: boolean;
+}) {
+  const { t } = useStudio();
+  const [accepted, change] = useState<string>();
+  return (
+    <Modal title={t("policyReviewTitle")} close={close}>
+      <form
+        method="post"
+        className="modal-body flow connection-review"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && accepted && accepted === review.policy.fingerprint) review.retry(accepted);
+        }}
+      >
+        <div className="row">
+          <NetworkIcon network="youtube" size={30} />
+          <strong>YouTube</strong>
+        </div>
+        <p>{t("policyReviewDetails")}</p>
+        <PolicyProvider policy={review.policy}>
+          <PolicyLinks t={t} consent={{ accepted, change }} />
+        </PolicyProvider>
+        <button className="primary" disabled={busy || !accepted}>
+          {t("policyReviewContinue")} <ArrowUpRight size={16} />
+        </button>
+      </form>
+    </Modal>
+  );
+}
+function TikTokSetup({
+  close,
+  proceed,
+  busy,
+}: {
+  close: () => void;
+  proceed: () => void;
+  busy: boolean;
+}) {
+  const { t } = useStudio();
+  return (
+    <Modal title={t("tiktokMore")} close={close}>
+      <div className="modal-body flow connection-review">
+        <div className="row">
+          <NetworkIcon network="tiktok" size={30} />
+          <strong>{t("tiktokSandboxTitle")}</strong>
+        </div>
+        <p>{t("tiktokSandboxContext")}</p>
+        <ol>
+          {["tiktokSandboxSelect", "tiktokSandboxAdd", "tiktokSandboxReturn"].map((step) => (
+            <li key={step}>{t(step)}</li>
+          ))}
+        </ol>
+        <small>{t("tiktokSandboxWait")}</small>
+        <a
+          className="secondary"
+          target="_blank"
+          rel="noreferrer"
+          href="https://developers.tiktok.com/portal/apps"
+        >
+          {t("tiktokOpen")} <ArrowUpRight size={16} />
+        </a>
+        <button className="primary" type="button" onClick={proceed} disabled={busy}>
+          {t("tiktokProceed")} <ArrowUpRight size={16} />
+        </button>
+      </div>
+    </Modal>
+  );
+}
 export function Connections() {
   const { brand, accounts, t, notify, liveNetworks, refresh, language, providerGuides } = useStudio();
   const [adding, setAdding] = useState<Network>();
+  const [review, setReview] = useState<PolicyReview>();
+  const [tiktokSetup, setTikTokSetup] = useState<{ target: string; source: string }>();
   const [selection, setSelection] = useState<Selection>();
   const [selectionError, setSelectionError] = useState("");
   const [error, setError] = useState("");
   const { busy, run } = useAction();
   const brandId = brand.id;
+  function needsReview(error: unknown, retry: PolicyReview["retry"]) {
+    if (!(error instanceof ApiError) || error.code !== "policy_consent_required") return false;
+    const policy = error.fields as OperatorPolicy | undefined;
+    if (!policy?.fingerprint || !policy.privacy || !policy.terms) return false;
+    setReview({ policy, brandId, retry });
+    return true;
+  }
   const capabilities = useQuery<{
     items: {
       accountId: string;
@@ -105,15 +196,26 @@ export function Connections() {
     history.replaceState({}, "", "/#connections");
     refresh();
   };
-  const confirmSelection = (identity: string) =>
+  const confirmSelection = (identity: string, acceptedPolicy?: string): Promise<void> =>
     run(async () => {
       if (!selection || selection.brandId !== brandId) return;
+      setReview(undefined);
       setSelectionError("");
       try {
-        await send("/api/connect/confirm", { brandId, pending: selection.pending, identity });
+        await send("/api/connect/confirm", {
+          brandId,
+          pending: selection.pending,
+          identity,
+          acceptedPolicy,
+        });
         notify(t("connected"));
         finish();
       } catch (error) {
+        if (
+          selection.network === "youtube" &&
+          needsReview(error, (version) => void confirmSelection(identity, version))
+        )
+          return;
         setSelectionError(
           t(
             error instanceof Error && error.message === "account_already_connected"
@@ -149,15 +251,45 @@ export function Connections() {
       );
       refresh();
     });
-  const connect = (network: Network) =>
+  const start = (network: Network, target: string, acceptedPolicy?: string): Promise<void> =>
     run(async () => {
-      if (brand.simulated) {
-        setAdding(network);
-        return;
+      setReview(undefined);
+      setTikTokSetup(undefined);
+      setError("");
+      try {
+        const { url } = await send<{ url: string }>("/api/connect/start", {
+          network,
+          brandId: target,
+          acceptedPolicy,
+        });
+        if (target !== brandId) localStorage.setItem("brandId", target);
+        location.assign(url);
+      } catch (error) {
+        if (
+          network === "youtube" &&
+          needsReview(error, (version) => void start(network, target, version))
+        )
+          return;
+        throw error;
       }
-      const { url } = await send<{ url: string }>("/api/connect/start", { network, brandId });
-      location.assign(url);
     });
+  async function connect(network: Network, liveBrandId?: string) {
+    if (!liveBrandId && brand.simulated) {
+      setAdding(network);
+      return;
+    }
+    const target = liveBrandId ?? brandId;
+    if (
+      providerGuides &&
+      network === "tiktok" &&
+      target === brandId &&
+      accounts.some((a) => a.network === "tiktok")
+    ) {
+      setTikTokSetup({ target, source: brandId });
+      return;
+    }
+    await start(network, target);
+  }
   const cards = (
     <div className="connection-grid">
       {networks.map((network) => {
@@ -361,6 +493,21 @@ export function Connections() {
           close={finish}
           confirm={confirmSelection}
           error={selectionError}
+        />
+      )}
+      {review && review.brandId === brandId && (
+        <ReviewPolicies
+          key={review.policy.fingerprint}
+          review={review}
+          busy={busy}
+          close={() => setReview(undefined)}
+        />
+      )}
+      {providerGuides && tiktokSetup?.source === brandId && (
+        <TikTokSetup
+          close={() => setTikTokSetup(undefined)}
+          proceed={() => void start("tiktok", tiktokSetup.target)}
+          busy={busy}
         />
       )}
     </div>

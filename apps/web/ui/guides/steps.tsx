@@ -329,12 +329,17 @@ export function AuthorizeStep({
             ready={report.policy.consent}
             title={text("Operator policies accepted", "Políticas del operador aceptadas")}
             detail={
-              !report.policy.consent
+              !report.policy.privacy || !report.policy.terms
                 ? text(
-                    "Publish the terms and privacy pages, deploy their URLs and sign in again to accept them.",
-                    "Publica las condiciones y la política de privacidad, configura sus URL y vuelve a entrar para aceptarlas.",
+                    "Publish the privacy and terms pages, then configure both HTTPS links on Web.",
+                    "Publica la política de privacidad y las condiciones y configura ambas direcciones HTTPS en Web.",
                   )
-                : undefined
+                : !report.policy.consent
+                  ? text(
+                      "Review the current policies here before continuing to Google. You can stay signed in.",
+                      "Revisa aquí las políticas vigentes antes de pasar a Google. Puedes mantener la sesión abierta.",
+                    )
+                  : undefined
             }
           />
         )}
@@ -371,7 +376,7 @@ export function AuthorizeStep({
           }
         />
       </div>
-      {!item.canAuthorize && (
+      {!item.canAuthorize && !item.needsConsent && (
         <div className="guide-links">
           <button
             type="button"
@@ -383,7 +388,7 @@ export function AuthorizeStep({
           <ReviewButton busy={checking} recheck={recheck} />
         </div>
       )}
-      {item.canAuthorize && (
+      {(item.canAuthorize || item.needsConsent) && (
         <div className="guide-section">
           {live.length > 0 && (
             <label className="field">
@@ -408,7 +413,9 @@ export function AuthorizeStep({
                 disabled={busy || checking}
                 onClick={() => void connect(target.id)}
               >
-                {t("connect")} {name}
+                {item.needsConsent
+                  ? text("Review policies", "Revisar políticas")
+                  : t("connect") + " " + name}
                 <ArrowUpRight size={16} />
               </button>
             )}

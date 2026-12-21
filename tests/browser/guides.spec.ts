@@ -88,9 +88,14 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
         await expect(dialog).toContainText("Permissions and features");
       }
       if (name === "YouTube") {
+        await expect(dialog.getByRole("link", { name: "Test users" })).toHaveAttribute(
+          "href",
+          "https://console.cloud.google.com/auth/audience",
+        );
         await expect(dialog.getByRole("link", { name: "YouTube Analytics API" })).toBeVisible();
         await capture(page, "guide-google");
       }
+      if (name === "TikTok") await expect(dialog).toContainText("Target users → Add account");
       await dialog.getByRole("button", { name: "See URLs" }).click();
       const callback = root + "/api/connect/callback/" + network;
       await expect(dialog.getByText(callback, { exact: true })).toBeVisible();
@@ -241,6 +246,86 @@ test("the guide waits for an explicit handoff and only offers real brands", asyn
     expect(starts).toEqual([{ brandId, network: "youtube" }]);
     expect(await page.evaluate(() => localStorage.getItem("brandId"))).toBe(brandId);
     expect((await app.db.query("SELECT 1 FROM social_accounts")).rowCount).toBe(0);
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    await app.close();
+  }
+});
+
+test("an existing session reviews changed policies without logging out and can add more accounts", async ({
+  page,
+}) => {
+  const app = await standalone(false, false, { localYouTube: true, localTikTok: true });
+  try {
+    await begin(page, app.setupCode, false, true);
+    const { id, workspace_id } = (await app.db.query("SELECT id,workspace_id FROM brands")).rows[0];
+    for (const network of ["youtube", "tiktok"])
+      await app.db.query(
+        `WITH added AS (
+      INSERT INTO oauth_grants(workspace_id,brand_id,provider,identity,credentials,scopes)
+      VALUES($1,$2,$3,$4,'fixture','{}') RETURNING id)
+      INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at,last_synced_at,next_sync_at)
+      SELECT $1,$2,id,$3,$4,$4,now(),now(),now()+interval '1 day' FROM added`,
+        [workspace_id, id, network, "First " + network],
+      );
+    await app.db.query("UPDATE policy_acceptances SET fingerprint=repeat('a',64)");
+    await page.reload();
+    const sessions = async () =>
+      Number((await app.db.query("SELECT count(*) FROM policy_acceptances")).rows[0].count);
+    const attempted: string[] = [];
+    await page.route("**/api/connect/start", async (route) => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      if (response.status() !== 200) {
+        await route.fulfill({ response });
+        return;
+      }
+      const url = new URL((await response.json()).url);
+      attempted.push(url.hostname);
+      if (url.hostname === "accounts.google.com") {
+        expect(url.searchParams.get("prompt")).toBe("select_account consent");
+        expect(url.href).not.toContain("acceptedPolicy");
+      }
+      await route.fulfill({ json: { url: root + "/?return=" + attempted.length + "#connections" } });
+    });
+    const privacy = page.getByRole("dialog", { name: "Review updated policies" });
+    await page.getByRole("button", { name: "Add account · YouTube" }).click();
+    await expect(privacy).toBeVisible();
+    await expect(privacy.getByRole("link")).toHaveCount(2);
+    await expect(privacy.getByRole("button", { name: "Accept and continue" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    expect(await sessions()).toBe(1);
+    expect(attempted).toEqual([]);
+    await page
+      .getByRole("article", { name: "YouTube" })
+      .getByRole("button", { name: "Review guide" })
+      .click();
+    const guide = page.getByRole("dialog", { name: "Setup guide for YouTube" });
+    await guide.getByRole("button", { name: "Review policies" }).click();
+    await expect(privacy).toBeVisible();
+    await expect(privacy.getByRole("checkbox")).not.toBeChecked();
+    await privacy.getByRole("checkbox").check();
+    await privacy.getByRole("button", { name: "Accept and continue" }).click();
+    await page.waitForURL("**/?return=1#connections");
+    expect(attempted).toEqual(["accounts.google.com"]);
+    expect(await sessions()).toBe(2);
+    await page.getByRole("button", { name: "Language" }).click();
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.getByRole("button", { name: "Añadir cuenta · TikTok" }).click();
+    const tt = page.getByRole("dialog", { name: "Añadir otra cuenta de TikTok" });
+    await expect(tt).toContainText("non_sandbox_target");
+    await expect(tt).toContainText("Target users → Add account");
+    await expect(tt.getByRole("link")).toHaveAttribute(
+      "href",
+      "https://developers.tiktok.com/portal/apps",
+    );
+    expect(await tt.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(attempted).toHaveLength(1);
+    await tt.getByRole("button", { name: "Continuar a TikTok" }).click();
+    await page.waitForURL("**/?return=2#connections");
+    expect(attempted).toEqual(["accounts.google.com", "www.tiktok.com"]);
+    expect((await app.db.query("SELECT id FROM social_accounts WHERE state='active'")).rowCount).toBe(
+      2,
+    );
   } finally {
     await page.unrouteAll({ behavior: "wait" });
     await app.close();

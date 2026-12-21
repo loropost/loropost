@@ -487,6 +487,34 @@ export const messages = {
     "TikTok authorization was cancelled.",
     "Se ha cancelado la autorización de TikTok.",
   ],
+  connection_tiktok_sandbox: [
+    "TikTok blocked this profile (non_sandbox_target). Add it under Target users in the app’s Sandbox and sign in with that same account.",
+    "TikTok ha bloqueado este perfil (non_sandbox_target). Añádelo en Target users del Sandbox de la aplicación e inicia sesión con esa misma cuenta.",
+  ],
+  tiktokMore: ["Add another TikTok account", "Añadir otra cuenta de TikTok"],
+  tiktokSandboxTitle: ["Using TikTok Sandbox?", "¿Usas el Sandbox de TikTok?"],
+  tiktokSandboxContext: [
+    "In testing, TikTok requires each profile to be added separately. If your app is approved for production, go straight to TikTok.",
+    "En pruebas, TikTok requiere dar de alta cada perfil por separado. Si la aplicación está aprobada para producción, continúa directamente a TikTok.",
+  ],
+  tiktokSandboxSelect: [
+    "Open your app in TikTok for Developers. Choose Sandbox and select the environment used by LoroPost.",
+    "Abre tu aplicación en TikTok for Developers. En Sandbox, selecciona el entorno que usa LoroPost.",
+  ],
+  tiktokSandboxAdd: [
+    "Under Target users → Add account, sign in with the new profile. Check the @username before accepting.",
+    "En Target users → Add account, inicia sesión con el nuevo perfil. Comprueba el @usuario antes de aceptar.",
+  ],
+  tiktokSandboxReturn: [
+    "Once the account appears, return here and continue with the same profile. Existing connections stay linked.",
+    "Cuando aparezca en la lista, vuelve aquí y continúa con ese mismo perfil. Las demás cuentas seguirán conectadas.",
+  ],
+  tiktokSandboxWait: [
+    "If you see non_sandbox_target, check the selected profile and Sandbox. TikTok supports up to 10 profiles per Sandbox. Updates can take up to an hour.",
+    "Si aparece non_sandbox_target, comprueba el perfil y el Sandbox elegidos. TikTok admite hasta 10 perfiles por Sandbox y puede tardar una hora en actualizar la lista.",
+  ],
+  tiktokOpen: ["Open TikTok for Developers", "Abrir TikTok for Developers"],
+  tiktokProceed: ["Continue to TikTok", "Continuar a TikTok"],
   connection_tiktok_client: [
     "TikTok rejected the app credentials. Check that the key and secret belong to the same environment.",
     "TikTok rechazó las credenciales de la aplicación. Comprueba que la clave y el secreto sean del mismo entorno.",
@@ -983,9 +1011,15 @@ export const messages = {
     "Revisa y acepta la política de privacidad y las condiciones vigentes para continuar.",
   ],
   operator_policies_required: [
-    "Set PRIVACY_URL and TERMS_URL to public HTTPS links. Sign in again to accept them before connecting YouTube.",
-    "Configura PRIVACY_URL y TERMS_URL con enlaces HTTPS públicos. Vuelve a iniciar sesión y acepta las condiciones antes de conectar YouTube.",
+    "Public privacy and terms links are missing or invalid. The operator must set PRIVACY_URL and TERMS_URL to public HTTPS links to enable YouTube.",
+    "Faltan enlaces públicos válidos de privacidad y condiciones. El operador debe configurar PRIVACY_URL y TERMS_URL con direcciones HTTPS para habilitar YouTube.",
   ],
+  policyReviewTitle: ["Review updated policies", "Revisa las políticas actualizadas"],
+  policyReviewDetails: [
+    "The privacy policy or terms have changed since your last acceptance. Review both before continuing with YouTube. Your existing channels stay connected.",
+    "La política de privacidad o las condiciones han cambiado desde tu última aceptación. Revisa ambas antes de continuar con YouTube. Tus canales seguirán conectados.",
+  ],
+  policyReviewContinue: ["Accept and continue", "Aceptar y continuar"],
   youtubeUploadNotice: [
     "Confirming an upload certifies that your video follows YouTube’s terms and community guidelines. Make sure you respect other people’s copyright and privacy.",
     "Al confirmar la subida, certificas que tu vídeo cumple las condiciones y las normas de la comunidad de YouTube. Respeta los derechos de autor y la privacidad de otras personas.",

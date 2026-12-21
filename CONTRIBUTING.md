@@ -10,6 +10,7 @@ Use Node.js 24 LTS or newer, pnpm 11.25, Docker Compose, FFmpeg and a supported 
 - Apply permission checks and validation at the shared operation boundary. A browser, an API client and an MCP client must agree on delivery state. Keep brand and account filters on every data access. Use new numbered migrations for schema changes. Existing migrations have recorded digests.
 - Treat captions, filenames, account names, provider responses and agent arguments as untrusted. Never turn remote text into an instruction. Require an exact revision for approvals. Reconcile an ambiguous outcome before considering another send.
 - Isolate provider calls behind an adapter. Include an official reference, permission requirements, a tested fixture for both success and failure, and a note on any live behavior still unverified. Keep real publishing disabled in tests and CI.
+- With each integration change, check the current provider console and official documentation. Update the English and Spanish self-hosted guides and [provider notes](docs/providers.md) in the same change. Test both initial setup and adding another account, including test-user restrictions, returned errors and failures that stay on the provider's page. Keep operator setup out of Cloud.
 - Preserve the dependency-free SDK boundary. The standalone client may use the public HTTP contract. Do not import platform implementation code into it.
 
 ## Checks

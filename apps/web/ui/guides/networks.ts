@@ -261,8 +261,8 @@ export function guideContent(
           "Una cuenta de Google con canal de YouTube",
         ),
         accountHint: text(
-          "Select one channel on each authorization. Use a test channel while the app is in testing.",
-          "Selecciona un solo canal en cada autorización. Usa un canal de prueba durante la configuración.",
+          "Connect one channel at a time. For another channel, use Add account under YouTube. Keep the channels you already connected.",
+          "Conecta un canal en cada autorización. Para vincular otro, usa Añadir cuenta en el bloque de YouTube. Puedes conservar los canales anteriores.",
         ),
         access: text(
           "Access to a Google Cloud project, plus public privacy and terms pages for your installation.",
@@ -294,11 +294,15 @@ export function guideContent(
           {
             title: text("Configure consent", "Configura el consentimiento"),
             body: text(
-              "In Google Auth Platform, complete Branding, choose your audience and add your Google account under Test users if using external testing.",
-              "En Google Auth Platform, completa la información de marca, elige el público y añade tu cuenta en Usuarios de prueba si eliges pruebas externas.",
+              "In Google Auth Platform, complete Branding. For an external app in Testing, open Audience → Test users → Add users. Add the Google email that manages each channel. Several channels can share a Google account.",
+              "En Google Auth Platform, completa la información de marca. Para una aplicación externa en pruebas, abre Público → Usuarios de prueba → Añadir usuarios. Añade el correo de Google que gestiona cada canal. Varios canales pueden compartir un correo.",
             ),
             links: [
               { label: "Google Auth Platform", href: "https://console.cloud.google.com/auth/branding" },
+              {
+                label: text("Test users", "Usuarios de prueba"),
+                href: "https://console.cloud.google.com/auth/audience",
+              },
             ],
           },
           {
@@ -330,12 +334,12 @@ export function guideContent(
           "Usa el ID y el secreto del cliente web de Google Auth Platform → Clientes. Guarda el secreto de forma segura cuando Google lo muestre.",
         ),
         authorize: text(
-          "Choose one channel, review consent and confirm the channel on your return. Uploads from unverified projects can be restricted to private visibility.",
-          "Elige un canal, revisa el consentimiento y confirma el canal al volver. Los proyectos sin verificar pueden tener las subidas restringidas a privado.",
+          "Review any updated policies in Connections, then choose the Google account and channel. Check the photo and @handle when you return. Repeat Add account for each channel. Uploads from unverified projects may be private.",
+          "Si han cambiado las políticas, revísalas en Conexiones. Elige la cuenta de Google y el canal. Al volver, comprueba la foto y el @usuario. Repite Añadir cuenta por cada canal. Las subidas de proyectos sin verificar pueden quedar en privado.",
         ),
         trouble: text(
-          "Access blocked? Check test users, both APIs and the exact redirect URI in this project. A testing grant may need reauthorization.",
-          "¿Acceso bloqueado? Comprueba los usuarios de prueba, las dos API y la URI exacta del proyecto. En pruebas puede ser necesario volver a autorizar.",
+          "For Google error 403, check the sign-in email under Audience → Test users. For redirect_uri_mismatch, check the exact redirect URI in the web client. YouTube access in external Testing expires after seven days. Reconnect the same channel when needed.",
+          "Si Google muestra un 403, revisa el correo en Público → Usuarios de prueba. Si aparece redirect_uri_mismatch, comprueba la URI exacta del cliente web. En pruebas externas, el acceso a YouTube caduca a los siete días. Vuelve a conectar el mismo canal cuando haga falta.",
         ),
       };
     case "tiktok":
@@ -391,13 +395,13 @@ export function guideContent(
           {
             title: text("Choose your test user", "Elige tu usuario de prueba"),
             body: text(
-              "Open Sandbox, add a target user and authorize them on TikTok. Stay in the same environment when copying credentials.",
-              "Abre Sandbox, añade un usuario de prueba y autorízalo en TikTok. Mantén el mismo entorno al copiar las credenciales.",
+              "Open the app and select the Sandbox that matches your client key. Under Target users → Add account, sign in with the profile you want to test. Confirm the @username and complete TikTok’s prompts. Repeat for each profile, up to 10 per Sandbox.",
+              "Abre la aplicación y elige el Sandbox correspondiente a tu Client key. En Target users → Add account, inicia sesión con la cuenta que vas a probar. Verifica el @usuario y sigue las indicaciones de TikTok. Repite por perfil, hasta 10 por Sandbox.",
             ),
             links: [
               {
                 label: text("Sandbox guide", "Guía de Sandbox"),
-                href: "https://developers.tiktok.com/doc/add-a-sandbox/",
+                href: "https://developers.tiktok.com/docs/en/add-a-sandbox",
               },
             ],
           },
@@ -421,12 +425,12 @@ export function guideContent(
           "En Credentials, usa Client key como identificador y Client secret como secreto.",
         ),
         authorize: text(
-          "Allow access in TikTok, review the profile name and confirm it in LoroPost. Connecting does not upload a video.",
-          "Autoriza el acceso en TikTok, revisa el nombre del perfil y confírmalo en LoroPost. La conexión no sube ningún vídeo.",
+          "In Sandbox, confirm the new profile appears in Target users first. Return to LoroPost and sign in to TikTok with that profile. Check the photo and name before confirming. Connecting does not upload a video.",
+          "En Sandbox, confirma primero que el nuevo perfil aparece en Target users. Vuelve a LoroPost y entra en TikTok con esa misma cuenta. Revisa la foto y el nombre antes de confirmar. La conexión no sube ningún vídeo.",
         ),
         trouble: text(
-          "Account unavailable? Check the target user, the Sandbox environment and the approved content posting scope.",
-          "¿Cuenta no disponible? Comprueba el usuario de prueba, el entorno Sandbox y el permiso aprobado para enviar vídeos.",
+          "non_sandbox_target means the signed-in profile is outside this Sandbox. Check the active TikTok account, your Sandbox and its Target users list. Changes can take up to an hour. To connect accounts outside this list, use an approved production app and its credentials.",
+          "non_sandbox_target indica que TikTok no reconoce el perfil en este Sandbox. Revisa la sesión de TikTok, el Sandbox y la lista Target users. Un alta puede tardar una hora en aparecer. Para conectar cuentas fuera de la lista, usa una aplicación aprobada en producción y sus credenciales.",
         ),
       };
   }

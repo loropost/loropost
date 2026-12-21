@@ -26,7 +26,11 @@ import { Outbound, useText } from "./controls";
 import "./guides.css";
 
 const endpoint = "/api/connect/guides";
-type Props = { connect: (network: Network) => void; busy: boolean; fallback: React.ReactNode };
+type Props = {
+  connect: (network: Network, liveBrandId?: string) => Promise<void>;
+  busy: boolean;
+  fallback: React.ReactNode;
+};
 type Bookmark = { network: Network; step: number };
 
 export function ProviderGuides({ connect, busy, fallback }: Props) {
@@ -165,26 +169,29 @@ export function ProviderGuides({ connect, busy, fallback }: Props) {
             const content = guideContent(network, language, report.directPost, item.unified);
             const linked = authorizedCount > 0,
               ready = item.canAuthorize,
-              configured = linked || ready;
+              configured = linked || ready || item.needsConsent;
             const needsReconnect = item.reconnectCount > 0;
             const status = needsReconnect
               ? text("Review", "Revisar")
-              : !ready && linked
-                ? text("Check setup", "Revisar")
-                : linked
-                  ? text("Linked", "Vinculada")
-                  : ready
-                    ? text("Ready", "Lista")
-                    : step
-                      ? text("Step ", "Paso ") + step + "/5"
-                      : text("Not started", "Sin empezar");
+              : item.needsConsent
+                ? text("Review terms", "Revisar políticas")
+                : !ready && linked
+                  ? text("Check setup", "Revisar")
+                  : linked
+                    ? text("Linked", "Vinculada")
+                    : ready
+                      ? text("Ready", "Lista")
+                      : step
+                        ? text("Step ", "Paso ") + step + "/5"
+                        : text("Not started", "Sin empezar");
             const action = configured
               ? text("Review guide", "Ver guía")
               : step
                 ? text("Continue guide", "Continuar guía")
                 : text("Start guide", "Empezar guía");
             const open = () => show(network, step || (configured ? 5 : 1));
-            const canConnect = !brand.simulated && liveNetworks.includes(network) && ready;
+            const canConnect =
+              !brand.simulated && liveNetworks.includes(network) && (ready || item.needsConsent);
             const current = accounts.filter((a) => a.network === network).length;
             return (
               <article className={"card guide-tile tone-" + network} aria-label={name} key={network}>
@@ -221,10 +228,16 @@ export function ProviderGuides({ connect, busy, fallback }: Props) {
                     className="primary"
                     onClick={() => connect(network)}
                     disabled={busy}
-                    aria-label={t("connect") + " · " + name}
+                    aria-label={
+                      (item.needsConsent
+                        ? text("Review policies", "Revisar políticas")
+                        : t("connect")) +
+                      " · " +
+                      name
+                    }
                   >
                     <ArrowUpRight size={16} />
-                    {t("connect")}
+                    {item.needsConsent ? text("Review policies", "Revisar políticas") : t("connect")}
                   </button>
                 ) : (
                   <button
@@ -266,6 +279,7 @@ export function ProviderGuides({ connect, busy, fallback }: Props) {
       {selected && selection && (
         <Tour
           key={selected.network}
+          start={connect}
           report={report}
           item={selected}
           step={selection.step}
@@ -283,6 +297,7 @@ export function ProviderGuides({ connect, busy, fallback }: Props) {
 }
 
 type TourProps = {
+  start: Props["connect"];
   report: SetupReport;
   item: NetworkSetup;
   step: number;
@@ -296,6 +311,7 @@ type TourProps = {
 };
 
 function Tour({
+  start,
   report,
   item,
   step,
@@ -369,14 +385,10 @@ function Tour({
     lock.current = true;
     try {
       await send(endpoint, { network: item.network, step: 5 });
-      const { url } = await send<{ url: string }>("/api/connect/start", {
-        network: item.network,
-        brandId,
-      });
-      localStorage.setItem("brandId", brandId);
-      location.assign(url);
+      await start(item.network, brandId);
     } catch (error) {
       setError(t(error instanceof Error ? error.message : "connectFailed"));
+    } finally {
       setConnecting(false);
       lock.current = false;
     }

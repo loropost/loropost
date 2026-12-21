@@ -2,6 +2,33 @@
   display: grid;
   gap: 14px;
 }
+.connection-review p,
+.connection-review li,
+.connection-review small {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.connection-review ol {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-inline-start: 23px;
+}
+.connection-review li::marker {
+  color: var(--muted);
+  font-weight: 700;
+}
+.connection-review .policy-links {
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--well);
+}
+.connection-review > .secondary,
+.connection-review > .primary {
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+}
 .linked-heading,
 .platform-heading {
   display: flex;
