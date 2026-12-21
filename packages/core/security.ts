@@ -192,9 +192,9 @@ export async function audit(
     [actor.workspaceId, actor.grantId, action, subjectId || null, outcome],
   );
 }
-export async function limit(key: string, max: number, seconds = 60) {
+export async function limit(key: string, max: number, seconds = 60, db: Db = pool()) {
   const result = await first(
-    pool(),
+    db,
     `INSERT INTO rate_limits(bucket,hits,reset_at) VALUES($1,1,now()+$2*interval '1 second')
  ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<=now() THEN 1 ELSE rate_limits.hits+1 END,reset_at=CASE WHEN rate_limits.reset_at<=now() THEN excluded.reset_at ELSE rate_limits.reset_at END RETURNING hits`,
     [digest(key), seconds],

@@ -23,10 +23,13 @@ export type SyncAccount = {
   grantId: string;
   state: string;
 };
-export type Collect = (
-  account: SyncAccount,
-  posts: string[],
-) => Promise<{ samples: Observation[]; warning?: string }>;
+export type Collection = {
+  samples: Observation[];
+  warning?: string;
+  profileName?: string;
+  checkedVideos?: { available: string[]; missing: string[] };
+};
+export type Collect = (account: SyncAccount, posts: string[]) => Promise<Collection>;
 export async function saveMetrics(db: Db, account: SyncAccount, samples: Observation[]) {
   const source = account.simulated ? "demo" : account.network;
   const unique = new Map<string, Observation>();
@@ -43,37 +46,85 @@ export async function saveMetrics(db: Db, account: SyncAccount, samples: Observa
     [account.workspaceId, account.brandId, account.id, source, JSON.stringify([...unique.values()])],
   );
 }
+async function postsToCheck(account: SyncAccount): Promise<string[]> {
+  const result = await pool().query<{ remote_id: string }>(
+    account.network === "youtube" && !account.simulated
+      ? `WITH recent AS (
+    SELECT remote_id FROM post_targets WHERE account_id=$1 AND state='published' AND remote_id IS NOT NULL
+    ORDER BY published_at DESC LIMIT 20
+  ), older AS (
+    SELECT remote_id FROM post_targets WHERE account_id=$1 AND state='published' AND remote_id IS NOT NULL
+       AND remote_id NOT IN (SELECT remote_id FROM recent)
+    ORDER BY coalesce(remote_checked_at,published_at),id LIMIT 30
+  )
+  SELECT remote_id FROM recent UNION ALL SELECT remote_id FROM older`
+      : "SELECT remote_id FROM post_targets WHERE account_id=$1 AND state='published' AND remote_id IS NOT NULL ORDER BY published_at DESC LIMIT 50",
+    [account.id],
+  );
+  return result.rows.map((row) => row.remote_id);
+}
+
+async function confirmYouTube(db: Db, account: SyncAccount, report: Collection) {
+  if (report.profileName) {
+    await db.query(
+      "UPDATE social_accounts SET name=$2,profile_checked_at=clock_timestamp() WHERE id=$1",
+      [account.id, report.profileName.slice(0, 128)],
+    );
+  }
+  const checked = report.checkedVideos;
+  if (!checked) return;
+  if (checked.available.length)
+    await db.query(
+      "UPDATE post_targets SET remote_checked_at=clock_timestamp() WHERE account_id=$1 AND remote_id=ANY($2) AND state='published'",
+      [account.id, checked.available],
+    );
+  if (!checked.missing.length) return;
+  // Give a newly published video time to become readable. Never erase on a failed lookup.
+  await db.query(
+    `DELETE FROM metric_samples m WHERE m.account_id=$1 AND m.remote_id=ANY($2) AND NOT EXISTS(
+   SELECT 1 FROM post_targets t WHERE t.account_id=m.account_id AND t.remote_id=m.remote_id AND t.published_at>now()-interval '1 day')`,
+    [account.id, checked.missing],
+  );
+  await db.query(
+    `UPDATE post_targets SET remote_id=NULL,remote_url=NULL,remote_checked_at=NULL,remote_erased_at=now(),checkpoint=NULL
+   WHERE account_id=$1 AND remote_id=ANY($2) AND state='published' AND published_at<=now()-interval '1 day'`,
+    [account.id, checked.missing],
+  );
+}
+
 export async function syncOne(collect?: Collect) {
-  const account = await first<SyncAccount>(
+  const account = await first<SyncAccount & { syncLease: string }>(
     pool(),
     `WITH claim AS (SELECT a.id,b.simulated FROM social_accounts a JOIN brands b ON b.id=a.brand_id
- WHERE a.state='active' AND a.next_sync_at<=now() AND ((b.simulated AND $1) OR (NOT b.simulated AND a.network=ANY($2))) ORDER BY a.next_sync_at FOR UPDATE OF a SKIP LOCKED LIMIT 1)
- UPDATE social_accounts a SET next_sync_at=now()+interval '10 minutes' FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId"`,
+ WHERE a.state='active' AND ((a.next_sync_at<=now() AND a.sync_lease_id IS NULL) OR a.sync_lease_until<=now())
+ AND ((b.simulated AND $1) OR (NOT b.simulated AND a.network=ANY($2)))
+ ORDER BY coalesce(a.next_sync_at,a.sync_lease_until),a.id FOR UPDATE OF a SKIP LOCKED LIMIT 1)
+ UPDATE social_accounts a SET next_sync_at=NULL,sync_lease_id=gen_random_uuid(),sync_lease_until=clock_timestamp()+interval '10 minutes'
+ FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId",a.sync_lease_id AS "syncLease"`,
     [demoEnabled(), collect ? liveNetworks() : []],
   );
   if (!account) return false;
   try {
-    const posts = (
-      await pool().query(
-        "SELECT remote_id FROM post_targets WHERE account_id=$1 AND state='published' ORDER BY published_at DESC LIMIT 50",
-        [account.id],
-      )
-    ).rows.map((row) => String(row.remote_id));
-    const { samples, warning } = account.simulated
-      ? { samples: demoSamples(posts), warning: undefined }
+    const posts = await postsToCheck(account);
+    const report: Collection = account.simulated
+      ? { samples: await demoSamples(account, posts) }
       : await collect!(account, posts);
+    const { samples, warning } = report;
     await transaction(async (db) => {
       if (
         !(await first(
           db,
-          "SELECT 1 FROM social_accounts WHERE id=$1 AND state='active' AND grant_id IS NOT DISTINCT FROM $2 FOR UPDATE",
-          [account.id, account.grantId],
+          "SELECT 1 FROM social_accounts WHERE id=$1 AND state='active' AND grant_id IS NOT DISTINCT FROM $2 AND sync_lease_id=$3 AND sync_lease_until>clock_timestamp() FOR UPDATE",
+          [account.id, account.grantId, account.syncLease],
         ))
       )
         return;
+      if (account.network === "youtube" && !account.simulated)
+        await confirmYouTube(db, account, report);
       await saveMetrics(db, account, samples);
       await db.query(
-        "UPDATE social_accounts SET last_synced_at=now(),sync_error=$2,next_sync_at=now()+interval '6 hours' WHERE id=$1",
+        `UPDATE social_accounts SET last_synced_at=now(),sync_error=$2,next_sync_at=least(next_sync_at,now()+interval '6 hours'),
+        sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1`,
         [account.id, warning || (samples.length ? null : "unavailable")],
       );
     });
@@ -83,21 +134,41 @@ export async function syncOne(collect?: Collect) {
       ["permission_denied", "reconnect", "rate_limited", "unavailable"].includes(error.message)
         ? error.message
         : "sync_failed";
+    const delay = error instanceof Error && "delay" in error ? Number(error.delay) : 0;
+    const retry =
+      reason === "rate_limited" && Number.isFinite(delay) && delay > 0
+        ? Math.max(30, Math.min(delay, 86400))
+        : 3600;
     await pool().query(
-      "UPDATE social_accounts SET sync_error=$2,next_sync_at=now()+interval '1 hour',state=CASE WHEN $2='reconnect' THEN 'reconnect' ELSE state END WHERE id=$1 AND state='active'",
-      [account.id, reason],
+      `UPDATE social_accounts SET sync_error=$2,next_sync_at=now()+$5*interval '1 second',
+      state=CASE WHEN $2='reconnect' THEN 'reconnect' ELSE state END,
+      sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1 AND state='active' AND grant_id IS NOT DISTINCT FROM $3
+      AND sync_lease_id=$4 AND sync_lease_until>clock_timestamp()`,
+      [account.id, reason, account.grantId, account.syncLease, retry],
     );
   }
   return true;
 }
-function demoSamples(posts: string[]): Observation[] {
+async function demoSamples(account: SyncAccount, posts: string[]): Promise<Observation[]> {
+  const latest = (
+    await pool().query<Observation>(
+      `SELECT DISTINCT ON (remote_id,metric) remote_id AS "remoteId",metric,value::float8 AS value,format,remote_title AS "remoteTitle"
+    FROM metric_samples WHERE source='demo' AND account_id=$1 AND remote_id=ANY($2)
+    ORDER BY remote_id,metric,period DESC`,
+      [account.id, ["", ...posts]],
+    )
+  ).rows;
+  const known = new Set(latest.map(({ remoteId }) => remoteId));
   return [
-    { metric: "followers", value: 2854 },
-    ...posts.flatMap((remoteId, index) => [
-      { remoteId, metric: "views", value: 1875 + index * 134 },
-      { remoteId, metric: "likes", value: 123 + index * 11 },
-      { remoteId, metric: "comments", value: 9 + index },
-    ]),
+    ...latest,
+    ...(known.has("") ? [] : [{ metric: "followers", value: 2854 }]),
+    ...posts
+      .filter((id) => !known.has(id))
+      .flatMap((remoteId, index) => [
+        { remoteId, metric: "views", value: 1875 + index * 134 },
+        { remoteId, metric: "likes", value: 123 + index * 11 },
+        { remoteId, metric: "comments", value: 9 + index },
+      ]),
   ];
 }
 export async function analytics(
@@ -119,7 +190,11 @@ export async function analytics(
     ensure(account.simulated || account.network !== "youtube", "export_restricted", 403);
   const metric = "metric" in input ? input.metric : null;
   const values = [actor.workspaceId, brandId, accountId, days, input.remoteId ?? "", metric, format];
-  const where = ` FROM metric_samples m WHERE m.workspace_id=$1 AND m.brand_id=$2 AND m.account_id=$3 AND m.period>=current_date-($4::int-1) AND m.period<=current_date
+  const lastDay = `CASE WHEN m.source='youtube' AND m.timezone='America/Los_Angeles' THEN (now() AT TIME ZONE 'America/Los_Angeles')::date-1 ELSE current_date END`;
+  const where = ` FROM metric_samples m WHERE m.workspace_id=$1 AND m.brand_id=$2 AND m.account_id=$3
+ AND m.period>=current_date-($4::int+1) AND m.period<=current_date
+ AND m.period BETWEEN (${lastDay})-($4::int-1) AND (${lastDay})
+ AND (m.source<>'youtube' OR m.collected_at>=now()-interval '29 days')
  AND ($6::text IS NULL OR m.metric=$6)
  AND ($7::text IS NULL OR m.format=$7 OR EXISTS(SELECT 1 FROM post_targets t WHERE t.account_id=m.account_id AND t.remote_id=m.remote_id AND
  CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_assets a ON pm.media_id=a.id WHERE pm.post_id=t.post_id AND pm.revision=t.revision AND a.mime='video/mp4') THEN 'video'

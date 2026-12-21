@@ -298,6 +298,7 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
       items: [
         {
           id: "mine",
+          snippet: { title: "Official channel" },
           statistics: { subscriberCount: "500", hiddenSubscriberCount: true, viewCount: "501" },
           contentDetails: { relatedPlaylists: { uploads: "list" } },
         },
@@ -317,6 +318,8 @@ test("metric collectors preserve zero and keep YouTube channels separate", async
     { columnHeaders: [{ name: "day" }, { name: "averageViewDuration" }], rows: [["2026-01-10", 12.5]] },
   ]);
   const result = await collectNetwork(account, token, ["clip"]);
+  assert.equal(result.profileName, "Official channel");
+  assert.deepEqual(result.checkedVideos, { available: ["clip"], missing: [] });
   assert(!result.samples.some((row) => row.metric === "subscribers" || row.remoteId === "other"));
   assert(result.samples.some((row) => row.remoteId === "clip" && row.value === 0));
   assert(result.samples.some((row) => row.metric === "average_duration" && row.value === 12.5));

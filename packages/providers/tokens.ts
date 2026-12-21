@@ -145,13 +145,13 @@ export async function disconnect(db: Db, id: string, external = false) {
   }
   const tombstone = "disconnected-" + nonce();
   await db.query(
-    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL WHERE id=$1",
+    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL,profile_checked_at=NULL,sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1",
     [id, tombstone],
   );
   await db.query("DELETE FROM metric_samples WHERE account_id=$1", [id]);
   await db.query(
     `UPDATE post_targets SET state=CASE WHEN state='queued' THEN 'cancelled' WHEN state IN ('sending','processing') THEN 'uncertain' ELSE state END,
- checkpoint=NULL,remote_url=NULL,remote_id=CASE WHEN state='published' THEN 'removed-'||id::text ELSE NULL END,lease_id=NULL,lease_until=NULL,run_at=NULL WHERE account_id=$1`,
+ checkpoint=NULL,remote_url=NULL,remote_id=NULL,remote_checked_at=NULL,remote_erased_at=CASE WHEN state='published' THEN now() END,lease_id=NULL,lease_until=NULL,run_at=NULL WHERE account_id=$1`,
     [id],
   );
   await db.query("DELETE FROM auth_flows WHERE workspace_id=$1 AND purpose='selection'", [
@@ -177,9 +177,29 @@ export async function expireProviderData() {
     `DELETE FROM metric_samples WHERE source='youtube' AND collected_at<now()-interval '29 days'`,
   );
   await pool().query("DELETE FROM pending_revocations WHERE created_at<now()-interval '6 days'");
-  const rows = await pool().query(
-    `SELECT a.id FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.network='youtube' AND a.state IN ('paused','reconnect','active') AND coalesce(a.last_synced_at,g.refreshed_at)<now()-interval '29 days' AND g.refreshed_at<now()-interval '29 days' LIMIT 20`,
-  );
-  for (const row of rows.rows) await transaction((db) => disconnect(db, row.id));
-  return false;
+  await pool()
+    .query(`UPDATE post_targets t SET remote_erased_at=now(),remote_id=NULL,remote_url=NULL,checkpoint=NULL,remote_checked_at=NULL
+  FROM social_accounts a JOIN brands b ON b.id=a.brand_id
+  WHERE t.account_id=a.id AND a.network='youtube' AND NOT b.simulated AND t.state='published'
+    AND t.remote_id IS NOT NULL AND coalesce(t.remote_checked_at,t.published_at)<now()-interval '29 days'`);
+  // A stale upload checkpoint can include a private session URL or video ID.
+  // Destroy it while leaving delivery evidence and requiring manual reconciliation.
+  await pool()
+    .query(`UPDATE post_targets t SET checkpoint=NULL,state='uncertain',error_code='stale_remote_data',
+    run_at=NULL,lease_id=NULL,lease_until=NULL,remote_id=NULL,remote_url=NULL
+    FROM social_accounts a JOIN brands b ON b.id=a.brand_id
+    WHERE a.id=t.account_id AND a.network='youtube' AND NOT b.simulated
+    AND t.checkpoint IS NOT NULL AND t.state<>'published' AND t.started_at<now()-interval '29 days'
+    AND (t.lease_until IS NULL OR t.lease_until<clock_timestamp())`);
+  const stale = `FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id JOIN brands b ON b.id=a.brand_id
+     WHERE a.network='youtube' AND NOT b.simulated AND a.state IN ('paused','reconnect','active')
+     AND coalesce(a.profile_checked_at,a.created_at)<now()-interval '29 days'
+     AND coalesce(g.refreshed_at,a.created_at)<now()-interval '29 days'`;
+  const rows = await pool().query("SELECT a.id " + stale + " ORDER BY a.created_at LIMIT 20");
+  for (const row of rows.rows)
+    await transaction(async (db) => {
+      if (await first(db, "SELECT a.id " + stale + " AND a.id=$1 FOR UPDATE OF a,g", [row.id]))
+        await disconnect(db, row.id);
+    });
+  return rows.rows.length === 20;
 }

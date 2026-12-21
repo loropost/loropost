@@ -338,8 +338,8 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     ]);
     const row = await first(
       db,
-      `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name) VALUES($1,$2,$3,$4,$5,$6)
- ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,state='active',next_sync_at=now(),sync_error=NULL WHERE social_accounts.brand_id=excluded.brand_id RETURNING id`,
+      `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at) VALUES($1,$2,$3,$4,$5,$6,now())
+ ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,state='active',next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL WHERE social_accounts.brand_id=excluded.brand_id RETURNING id`,
       [actor.workspaceId, brandId, grantId, provider, chosen.id, chosen.name.slice(0, 128)],
     );
     ensure(row, "account_already_connected", 409);

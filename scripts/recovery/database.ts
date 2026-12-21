@@ -117,8 +117,17 @@ async function sanitize(db: pg.Client) {
  error_code=CASE WHEN state IN('queued','sending','processing') THEN 'restored' ELSE error_code END,
  checkpoint=NULL,run_at=NULL,lease_id=NULL,lease_until=NULL,native_at=NULL;
  UPDATE posts SET status='cancelled' WHERE status='scheduled' AND NOT EXISTS(SELECT 1 FROM post_targets t WHERE t.post_id=posts.id AND t.revision=posts.revision AND t.state NOT IN ('cancelled','draft'));
- UPDATE post_targets t SET remote_url=NULL,remote_id=CASE WHEN t.state='published' THEN 'removed-'||t.id::text END
- FROM brands b WHERE b.id=t.brand_id AND NOT b.simulated;
+ DO $purge$
+ BEGIN
+   IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='post_targets' AND column_name='remote_erased_at') THEN
+     UPDATE post_targets t SET remote_url=NULL,remote_id=NULL,remote_checked_at=NULL,remote_erased_at=CASE WHEN t.state='published' THEN now() END
+       FROM brands b WHERE b.id=t.brand_id AND NOT b.simulated;
+     UPDATE social_accounts SET sync_lease_id=NULL,sync_lease_until=NULL,profile_checked_at=NULL,next_sync_at=coalesce(next_sync_at,now());
+   ELSE
+     UPDATE post_targets t SET remote_url=NULL,remote_id=CASE WHEN t.state='published' THEN 'removed-'||t.id::text END
+       FROM brands b WHERE b.id=t.brand_id AND NOT b.simulated;
+   END IF;
+ END $purge$;
  DELETE FROM metric_samples WHERE source!='demo';
  UPDATE social_accounts a SET state='disconnected',remote_id='removed-'||a.id::text,name='Disconnected',grant_id=NULL,sync_error=NULL,next_sync_at=NULL,last_synced_at=NULL FROM brands b WHERE b.id=a.brand_id AND NOT b.simulated;
  DELETE FROM oauth_grants;

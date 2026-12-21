@@ -178,6 +178,9 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                         {t("remoteId")} · {target.remoteId}
                       </small>
                     )}
+                    {target.state === "published" && !target.remoteId && (
+                      <small>{t("receiptExpired")}</small>
+                    )}
                     {target.publishedAt && (
                       <small>{dateLabel(target.publishedAt, language, brand.timezone)}</small>
                     )}
@@ -193,6 +196,22 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                           </span>
                         ))}
                       </div>
+                    )}
+                    {!!target.metrics?.length && (
+                      <details>
+                        <summary>{t("metricsDetails")}</summary>
+                        {target.metrics.map((sample) => (
+                          <p key={sample.metric}>
+                            <b>{t(sample.metric)}</b> · {sample.source} · {t(sample.unit)}
+                            <br />
+                            <small>
+                              {t("reportingDay")} · {sample.period} · {t("capturedAt")} ·{" "}
+                              {dateLabel(sample.collectedAt, language, brand.timezone)} ·{" "}
+                              {brand.timezone}
+                            </small>
+                          </p>
+                        ))}
+                      </details>
                     )}
                     {target.remoteUrl?.startsWith("https://") && (
                       <a className="text-btn" target="_blank" rel="noreferrer" href={target.remoteUrl}>

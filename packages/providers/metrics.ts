@@ -1,8 +1,9 @@
 import { z } from "zod";
-import type { Observation, SyncAccount } from "../core/analytics";
+import { Temporal } from "@js-temporal/polyfill";
+import type { Collection, Observation, SyncAccount } from "../core/analytics";
 import { accessToken } from "./tokens";
 import { bearer, request, query, graph, tiktok, youtube, identifier, ProviderError } from "./http";
-type Results = { samples: Observation[]; warning?: string };
+type Results = Collection;
 type Entry = { id?: string; title?: string; format?: string };
 function collector(token: string) {
   const output: Results = { samples: [] };
@@ -221,6 +222,7 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
       items: z.array(
         z.object({
           id: identifier,
+          snippet: z.object({ title: z.string().min(1) }),
           statistics: z.object({
             subscriberCount: count,
             viewCount: count,
@@ -231,11 +233,12 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
         }),
       ),
     }),
-    query(youtube("channels"), { mine: "true", part: "statistics,contentDetails" }),
+    query(youtube("channels"), { mine: "true", part: "snippet,statistics,contentDetails" }),
     options,
   );
   const channel = profile.items.find((item) => item.id === account.remoteId);
   if (!channel) throw new ProviderError("reconnect");
+  output.profileName = channel.snippet.title;
   add(
     {},
     {
@@ -259,8 +262,10 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
     );
     for (const item of videos.items) ids.add(item.contentDetails.videoId);
   });
-  if (ids.size)
+  const requested = [...ids];
+  for (let offset = 0; offset < requested.length; offset += 50)
     await optional(async () => {
+      const group = requested.slice(offset, offset + 50);
       const videos = await request(
         z.object({
           items: z.array(
@@ -272,25 +277,31 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
           ),
         }),
         query(youtube("videos"), {
-          id: [...ids].slice(0, 50).join(","),
+          id: group.join(","),
           part: "snippet,statistics",
-          maxResults: "50",
         }),
         options,
       );
-      for (const video of videos.items)
-        if (video.snippet.channelId === channel.id)
-          add(
-            { id: video.id, title: video.snippet.title, format: "video" },
-            {
-              views: video.statistics.viewCount,
-              likes: video.statistics.likeCount,
-              comments: video.statistics.commentCount,
-            },
-          );
+      const checked = (output.checkedVideos ??= { available: [], missing: [] });
+      const found = new Set<string>();
+      for (const video of videos.items) {
+        if (video.snippet.channelId !== channel.id || !group.includes(video.id)) continue;
+        found.add(video.id);
+        add(
+          { id: video.id, title: video.snippet.title, format: "video" },
+          {
+            views: video.statistics.viewCount,
+            likes: video.statistics.likeCount,
+            comments: video.statistics.commentCount,
+          },
+        );
+      }
+      checked.available.push(...found);
+      checked.missing.push(...group.filter((id) => !found.has(id)));
     });
   await optional(async () => {
-    const day = (back: number) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+    const today = Temporal.Now.plainDateISO("America/Los_Angeles");
+    const day = (back: number) => today.subtract({ days: back }).toString();
     const metrics = ["views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration"];
     const result = await request(
       z.object({
@@ -299,7 +310,7 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
       }),
       query("https://youtubeanalytics.googleapis.com/v2/reports", {
         ids: "channel==" + channel.id,
-        startDate: day(89),
+        startDate: day(90),
         endDate: day(1),
         dimensions: "day",
         metrics: metrics.join(","),

@@ -42,7 +42,14 @@ function Chart({ points }: { points: Observation[] }) {
     y: 193 - (170 * (point.value - low)) / (high - low),
     point,
   }));
-  const path = coords.map(({ x, y }, i) => (i ? "L" : "M") + x + " " + y).join(" ");
+  const segments: (typeof coords)[] = [];
+  for (const coord of coords) {
+    const previous = segments.at(-1)?.at(-1);
+    if (!previous || Date.parse(coord.point.period) - Date.parse(previous.point.period) > 86400000)
+      segments.push([]);
+    segments.at(-1)!.push(coord);
+  }
+  const last = points.at(-1)!;
   const number = (value: number) =>
     value.toLocaleString(language, { notation: "compact", maximumFractionDigits: 1 });
   return (
@@ -69,19 +76,26 @@ function Chart({ points }: { points: Observation[] }) {
             </text>
           </g>
         ))}
-        {coords.length > 1 && (
-          <>
-            <path d={path + "L642 193H42Z"} fill="url(#chartFill)" />
-            <path
-              d={path}
-              fill="none"
-              stroke="#078761"
-              strokeWidth="2.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </>
-        )}
+        {segments.map((segment) => {
+          if (segment.length < 2) return null;
+          const path = segment.map(({ x, y }, i) => (i ? "L" : "M") + x + " " + y).join(" ");
+          return (
+            <g key={segment[0].point.period}>
+              <path
+                d={path + "L" + segment.at(-1)!.x + " 193H" + segment[0].x + "Z"}
+                fill="url(#chartFill)"
+              />
+              <path
+                d={path}
+                fill="none"
+                stroke="#078761"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          );
+        })}
         {coords.map(({ x, y, point }, index) => (
           <g key={point.period}>
             <circle r={points.length > 40 ? 2 : 4} fill="#087e5d" cx={x} cy={y}>
@@ -100,12 +114,29 @@ function Chart({ points }: { points: Observation[] }) {
           </g>
         ))}
       </svg>
+      <div className="toolbar-row">
+        <small>
+          {t("lastObservation")} · {last.period} · {last.timezone || "UTC"} · {t(last.unit)}
+        </small>
+        <small>
+          {t("capturedAt")} · {dateLabel(last.collectedAt, language, "UTC")} UTC
+        </small>
+      </div>
       {points.length === 1 && <p>{t("singlePoint")}</p>}
+      {segments.length > 1 && <p className="notice">{t("metricsGap")}</p>}
+      {last.timezone === "America/Los_Angeles" && last.source === "youtube" && (
+        <p>{t("dailyPacific")}</p>
+      )}
       <details>
-        <summary>{t("observations")}</summary>
+        <summary>
+          {t("observations")} ({points.length})
+        </summary>
+        <p>{t("snapshotsInfo")}</p>
         {points.map((item) => (
           <div key={item.period} className="toolbar-row">
-            <small>{item.period}</small>
+            <small>
+              {item.period} · {item.timezone || "UTC"}
+            </small>
             <b>{item.value.toLocaleString(language)}</b>
           </div>
         ))}
@@ -122,7 +153,8 @@ export function Analytics() {
     [metric, setMetric] = useState(""),
     [ranking, setRanking] = useState("views");
   const account =
-    accounts.find((a) => a.id === selected) ?? accounts.find((a) => a.state !== "disconnected");
+    accounts.find((a) => a.id === selected && a.state !== "disconnected") ??
+    accounts.find((a) => a.state !== "disconnected");
   const accountId = account?.id,
     brandId = brand.id;
   const query = { brandId, days, accountId, remoteId: remoteId || undefined };
@@ -151,6 +183,7 @@ export function Analytics() {
       const result = await api<Metrics>("export_analytics", query);
       const fields = [
         "period",
+        "timezone",
         "source",
         "remoteId",
         "metric",
@@ -232,6 +265,11 @@ export function Analytics() {
             </button>
           )}
         </div>
+        {remoteId && (
+          <strong dir="auto">
+            {data?.items.find((item) => item.remoteTitle)?.remoteTitle || remoteId}
+          </strong>
+        )}
         <small>
           {t("sourceLabel")} · {brand.simulated ? "Demo · " : ""}
           {networkLabels[account.network]} · {t("lastSync")} ·{" "}
@@ -292,6 +330,12 @@ export function Analytics() {
             </select>
           </div>
         </div>
+        <small>{t("scopedRanking")}</small>
+        {top.data &&
+          top.data.availability !== "available" &&
+          top.data.availability !== "unavailable" && (
+            <div className="notice">{t(top.data.availability)}</div>
+          )}
         {top.error ? (
           <p className="error">{top.error}</p>
         ) : !top.data ? (
@@ -311,6 +355,7 @@ export function Analytics() {
             >
               <small>{index + 1}</small>
               <span className="truncate">{row.remoteTitle || row.remoteId}</span>
+              <small>{row.period}</small>
               <b>{row.value.toLocaleString(language)}</b>
               <ArrowRight size={16} />
             </button>

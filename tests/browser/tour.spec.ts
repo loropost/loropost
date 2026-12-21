@@ -83,6 +83,14 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     await page.getByRole("button", { name: "Export CSV" }).click();
     const csv = await readFile(await (await event).path(), "utf8");
     expect(csv.split("\r\n")).toHaveLength(361);
+    expect(csv.startsWith("period,timezone,source,")).toBeTruthy();
+    await app.db.query(
+      "DELETE FROM metric_samples WHERE period=current_date-3 AND remote_id='' AND source='demo'",
+    );
+    await page.getByRole("button", { name: "7 days" }).click();
+    await expect(page.locator(".chart circle")).toHaveCount(6);
+    await expect(page.locator('.chart path[fill="none"]')).toHaveCount(2);
+    await expect(page.getByText(/Gaps are left blank/)).toBeVisible();
     await page.locator(".ranking").first().click();
     await expect(page.getByRole("heading", { name: "Post metrics" })).toBeVisible();
     await page.getByRole("link", { name: "Settings" }).click();

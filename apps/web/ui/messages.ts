@@ -48,11 +48,11 @@ export const messages = {
     "Connect accounts with your provider credentials.",
     "Conecta cuentas con tus credenciales de desarrollador.",
   ],
-  online: ["Worker online", "Trabajador activo"],
-  offline: ["Worker offline", "Trabajador inactivo"],
+  online: ["Worker online", "Publicador activo"],
+  offline: ["Worker offline", "Publicador inactivo"],
   offlineDetail: [
     "Start the worker to process uploads and scheduled deliveries.",
-    "Inicia el trabajador para procesar subidas y envíos.",
+    "Inicia el servicio de publicación para procesar archivos y envíos.",
   ],
   paused: ["Paused", "En pausa"],
   pause: ["Pause", "Pausar"],
@@ -463,7 +463,7 @@ export const messages = {
   confirmConnection: ["Confirm connection", "Confirmar conexión"],
   nativeSchedule: [
     "YouTube may publish this video even when the worker is paused. Confirm cancellation with YouTube.",
-    "YouTube puede publicar este vídeo aunque el trabajador esté en pausa. Confirma la cancelación en YouTube.",
+    "YouTube puede publicar este vídeo aunque el publicador esté en pausa. Confirma la cancelación en YouTube.",
   ],
   schedule_mismatch: [
     "The remote schedule does not match your approval.",
@@ -604,13 +604,16 @@ export const messages = {
   ],
   monitoring: ["System health", "Estado del sistema"],
   workspaceHealth: ["Workspace health", "Estado del espacio"],
-  deliveryReady: ["Workers with delivery enabled", "Trabajadores con envíos habilitados"],
-  workersRunning: ["Workers online", "Trabajadores activos"],
+  deliveryReady: ["Workers with delivery enabled", "Publicadores con envíos habilitados"],
+  workersRunning: ["Workers online", "Publicadores activos"],
   workerNoSend: [
     "No worker can deliver right now. Check the service and its delivery settings.",
-    "Ningún trabajador puede enviar ahora. Revisa el servicio y la configuración de envíos.",
+    "No hay publicadores disponibles. Revisa el servicio y la configuración de envíos.",
   ],
-  workerNoNetwork: ["No worker enabled for this network", "Ningún trabajador habilitado para esta red"],
+  workerNoNetwork: [
+    "No worker enabled for this network",
+    "No hay publicadores habilitados para esta red",
+  ],
   pendingRevocations: [
     "Revocations awaiting provider confirmation",
     "Revocaciones pendientes de confirmación de la red",
@@ -834,6 +837,51 @@ export const messages = {
   csvWaiting: [
     "Choose a CSV file and check the destinations below.",
     "Elige un archivo CSV y comprueba los destinos.",
+  ],
+  stale_remote_data: [
+    "The remote upload reference expired. Check the account before resolving the delivery.",
+    "La referencia de subida ha caducado. Comprueba la cuenta antes de resolver la entrega.",
+  ],
+  receiptExpired: [
+    "The provider reference is no longer available. The original delivery is recorded.",
+    "La referencia de la red ya no está disponible. Se conserva el registro de la entrega.",
+  ],
+  metricsGap: [
+    "Some days have no observations. Gaps are left blank.",
+    "Hay días sin datos. Los huecos se muestran en blanco.",
+  ],
+  lastObservation: ["Latest observation", "Última observación"],
+  capturedAt: ["Retrieved", "Fecha de consulta"],
+  metricsDetails: ["Metric details", "Detalle de las métricas"],
+  reportingDay: ["Reporting date", "Fecha del dato"],
+  snapshotsInfo: [
+    "The chart shows the value recorded on each date. A missing observation is different from zero.",
+    "El gráfico muestra el valor registrado en cada fecha. Los días sin datos se distinguen de los días con valor cero.",
+  ],
+  dailyPacific: [
+    "Daily YouTube data covers completed days in Pacific time. Recent reports can arrive late.",
+    "Los datos diarios de YouTube corresponden a días completos en horario del Pacífico. Los informes recientes pueden llegar con retraso.",
+  ],
+  scopedRanking: [
+    "Latest available observation per post in the selected period.",
+    "Último dato disponible de cada publicación en el periodo elegido.",
+  ],
+  minutes: ["Minutes", "Minutos"],
+  seconds: ["Seconds", "Segundos"],
+  count: ["Count", "Cantidad"],
+  consentPrivacy: ["Privacy policy", "Política de privacidad"],
+  operatorTerms: ["Terms of use", "Condiciones de uso"],
+  operatorDeletion: ["Request data deletion", "Solicitar el borrado de datos"],
+  googlePermissions: ["Manage Google permissions", "Gestionar permisos de Google"],
+  youtubeTerms: ["YouTube Terms of Service", "Condiciones del servicio de YouTube"],
+  googlePrivacy: ["Google Privacy Policy", "Política de privacidad de Google"],
+  youtubeConsent: [
+    "This installation uses YouTube API Services. By using YouTube features, you agree to the YouTube Terms of Service.",
+    "Esta instalación utiliza los servicios de la API de YouTube. Al utilizar las funciones de YouTube, aceptas sus condiciones de servicio.",
+  ],
+  networkDeletion: [
+    "Disconnecting a channel removes synced provider data. Review remote schedules and the provider’s own access settings separately.",
+    "Al desconectar un canal se borran los datos sincronizados de la red. Revisa por separado las programaciones externas y los permisos en cada plataforma.",
   ],
 } as const;
 export type Message = keyof typeof messages;

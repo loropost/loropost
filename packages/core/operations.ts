@@ -15,6 +15,7 @@ import {
   publicError,
   demoEnabled,
   liveNetworks,
+  limit,
 } from "./security";
 import { beginUpload, completeUpload, deleteMedia, listMedia, uploadUrl } from "./storage";
 import { accountList, calendar, overview, postDetail } from "./queries";
@@ -208,14 +209,23 @@ const handlers: Handlers = {
   async pause_account({ db, actor, brand }, input) {
     const row = await account(db, actor, brand.id, input.accountId);
     ensure(["active", "paused"].includes(row.state), "reconnect", 409);
-    return first(db, "UPDATE social_accounts SET state=$2 WHERE id=$1 RETURNING id,state", [
-      row.id,
-      input.paused ? "paused" : "active",
-    ]);
+    return first(
+      db,
+      "UPDATE social_accounts SET state=$2,sync_lease_id=NULL,sync_lease_until=NULL,next_sync_at=coalesce(next_sync_at,now()) WHERE id=$1 RETURNING id,state",
+      [row.id, input.paused ? "paused" : "active"],
+    );
   },
   async sync_account({ db, actor, brand }, input) {
     const row = await account(db, actor, brand.id, input.accountId);
     ensure(row.state === "active", "account_unavailable", 409);
+    if (!brand.simulated) {
+      await limit("metrics:" + row.id, 4, 300, db);
+      ensure(
+        row.sync_error !== "rate_limited" || !row.next_sync_at || row.next_sync_at <= new Date(),
+        "rate_limited",
+        429,
+      );
+    }
     await db.query("UPDATE social_accounts SET next_sync_at=now() WHERE id=$1", [row.id]);
     return { id: row.id, status: "queued" };
   },

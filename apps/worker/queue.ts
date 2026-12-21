@@ -175,7 +175,7 @@ async function finish(task: Delivery, receipt: Receipt, now: Date) {
       );
     if (result.state === "published")
       await db.query(
-        "UPDATE social_accounts SET next_sync_at=LEAST(next_sync_at,now()+interval '60 seconds') WHERE id=$1",
+        "UPDATE social_accounts SET next_sync_at=LEAST(next_sync_at,now()+interval '60 seconds') WHERE id=$1 AND state='active' AND sync_error IS DISTINCT FROM 'rate_limited'",
         [task.accountId],
       );
     await db.query("UPDATE posts SET updated_at=clock_timestamp() WHERE id=$1 AND revision=$2", [

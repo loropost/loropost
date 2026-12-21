@@ -51,7 +51,7 @@ async function withTargets(db: Db, posts: StoredPost[], history = false, metrics
  FROM delivery_attempts d WHERE d.target_id=t.id),'[]') AS attempts`
      : ""
  }
- ${metrics ? `,COALESCE((SELECT jsonb_agg(sample) FROM (SELECT DISTINCT ON (m.metric) m.metric,m.value::float8 AS value,m.unit,m.source,m.period::text,m.collected_at AS "collectedAt" FROM metric_samples m WHERE m.account_id=t.account_id AND m.remote_id=t.remote_id ORDER BY m.metric,m.period DESC) sample),'[]') AS metrics` : ""}
+ ${metrics ? `,COALESCE((SELECT jsonb_agg(sample) FROM (SELECT DISTINCT ON (m.metric) m.metric,m.value::float8 AS value,m.unit,m.source,m.period::text,m.collected_at AS "collectedAt" FROM metric_samples m WHERE m.account_id=t.account_id AND m.remote_id=t.remote_id AND (m.source<>'youtube' OR m.collected_at>=now()-interval '29 days') ORDER BY m.metric,m.period DESC) sample),'[]') AS metrics` : ""}
  FROM post_targets t JOIN social_accounts a ON a.id=t.account_id
  JOIN unnest($1::uuid[],$2::integer[]) selected(id,revision) ON selected.id=t.post_id AND selected.revision=t.revision
  ORDER BY a.created_at,a.id`,
