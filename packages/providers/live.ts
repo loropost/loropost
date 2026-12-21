@@ -1,0 +1,43 @@
+import type { Publisher, Receipt } from "./contract";
+import type { Delivery } from "./delivery";
+import { accessToken } from "./tokens";
+import { instagram, facebook, providerFailure } from "./meta";
+import { publishYoutube } from "./youtube";
+import { publishTikTok } from "./tiktok";
+import { ProviderError } from "./http";
+const adapters = { instagram, facebook, youtube: publishYoutube, tiktok: publishTikTok };
+async function run(task: Delivery, recover: boolean): Promise<Receipt> {
+  if (task.simulated || !task.grantId) return { state: "reconnect", reason: "reconnect" };
+  let token: string | undefined;
+  try {
+    token = await accessToken(task);
+    return await adapters[task.network](task, token, recover);
+  } catch (error) {
+    if (
+      error instanceof ProviderError &&
+      error.kind === "reconnect" &&
+      token &&
+      task.network !== "facebook"
+    ) {
+      try {
+        const next = await accessToken(task, token);
+        return await adapters[task.network](task, next, recover || !!task.checkpoint);
+      } catch (second) {
+        return providerFailure(second, task);
+      }
+    }
+    if (task.checkpoint && error instanceof ProviderError && error.kind === "network_error") {
+      // Defer all requests with a possible external side effect to a read-only check.
+      try {
+        return await adapters[task.network](task, token || (await accessToken(task)), true);
+      } catch {
+        return providerFailure(error, task);
+      }
+    }
+    return providerFailure(error, task);
+  }
+}
+export const live: Publisher<Delivery> = {
+  send: (task) => run(task, false),
+  reconcile: (task) => run(task, true),
+};

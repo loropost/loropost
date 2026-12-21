@@ -178,7 +178,10 @@ export const messages = {
   ],
   invalid_timezone: ["Choose a valid time zone.", "Elige una zona horaria válida."],
   network_error: ["Could not connect to the server.", "No se pudo conectar al servidor."],
-  provider_disabled: ["This provider is not enabled.", "Este proveedor no está activado."],
+  provider_disabled: [
+    "This provider is disabled on your server.",
+    "Esta red está desactivada en el servidor.",
+  ],
   stale_revision: [
     "This post changed. Open it again before continuing.",
     "La publicación ha cambiado. Ábrela de nuevo antes de continuar.",
@@ -458,5 +461,95 @@ export const messages = {
   ],
   keysNeeded: ["Server setup required", "Requiere configuración"],
   confirmConnection: ["Confirm connection", "Confirmar conexión"],
+  nativeSchedule: [
+    "YouTube may publish this video even when the worker is paused. Confirm cancellation with YouTube.",
+    "YouTube puede publicar este vídeo aunque el trabajador esté en pausa. Confirma la cancelación en YouTube.",
+  ],
+  schedule_mismatch: [
+    "The remote schedule does not match your approval.",
+    "La programación remota no coincide con tu aprobación.",
+  ],
+  visibility_mismatch: [
+    "The video visibility does not match your selection.",
+    "La visibilidad del vídeo no coincide con tu selección.",
+  ],
+  channel_mismatch: ["The video belongs to a different channel.", "El vídeo pertenece a otro canal."],
+  thumbnail_failed: [
+    "Check the cover on YouTube before taking further action.",
+    "Revisa la portada en YouTube antes de continuar.",
+  ],
+  remote_schedule_changed: [
+    "The remote schedule has changed. Check the video on YouTube.",
+    "La programación remota ha cambiado. Revisa el vídeo en YouTube.",
+  ],
+  provider_rejected: ["The network rejected the request.", "La red rechazó la solicitud."],
+  container_failed: [
+    "The provider could not process this file.",
+    "La red no pudo procesar el archivo.",
+  ],
+  creator_settings_changed: [
+    "Creator settings changed. Review the post.",
+    "Los ajustes del creador han cambiado. Revisa la publicación.",
+  ],
+  consent_required: [
+    "Review and approve this transfer in the dashboard.",
+    "Revisa y aprueba el envío en el panel.",
+  ],
+  private_or_moderating: [
+    "No public ID yet. Check privacy and moderation on TikTok.",
+    "Aún no hay ID público. Revisa la privacidad y la moderación en TikTok.",
+  ],
+  disclosure: ["Disclose commercial content", "Declarar contenido comercial"],
+  promotionalLabel: [
+    "TikTok will label this as promotional content.",
+    "TikTok lo marcará como contenido promocional.",
+  ],
+  paidLabel: [
+    "TikTok will label this as a paid partnership.",
+    "TikTok lo marcará como colaboración de pago.",
+  ],
+  privateLabel: ["Branded content cannot be private.", "El contenido de marca no puede ser privado."],
+  creatorLimit: ["Maximum duration", "Duración máxima"],
+  music: ["Music Usage Confirmation", "Confirmación del uso de música"],
+  policy: ["Branded Content Policy", "Política de contenido de marca"],
+  postingAgreement: [
+    "By posting, you agree to TikTok’s",
+    "Al publicar aceptas las condiciones de TikTok",
+  ],
+  PUBLIC_TO_EVERYONE: ["Everyone", "Todo el mundo"],
+  MUTUAL_FOLLOW_FRIENDS: ["Friends", "Amigos"],
+  FOLLOWER_OF_CREATOR: ["Followers", "Seguidores"],
+  SELF_ONLY: ["Only me", "Solo yo"],
+  reviewTransfer: [
+    "Review the file and settings again before confirming. Processing may take a few minutes.",
+    "Revisa el archivo y los ajustes antes de confirmar. El procesamiento puede tardar varios minutos.",
+  ],
+  invalid_disclosure: [
+    "Choose your brand, a third-party brand or both.",
+    "Elige tu marca, una de terceros o ambas.",
+  ],
+  tiktokSynthetic: ["Label as AI-generated", "Marcar como generado con IA"],
+  partial_metrics: [
+    "Some metrics are unavailable for this account.",
+    "Algunas métricas no están disponibles para esta cuenta.",
+  ],
+  daily_views: ["Daily views", "Visualizaciones diarias"],
+  reconnect_required: [
+    "Reconnect this account to continue.",
+    "Vuelve a conectar esta cuenta para continuar.",
+  ],
+  simulator: ["Simulator", "Simulador"],
+  interrupted: ["Interrupted", "Interrumpido"],
+  no_receipt: ["No verifiable receipt", "Sin recibo verificable"],
+  approval_missing: ["A new approval is needed.", "Hace falta una nueva aprobación."],
+  upload_expired: ["Your upload link expired.", "El enlace de subida ha caducado."],
+  uploadingMedia: ["Uploading media", "Subiendo contenido"],
+  unknown_client: ["Unrecognized OAuth client.", "Cliente OAuth desconocido."],
+  rejected: ["Rejected", "Rechazado"],
+  validation: ["Validation", "Validación"],
+  invalid_status: [
+    "This action is unavailable for the current status.",
+    "Esta acción no está disponible en el estado actual.",
+  ],
 } as const;
 export type Message = keyof typeof messages;

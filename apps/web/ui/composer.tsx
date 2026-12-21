@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { Creator, Agreement } from "./creator";
 import {
   ArrowLeft,
   ArrowRight,
@@ -233,17 +234,7 @@ function VariantFields({
           </>
         )}
         {account.network === "tiktok" && !brand.simulated && (
-          <>
-            <p>{t("inbox")}</p>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={!!target.consent}
-                onChange={(event) => update({ consent: event.target.checked })}
-              />
-              {t("consent")}
-            </label>
-          </>
+          <Creator target={target} update={update} />
         )}
       </div>
     </details>
@@ -255,7 +246,12 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     brandId = brand.id;
   const { busy, run } = useAction();
   const [content, setContent] = useState<Content>(
-    post?.content ?? { title: "", text: "", targets: [], mediaIds: asset ? [asset.id] : [] },
+    post?.content
+      ? {
+          ...post.content,
+          targets: post.content.targets.map((target) => ({ ...target, consent: undefined })),
+        }
+      : { title: "", text: "", targets: [], mediaIds: asset ? [asset.id] : [] },
   );
   const [saved, setSaved] = useState<Saved | undefined>(
     post ? { postId: post.id, revision: post.revision } : undefined,
@@ -404,9 +400,20 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                       <NetworkIcon network={account.network} />
                       <b>{account.name}</b>
                     </div>
-                    {variant.mediaIds.map((id) => (
-                      <MediaThumb large key={id} id={id} />
-                    ))}
+                    {variant.mediaIds.map((id) =>
+                      account.network === "tiktok" && !brand.simulated ? (
+                        <video
+                          controls
+                          playsInline
+                          key={id}
+                          preload="metadata"
+                          className="preview-file"
+                          src={"/api/media/" + id + "?original"}
+                        />
+                      ) : (
+                        <MediaThumb large key={id} id={id} />
+                      ),
+                    )}
                     {variant.title && <strong>{variant.title}</strong>}
                     <p>{variant.text}</p>
                     {variant.privacy && (
@@ -457,6 +464,11 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
               />
             )}
             {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
+            {!brand.simulated &&
+              content.targets.some(
+                (target) => accounts.find((item) => item.id === target.accountId)?.network === "tiktok",
+              ) && <Agreement branded={content.targets.some((target) => !!target.branded)} />}
+
             <div className="toolbar-row">
               <button
                 className="secondary"

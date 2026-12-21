@@ -161,6 +161,9 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                     </div>
                     {variant.text !== post.content.text && <p>{variant.text}</p>}
                     {target.errorCode && <small>{t(target.errorCode)}</small>}
+                    {target.nativeAt && target.state !== "published" && (
+                      <p className="notice">{t("nativeSchedule")}</p>
+                    )}
                     {target.remoteId && (
                       <small>
                         {t("remoteId")} · {target.remoteId}
@@ -168,6 +171,19 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                     )}
                     {target.publishedAt && (
                       <small>{dateLabel(target.publishedAt, language, brand.timezone)}</small>
+                    )}
+                    {!!target.metrics?.length && (
+                      <div className="row wrap">
+                        {target.metrics.map((sample) => (
+                          <span
+                            className="state"
+                            key={sample.metric}
+                            title={sample.source + " · " + sample.period}
+                          >
+                            {t(sample.metric)} · {sample.value.toLocaleString(language)}
+                          </span>
+                        ))}
+                      </div>
                     )}
                     {target.remoteUrl?.startsWith("https://") && (
                       <a className="text-btn" target="_blank" rel="noreferrer" href={target.remoteUrl}>
@@ -265,26 +281,30 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                   <Copy size={15} />
                   {t("duplicate")}
                 </button>
-                {editable && post.status === "scheduled" && (
-                  <>
-                    <button className="secondary" onClick={() => setMoving(true)}>
-                      {t("reschedule")}
-                    </button>
-                    <button
-                      className="text-btn danger"
-                      disabled={busy}
-                      onClick={() =>
-                        perform(async () => {
-                          if (window.confirm(t("cancelConfirm")))
-                            await api("cancel_schedule", { ...base, requestId: requestId() });
-                        })
-                      }
-                    >
-                      <Ban size={15} />
-                      {t("cancelSchedule")}
-                    </button>
-                  </>
-                )}
+                {(editable ||
+                  post.targets.some((target) => target.nativeAt && target.state === "processing")) &&
+                  post.status === "scheduled" && (
+                    <>
+                      {editable && (
+                        <button className="secondary" onClick={() => setMoving(true)}>
+                          {t("reschedule")}
+                        </button>
+                      )}
+                      <button
+                        className="text-btn danger"
+                        disabled={busy}
+                        onClick={() =>
+                          perform(async () => {
+                            if (window.confirm(t("cancelConfirm")))
+                              await api("cancel_schedule", { ...base, requestId: requestId() });
+                          })
+                        }
+                      >
+                        <Ban size={15} />
+                        {t("cancelSchedule")}
+                      </button>
+                    </>
+                  )}
               </div>
             )}
           </>

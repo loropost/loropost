@@ -1,0 +1,344 @@
+import { z } from "zod";
+import type { Observation, SyncAccount } from "../core/analytics";
+import { accessToken } from "./tokens";
+import { bearer, request, query, graph, tiktok, youtube, identifier, ProviderError } from "./http";
+type Results = { samples: Observation[]; warning?: string };
+type Entry = { id?: string; title?: string; format?: string };
+function collector(token: string) {
+  const output: Results = { samples: [] };
+  const options = { headers: bearer(token) };
+  function add(entry: Entry, values: Record<string, unknown>, attributes: Partial<Observation> = {}) {
+    for (const [metric, raw] of Object.entries(values)) {
+      if (typeof raw !== "number" && !(typeof raw === "string" && /^\d+(\.\d+)?$/.test(raw))) continue;
+      const value = Number(raw);
+      if (Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
+        output.samples.push({
+          metric,
+          value,
+          remoteId: entry.id,
+          remoteTitle: entry.title?.slice(0, 200),
+          format: entry.format,
+          ...attributes,
+        });
+    }
+  }
+  async function optional(work: () => Promise<void>) {
+    try {
+      await work();
+    } catch (error) {
+      if (error instanceof ProviderError && ["reconnect", "rate_limited"].includes(error.kind))
+        throw error;
+      output.warning =
+        error instanceof ProviderError && error.kind === "permission_denied"
+          ? "permission_denied"
+          : "partial_metrics";
+    }
+  }
+  return { add, optional, output, options };
+}
+const count = z.union([z.number(), z.string()]).nullish();
+const insights = z.object({
+  data: z.array(
+    z.object({
+      name: z.string(),
+      values: z.array(z.object({ value: count })).optional(),
+      total_value: z.object({ value: count }).optional(),
+    }),
+  ),
+});
+async function instagramStats(account: SyncAccount, token: string) {
+  const { options, add, optional, output } = collector(token);
+  const path = graph("instagram", identifier.parse(account.remoteId));
+  const profile = await request(
+    z.object({ followers_count: count, media_count: count }),
+    query(path, { fields: "followers_count,media_count" }),
+    options,
+  );
+  add({}, { followers: profile.followers_count, posts: profile.media_count });
+  const media = await request(
+    z.object({
+      data: z.array(
+        z.object({
+          id: identifier,
+          caption: z.string().optional(),
+          media_type: z.string(),
+          like_count: count,
+          comments_count: count,
+        }),
+      ),
+    }),
+    query(path + "/media", { fields: "id,caption,media_type,like_count,comments_count", limit: "25" }),
+    options,
+  );
+  for (const [index, item] of media.data.entries()) {
+    const entry = {
+      id: item.id,
+      title: item.caption,
+      format: item.media_type === "VIDEO" ? "video" : "image",
+    };
+    add(entry, { likes: item.like_count, comments: item.comments_count });
+    if (index < 10)
+      await optional(async () => {
+        const result = await request(
+          insights,
+          query(graph("instagram", item.id + "/insights"), { metric: "views,reach,saved,shares" }),
+          options,
+        );
+        for (const stat of result.data) {
+          if (!["views", "reach", "saved", "shares"].includes(stat.name)) continue;
+          add(entry, {
+            [stat.name === "saved" ? "saves" : stat.name]:
+              stat.total_value?.value ?? stat.values?.[0]?.value,
+          });
+        }
+      });
+  }
+  return output;
+}
+async function facebookStats(account: SyncAccount, token: string) {
+  const { options, add, optional, output } = collector(token);
+  const path = graph("facebook", identifier.parse(account.remoteId));
+  const profile = await request(
+    z.object({ followers_count: count }),
+    query(path, { fields: "followers_count" }),
+    options,
+  );
+  add({}, { followers: profile.followers_count });
+  const summary = z.object({ summary: z.object({ total_count: count }).optional() }).optional();
+  const feed = await request(
+    z.object({
+      data: z.array(
+        z.object({
+          id: identifier,
+          message: z.string().optional(),
+          reactions: summary,
+          comments: summary,
+          shares: z.object({ count }).optional(),
+          full_picture: z.string().optional(),
+        }),
+      ),
+    }),
+    query(path + "/published_posts", {
+      fields:
+        "id,message,reactions.limit(0).summary(true),comments.limit(0).summary(true),shares,full_picture",
+      limit: "25",
+    }),
+    options,
+  );
+  for (const [index, item] of feed.data.entries()) {
+    const entry = { id: item.id, title: item.message, format: item.full_picture ? "image" : "text" };
+    add(entry, {
+      reactions: item.reactions?.summary?.total_count,
+      comments: item.comments?.summary?.total_count,
+      shares: item.shares?.count,
+    });
+    if (index < 10)
+      await optional(async () => {
+        const result = await request(
+          insights,
+          query(graph("facebook", item.id + "/insights"), { metric: "post_media_view" }),
+          options,
+        );
+        add(entry, {
+          views: result.data.find((stat) => stat.name === "post_media_view")?.values?.[0]?.value,
+        });
+      });
+  }
+  await optional(async () => {
+    const reels = await request(
+      z.object({
+        data: z.array(z.object({ id: identifier, description: z.string().optional(), views: count })),
+      }),
+      query(path + "/video_reels", { fields: "id,description,views", limit: "25" }),
+      options,
+    );
+    for (const reel of reels.data)
+      add({ id: reel.id, title: reel.description, format: "video" }, { views: reel.views });
+  });
+  return output;
+}
+async function tiktokStats(account: SyncAccount, token: string) {
+  const { options, add, optional, output } = collector(token);
+  const profile = await request(
+    z.object({
+      data: z.object({
+        user: z.object({
+          open_id: identifier,
+          follower_count: count,
+          likes_count: count,
+          video_count: count,
+        }),
+      }),
+    }),
+    query(tiktok("user/info"), { fields: "open_id,follower_count,likes_count,video_count" }),
+    options,
+  );
+  const user = profile.data.user;
+  if (user.open_id !== account.remoteId) throw new ProviderError("reconnect");
+  add({}, { followers: user.follower_count, likes: user.likes_count, videos: user.video_count });
+  await optional(async () => {
+    const result = await request(
+      z.object({
+        data: z.object({
+          videos: z.array(
+            z.object({
+              id: identifier,
+              title: z.string().optional(),
+              view_count: count,
+              comment_count: count,
+              like_count: count,
+              share_count: count,
+            }),
+          ),
+        }),
+      }),
+      query(tiktok("video/list"), {
+        fields: "id,title,view_count,comment_count,like_count,share_count",
+      }),
+      {
+        method: "POST",
+        headers: { ...options.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ max_count: 20 }),
+      },
+    );
+    for (const item of result.data.videos)
+      add(
+        { id: item.id, title: item.title, format: "video" },
+        {
+          views: item.view_count,
+          likes: item.like_count,
+          comments: item.comment_count,
+          shares: item.share_count,
+        },
+      );
+  });
+  return output;
+}
+async function youtubeStats(account: SyncAccount, token: string, posts: string[]) {
+  const { options, add, optional, output } = collector(token);
+  const profile = await request(
+    z.object({
+      items: z.array(
+        z.object({
+          id: identifier,
+          statistics: z.object({
+            subscriberCount: count,
+            viewCount: count,
+            videoCount: count,
+            hiddenSubscriberCount: z.boolean().optional(),
+          }),
+          contentDetails: z.object({ relatedPlaylists: z.object({ uploads: identifier }) }),
+        }),
+      ),
+    }),
+    query(youtube("channels"), { mine: "true", part: "statistics,contentDetails" }),
+    options,
+  );
+  const channel = profile.items.find((item) => item.id === account.remoteId);
+  if (!channel) throw new ProviderError("reconnect");
+  add(
+    {},
+    {
+      subscribers: channel.statistics.hiddenSubscriberCount
+        ? undefined
+        : channel.statistics.subscriberCount,
+      views: channel.statistics.viewCount,
+      videos: channel.statistics.videoCount,
+    },
+  );
+  const ids = new Set(posts.filter((id) => identifier.safeParse(id).success));
+  await optional(async () => {
+    const videos = await request(
+      z.object({ items: z.array(z.object({ contentDetails: z.object({ videoId: identifier }) })) }),
+      query(youtube("playlistItems"), {
+        playlistId: channel.contentDetails.relatedPlaylists.uploads,
+        part: "contentDetails",
+        maxResults: "25",
+      }),
+      options,
+    );
+    for (const item of videos.items) ids.add(item.contentDetails.videoId);
+  });
+  if (ids.size)
+    await optional(async () => {
+      const videos = await request(
+        z.object({
+          items: z.array(
+            z.object({
+              id: identifier,
+              snippet: z.object({ channelId: identifier, title: z.string() }),
+              statistics: z.object({ viewCount: count, likeCount: count, commentCount: count }),
+            }),
+          ),
+        }),
+        query(youtube("videos"), {
+          id: [...ids].slice(0, 50).join(","),
+          part: "snippet,statistics",
+          maxResults: "50",
+        }),
+        options,
+      );
+      for (const video of videos.items)
+        if (video.snippet.channelId === channel.id)
+          add(
+            { id: video.id, title: video.snippet.title, format: "video" },
+            {
+              views: video.statistics.viewCount,
+              likes: video.statistics.likeCount,
+              comments: video.statistics.commentCount,
+            },
+          );
+    });
+  await optional(async () => {
+    const day = (back: number) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+    const metrics = ["views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration"];
+    const result = await request(
+      z.object({
+        columnHeaders: z.array(z.object({ name: z.string() })),
+        rows: z.array(z.array(z.union([z.string(), z.number()]))).optional(),
+      }),
+      query("https://youtubeanalytics.googleapis.com/v2/reports", {
+        ids: "channel==" + channel.id,
+        startDate: day(89),
+        endDate: day(1),
+        dimensions: "day",
+        metrics: metrics.join(","),
+      }),
+      options,
+    );
+    for (const row of result.rows ?? []) {
+      const item = Object.fromEntries(
+        result.columnHeaders.map((header, index) => [header.name, row[index]]),
+      );
+      const period = z.iso.date().parse(item.day);
+      const context = { period, timezone: "America/Los_Angeles" };
+      add({}, { daily_views: item.views, engaged_views: item.engagedViews }, context);
+      add({}, { watch_minutes: item.estimatedMinutesWatched }, { ...context, unit: "minutes" });
+      add({}, { average_duration: item.averageViewDuration }, { ...context, unit: "seconds" });
+    }
+  });
+  return output;
+}
+export async function collectNetwork(account: SyncAccount, token: string, posts: string[]) {
+  switch (account.network) {
+    case "instagram":
+      return instagramStats(account, token);
+    case "facebook":
+      return facebookStats(account, token);
+    case "youtube":
+      return youtubeStats(account, token, posts);
+    case "tiktok":
+      return tiktokStats(account, token);
+  }
+}
+export async function collect(account: SyncAccount, posts: string[]) {
+  const who = { ...account, accountId: account.id };
+  const token = await accessToken(who);
+  try {
+    return await collectNetwork(account, token, posts);
+  } catch (error) {
+    if (error instanceof ProviderError && error.kind === "reconnect" && account.network !== "facebook")
+      return collectNetwork(account, await accessToken(who, token), posts);
+    throw error;
+  }
+}

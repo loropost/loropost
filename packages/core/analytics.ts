@@ -8,6 +8,9 @@ export type Observation = {
   remoteId?: string;
   period?: string;
   unit?: string;
+  timezone?: string;
+  remoteTitle?: string;
+  format?: string;
 };
 export type SyncAccount = {
   id: string;
@@ -20,20 +23,23 @@ export type SyncAccount = {
   grantId: string;
   state: string;
 };
-export type Collect = (account: SyncAccount, posts: string[]) => Promise<Observation[]>;
+export type Collect = (
+  account: SyncAccount,
+  posts: string[],
+) => Promise<{ samples: Observation[]; warning?: string }>;
 export async function saveMetrics(db: Db, account: SyncAccount, samples: Observation[]) {
   const source = account.simulated ? "demo" : account.network;
   const unique = new Map<string, Observation>();
   for (const sample of samples) {
-    if (!Number.isSafeInteger(sample.value)) continue;
+    if (!Number.isFinite(sample.value) || Math.abs(sample.value) > Number.MAX_SAFE_INTEGER) continue;
     const period = sample.period || new Date().toISOString().slice(0, 10);
     unique.set(JSON.stringify([sample.remoteId || "", sample.metric, period]), { ...sample, period });
   }
   if (!unique.size) return;
   await db.query(
-    `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,unit,source)
- SELECT $1,$2,$3,coalesce(x."remoteId",''),x.metric,x.period,x.value,coalesce(x.unit,'count'),$4 FROM jsonb_to_recordset($5) AS x("remoteId" text,metric text,period date,value bigint,unit text)
- ON CONFLICT(account_id,remote_id,metric,period) DO UPDATE SET value=excluded.value,unit=excluded.unit,collected_at=clock_timestamp(),source=excluded.source`,
+    `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,unit,source,remote_title,format,timezone)
+ SELECT $1,$2,$3,coalesce(x."remoteId",''),x.metric,x.period,x.value,coalesce(x.unit,'count'),$4,x."remoteTitle",x.format,coalesce(x.timezone,'UTC') FROM jsonb_to_recordset($5) AS x("remoteId" text,metric text,period date,value numeric,unit text,"remoteTitle" text,format text,timezone text)
+ ON CONFLICT(account_id,remote_id,metric,period) DO UPDATE SET value=excluded.value,unit=excluded.unit,collected_at=clock_timestamp(),source=excluded.source,remote_title=excluded.remote_title,format=excluded.format,timezone=excluded.timezone`,
     [account.workspaceId, account.brandId, account.id, source, JSON.stringify([...unique.values()])],
   );
 }
@@ -53,7 +59,9 @@ export async function syncOne(collect?: Collect) {
         [account.id],
       )
     ).rows.map((row) => String(row.remote_id));
-    const samples = account.simulated ? demoSamples(posts) : await collect!(account, posts);
+    const { samples, warning } = account.simulated
+      ? { samples: demoSamples(posts), warning: undefined }
+      : await collect!(account, posts);
     await transaction(async (db) => {
       if (
         !(await first(
@@ -66,7 +74,7 @@ export async function syncOne(collect?: Collect) {
       await saveMetrics(db, account, samples);
       await db.query(
         "UPDATE social_accounts SET last_synced_at=now(),sync_error=$2,next_sync_at=now()+interval '6 hours' WHERE id=$1",
-        [account.id, samples.length ? null : "unavailable"],
+        [account.id, warning || (samples.length ? null : "unavailable")],
       );
     });
   } catch (error) {
@@ -113,10 +121,10 @@ export async function analytics(
   const values = [actor.workspaceId, brandId, accountId, days, input.remoteId ?? "", metric, format];
   const where = ` FROM metric_samples m WHERE m.workspace_id=$1 AND m.brand_id=$2 AND m.account_id=$3 AND m.period>=current_date-($4::int-1) AND m.period<=current_date
  AND ($6::text IS NULL OR m.metric=$6)
- AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM post_targets t WHERE t.account_id=m.account_id AND t.remote_id=m.remote_id AND
+ AND ($7::text IS NULL OR m.format=$7 OR EXISTS(SELECT 1 FROM post_targets t WHERE t.account_id=m.account_id AND t.remote_id=m.remote_id AND
  CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_assets a ON pm.media_id=a.id WHERE pm.post_id=t.post_id AND pm.revision=t.revision AND a.mime='video/mp4') THEN 'video'
  WHEN EXISTS(SELECT 1 FROM post_media pm WHERE pm.post_id=t.post_id AND pm.revision=t.revision) THEN 'image' ELSE 'text' END=$7))`;
-  const fields = `m.metric,m.value::float8 AS value,m.period::text AS period,m.unit,m.source,m.remote_id AS "remoteId",m.collected_at AS "collectedAt"`;
+  const fields = `m.remote_title AS "remoteTitle",m.format,m.timezone,m.metric,m.value::float8 AS value,m.period::text AS period,m.unit,m.source,m.remote_id AS "remoteId",m.collected_at AS "collectedAt"`;
   const top = mode === "get_top_posts";
   const query = top
     ? `SELECT * FROM (SELECT DISTINCT ON (m.remote_id) ${fields} ${where} AND m.remote_id<>'' AND ($5::text='' OR m.remote_id=$5) ORDER BY m.remote_id,m.period DESC) latest ORDER BY value DESC,"remoteId" LIMIT 20`

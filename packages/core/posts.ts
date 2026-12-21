@@ -1,3 +1,4 @@
+import { cancelNative } from "../providers/youtube";
 import { randomUUID } from "node:crypto";
 import {
   allMedia,
@@ -160,6 +161,7 @@ async function validate(context: Context, content: Content) {
               (target.branded && privacy === "SELF_ONLY"))
           )
             flag("invalid_privacy");
+          if (!!target.commercial !== !!(target.ownBrand || target.branded)) flag("invalid_disclosure");
           if (text.length > 2200) flag("caption_too_long");
           break;
       }
@@ -173,18 +175,28 @@ export async function preview(context: Context, input: Input<"preview_post">) {
   ensure(post.revision === input.revision, "stale_revision", 409);
   return { postId: post.id, revision: post.revision, ...(await validate(context, post.content)) };
 }
-async function stopPending({ db }: Context, id: string, revision: number) {
+async function stopPending({ db }: Context, id: string, revision: number, explicit = false) {
   const rows = await db.query(
-    "SELECT state,checkpoint FROM post_targets WHERE post_id=$1 AND revision=$2 ORDER BY id FOR UPDATE",
+    "SELECT t.id,t.state,t.checkpoint,t.native_at,t.workspace_id,t.brand_id,t.account_id,a.grant_id,a.remote_id FROM post_targets t JOIN social_accounts a ON t.account_id=a.id WHERE t.post_id=$1 AND t.revision=$2 ORDER BY t.id FOR UPDATE OF t",
     [id, revision],
   );
-  ensure(
-    rows.rows.every((row) => ["draft", "queued", "cancelled"].includes(row.state) && !row.checkpoint),
-    "delivery_started",
-    409,
-  );
+  const single = rows.rows[0];
+  if (
+    explicit &&
+    rows.rows.length === 1 &&
+    single.native_at &&
+    single.checkpoint &&
+    single.state === "processing"
+  ) {
+    await cancelNative(db, single as Parameters<typeof cancelNative>[1]);
+  } else
+    ensure(
+      rows.rows.every((row) => ["draft", "queued", "cancelled"].includes(row.state) && !row.checkpoint),
+      "delivery_started",
+      409,
+    );
   await db.query(
-    "UPDATE post_targets SET state='cancelled',run_at=NULL WHERE post_id=$1 AND revision=$2",
+    "UPDATE post_targets SET state='cancelled',run_at=NULL,checkpoint=NULL,native_at=NULL WHERE post_id=$1 AND revision=$2",
     [id, revision],
   );
   await db.query(
@@ -294,9 +306,18 @@ export async function schedule(
     "INSERT INTO approvals(post_id,revision,scheduled_at,timezone,workspace_id,brand_id,grant_id) VALUES ($1,$2,$3,$4,$5,$6,$7)",
     [...values, actor.workspaceId, brand.id, actor.grantId],
   );
+  const native =
+    process.env.YOUTUBE_NATIVE_SCHEDULE === "true" &&
+    !brand.simulated &&
+    post.content.targets.length === 1 &&
+    post.content.targets[0].privacy === "public" &&
+    at.getTime() > Date.now() + 1800000;
   await db.query(
-    "UPDATE post_targets SET state='queued',run_at=$3 WHERE post_id=$1 AND revision=$2 AND state='draft'",
-    values.slice(0, 3),
+    `UPDATE post_targets t SET state='queued',
+    run_at=CASE WHEN $4 AND a.network='youtube' THEN $3::timestamptz-interval '15 minutes' ELSE $3 END,
+    native_at=CASE WHEN $4 AND a.network='youtube' THEN $3::timestamptz END
+    FROM social_accounts a WHERE a.id=t.account_id AND t.post_id=$1 AND t.revision=$2 AND t.state='draft'`,
+    [...values.slice(0, 3), native],
   );
   return {
     postId: post.id,
@@ -353,7 +374,7 @@ export async function cancel(context: Context, input: Input<"cancel_schedule">) 
   const { db, actor, brand } = context;
   const post = await findPost(db, actor, brand.id, input.postId, true);
   ensure(post.revision === input.revision && post.status === "scheduled", "stale_revision", 409);
-  await stopPending(context, post.id, post.revision);
+  await stopPending(context, post.id, post.revision, true);
   await db.query("UPDATE posts SET status='cancelled',updated_at=now() WHERE id=$1", [post.id]);
   return { postId: post.id, status: "cancelled" };
 }

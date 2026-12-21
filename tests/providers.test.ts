@@ -1,0 +1,316 @@
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID, createHmac } from "node:crypto";
+import { instagram, facebook } from "../packages/providers/meta";
+import { publishYoutube, recoveredOffset, uploadSession } from "../packages/providers/youtube";
+import { publishTikTok, chunks, creatorInfo } from "../packages/providers/tiktok";
+import { verifyEvent } from "../packages/providers/webhooks";
+import { collectNetwork } from "../packages/providers/metrics";
+import { parse, ProviderError, trustedUrl } from "../packages/providers/http";
+import { redeem } from "../packages/providers/accounts";
+import { nonce } from "../packages/core/security";
+import type { Network, Checkpoint } from "../packages/providers/contract";
+import type { Delivery } from "../packages/providers/delivery";
+const original = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = original;
+});
+const token = nonce();
+const secret = nonce();
+Object.assign(process.env, {
+  APP_URL: "http://127.0.0.1:3410",
+  TIKTOK_CLIENT_ID: "client",
+  TIKTOK_CLIENT_SECRET: secret,
+  FACEBOOK_CLIENT_ID: "client",
+  FACEBOOK_CLIENT_SECRET: secret,
+  INSTAGRAM_CLIENT_ID: "client",
+  INSTAGRAM_CLIENT_SECRET: secret,
+  YOUTUBE_CLIENT_ID: "client",
+  YOUTUBE_CLIENT_SECRET: secret,
+  S3_ACCESS_KEY: "example",
+  S3_SECRET_KEY: nonce(),
+  S3_BUCKET: "test-media",
+  S3_REGION: "us-east-1",
+  S3_PUBLIC_ENDPOINT: "https://media.example.invalid",
+});
+function mock(responses: unknown[]) {
+  const calls: { url: URL; options: RequestInit }[] = [];
+  globalThis.fetch = async (input, options = {}) => {
+    calls.push({ url: new URL(String(input)), options });
+    const result = responses.shift();
+    if (result instanceof Error) throw result;
+    assert.notEqual(result, undefined);
+    return result instanceof Response ? result : Response.json(result);
+  };
+  return calls;
+}
+function task(network: Network, checkpoint?: Checkpoint): Delivery {
+  const accountId = randomUUID(),
+    id = randomUUID();
+  const value: Delivery = {
+    id: randomUUID(),
+    accountId,
+    postId: randomUUID(),
+    workspaceId: randomUUID(),
+    brandId: randomUUID(),
+    network,
+    remoteId: "account",
+    grantId: randomUUID(),
+    operation: checkpoint ? "poll" : "send",
+    revision: 1,
+    attempt: 1,
+    polls: 0,
+    simulated: false,
+    behavior: "success",
+    lease: randomUUID(),
+    runAt: new Date(),
+    scheduledAt: new Date(),
+    checkpoint,
+    content: {
+      title: "Title",
+      text: "Caption",
+      mediaIds: [id],
+      targets: [{ accountId, privacy: "public", consent: true }],
+    },
+    media: [{ id, mime: "video/mp4", key: "test", size: 50000000, durationMs: 6000 }],
+    async check() {},
+    async save(next) {
+      value.checkpoint = next;
+    },
+  };
+  return value;
+}
+test("Instagram only publishes a finished container and never replays an unacknowledged publish", async () => {
+  const delivery = task("instagram");
+  const calls = mock([
+    { id: "container" },
+    { status_code: "IN_PROGRESS" },
+    { status_code: "FINISHED" },
+    { id: "post" },
+    { permalink: "https://www.instagram.com/reel/abc/" },
+  ]);
+  assert.equal((await instagram(delivery, token)).state, "processing");
+  assert.equal((await instagram(delivery, token)).state, "processing");
+  assert.equal((await instagram(delivery, token)).state, "published");
+  assert.equal(calls.filter((call) => call.url.pathname.endsWith("/media_publish")).length, 1);
+  assert.equal((calls[0].options.body as URLSearchParams).get("media_type"), "REELS");
+  const recovery = mock([{ status_code: "PUBLISHED" }]);
+  assert.equal(
+    (await instagram(task("instagram", { id: "container", step: "publishing" }), token, true)).state,
+    "uncertain",
+  );
+  assert.equal(recovery.length, 1);
+  assert.equal(recovery[0].options.method, undefined);
+});
+test("Facebook verifies publication for pages and uploaded reels", async () => {
+  const page = task("facebook");
+  page.content.mediaIds = [];
+  const calls = mock([{ id: "page_post" }, { id: "page_post", is_published: true }]);
+  assert.equal((await facebook(page, token)).state, "published");
+  assert(calls[0].url.pathname.endsWith("/account/feed"));
+  const reel = task("facebook");
+  const videoCalls = mock([
+    { video_id: "video" },
+    { success: true },
+    { success: true },
+    { status: { publishing_phase: { status: "complete", publish_status: "published" } } },
+  ]);
+  assert.equal((await facebook(reel, token)).state, "processing");
+  assert.equal((await facebook(reel, token)).state, "published");
+  assert.equal(videoCalls[1].url.hostname, "rupload.facebook.com");
+});
+test("YouTube uses the server offset after a lost response and checks actual channel and visibility", async () => {
+  const session =
+    "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=test";
+  assert.equal(recoveredOffset("bytes=0-524287", 1000000), 524288);
+  assert.throws(() => recoveredOffset("bytes=0-999", 30));
+  assert.throws(() => uploadSession("https://example.invalid/upload/youtube/v3/videos?upload_id=test"));
+  const call = mock([new Response(null, { status: 308, headers: { Range: "bytes=0-524287" } })]);
+  const result = await publishYoutube(
+    task("youtube", { step: "uploading", session, offset: 0 }),
+    token,
+    true,
+  );
+  assert(result.state === "processing");
+  assert.equal(result.checkpoint.offset, 524288);
+  assert.equal(new Headers(call[0].options.headers).get("content-range"), "bytes */50000000");
+  const upload = task("youtube", { step: "video", remoteId: "video" });
+  const sample = (channelId: string, privacyStatus: string) => ({
+    items: [
+      { id: "video", snippet: { channelId }, status: { uploadStatus: "processed", privacyStatus } },
+    ],
+  });
+  mock([sample("different", "public"), sample("account", "private"), sample("account", "public")]);
+  assert.equal((await publishYoutube(upload, token)).state, "uncertain");
+  assert.equal((await publishYoutube(upload, token)).state, "action_required");
+  assert.equal((await publishYoutube(upload, token)).state, "published");
+  upload.nativeAt = new Date(Date.now() + 900000);
+  mock([
+    {
+      items: [
+        {
+          id: "video",
+          snippet: { channelId: "account" },
+          status: {
+            uploadStatus: "processed",
+            privacyStatus: "private",
+            publishAt: upload.nativeAt.toISOString(),
+          },
+        },
+      ],
+    },
+  ]);
+  assert.equal((await publishYoutube(upload, token)).state, "processing");
+});
+test("TikTok keeps an inbox draft pending, preserves 64-bit IDs, honors creator permissions", async () => {
+  const pending = task("tiktok", { id: "publish", step: "tiktok_status" });
+  mock([
+    { data: { status: "SEND_TO_USER_INBOX" }, error: { code: "ok" } },
+    new Response(
+      '{"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[7123456789012345678]},"error":{"code":"ok"}}',
+    ),
+  ]);
+  assert.equal((await publishTikTok(pending, token)).state, "action_required");
+  const receipt = await publishTikTok(pending, token);
+  assert(receipt.state === "published");
+  assert.equal(receipt.remoteId, "7123456789012345678");
+  assert.equal(chunks(4000000).count, 1);
+  const { count, chunkSize } = chunks(52429999);
+  assert.equal(count, 3);
+  assert(52429999 - (count - 1) * chunkSize >= 5242880);
+  process.env.TIKTOK_AUDITED = "false";
+  const creator = {
+    data: {
+      creator_username: "palm",
+      creator_nickname: "Palm",
+      privacy_level_options: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+      comment_disabled: true,
+      duet_disabled: true,
+      stitch_disabled: false,
+      max_video_post_duration_sec: 90,
+    },
+  };
+  mock([creator, creator]);
+  const info = await creatorInfo(token);
+  assert.deepEqual(info.options, ["SELF_ONLY"]);
+  assert(!info.comments);
+  process.env.TIKTOK_MODE = "direct";
+  assert.equal((await publishTikTok(task("tiktok"), token)).state, "action_required");
+});
+test("untrusted hosts, invalid OAuth identities and indeterminate network responses fail closed", async () => {
+  for (const url of [
+    "https://example.invalid",
+    "http://graph.facebook.com",
+    "https://www.googleapis.com@other.invalid/",
+    "https://open.tiktokapis.com:404/",
+  ])
+    assert.throws(() => trustedUrl(url));
+  await assert.rejects(
+    parse(new Response("{}", { status: 429, headers: { "retry-after": "120" } })),
+    (error) => error instanceof ProviderError && error.kind === "rate_limited" && error.delay === 120,
+  );
+  mock([
+    { access_token: token, refresh_token: nonce() },
+    {
+      items: [
+        { id: "a", snippet: { title: "A" } },
+        { id: "b", snippet: { title: "B" } },
+      ],
+    },
+  ]);
+  await assert.rejects(redeem("youtube", "code", nonce()), /choose_one_channel/);
+  const calls = mock([
+    { access_token: token },
+    { access_token: token },
+    { id: "owner" },
+    {
+      data: [
+        { id: "page", name: "Selected", access_token: token, tasks: ["CREATE_CONTENT"] },
+        { id: "other", name: "Read only", access_token: token, tasks: ["ANALYZE"] },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    (await redeem("facebook", "code", nonce())).map((item) => item.id),
+    ["page"],
+  );
+  assert.equal(calls.length, 4);
+});
+test("webhooks require a valid timestamp, signature and app binding", () => {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const body = JSON.stringify({
+    event: "authorization.removed",
+    user_openid: "viewer",
+    client_key: "client",
+  });
+  const signed = (time: number) =>
+    new Headers({
+      "TikTok-Signature":
+        "t=" +
+        time +
+        ",s=" +
+        createHmac("sha256", secret)
+          .update(time + "." + body)
+          .digest("hex"),
+    });
+  assert.equal(verifyEvent("tiktok", body, signed(timestamp)).identity, "viewer");
+  assert.throws(() => verifyEvent("tiktok", body + " ", signed(timestamp)));
+  assert.throws(() => verifyEvent("tiktok", body, signed(timestamp - 600)));
+  const payload = Buffer.from(
+    JSON.stringify({ algorithm: "HMAC-SHA256", user_id: "viewer", issued_at: timestamp }),
+  ).toString("base64url");
+  const signature = createHmac("sha256", secret).update(payload).digest("base64url");
+  assert.equal(
+    verifyEvent("facebook", "signed_request=" + signature + "." + payload, new Headers()).identity,
+    "viewer",
+  );
+  assert.throws(() => verifyEvent("facebook", "signed_request=invalid." + payload, new Headers()));
+});
+test("metric collectors preserve zero and keep YouTube channels separate", async () => {
+  const account = {
+    id: randomUUID(),
+    network: "youtube" as Network,
+    remoteId: "mine",
+    name: "Test",
+    workspaceId: randomUUID(),
+    brandId: randomUUID(),
+    grantId: randomUUID(),
+    simulated: false,
+    state: "active",
+  };
+  mock([
+    {
+      items: [
+        {
+          id: "mine",
+          statistics: { subscriberCount: "500", hiddenSubscriberCount: true, viewCount: "501" },
+          contentDetails: { relatedPlaylists: { uploads: "list" } },
+        },
+      ],
+    },
+    { items: [] },
+    {
+      items: [
+        { id: "clip", snippet: { title: "Clip", channelId: "mine" }, statistics: { viewCount: "0" } },
+        {
+          id: "other",
+          snippet: { title: "Unrelated", channelId: "other" },
+          statistics: { viewCount: "27" },
+        },
+      ],
+    },
+    { columnHeaders: [{ name: "day" }, { name: "averageViewDuration" }], rows: [["2026-01-10", 12.5]] },
+  ]);
+  const result = await collectNetwork(account, token, ["clip"]);
+  assert(!result.samples.some((row) => row.metric === "subscribers" || row.remoteId === "other"));
+  assert(result.samples.some((row) => row.remoteId === "clip" && row.value === 0));
+  assert(result.samples.some((row) => row.metric === "average_duration" && row.value === 12.5));
+  mock([
+    { followers_count: 200 },
+    { data: [{ id: "1", like_count: 0, media_type: "IMAGE" }] },
+    { data: [] },
+  ]);
+  const ig = await collectNetwork({ ...account, network: "instagram" }, token, []);
+  assert(ig.samples.some((row) => row.metric === "likes" && row.value === 0));
+  assert(!ig.samples.some((row) => row.metric === "reach"));
+});

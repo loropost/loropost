@@ -1,3 +1,4 @@
+import { expireProviderData, retryRevocation } from "../../packages/providers/tokens";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pool, closeDb } from "../../packages/db/index";
@@ -5,6 +6,8 @@ import { syncOne } from "../../packages/core/analytics";
 import { keys } from "../../packages/core/security";
 import { workMedia } from "./media";
 import { deliverOne } from "./queue";
+import { live } from "../../packages/providers/live";
+import { collect } from "../../packages/providers/metrics";
 const id = randomUUID(),
   stop = new AbortController();
 const concurrency = Number(process.env.WORKER_CONCURRENCY || 4);
@@ -50,10 +53,12 @@ try {
   await Promise.all([
     tick("heartbeat", heartbeat, 12000),
     tick("cleanup", cleanup, 60000),
+    tick("retention", expireProviderData, 3600000),
+    tick("revoke", retryRevocation, 60000),
     tick("media", workMedia, 1300),
-    tick("metrics", () => syncOne(), 15000),
+    tick("metrics", () => syncOne(collect), 15000),
     ...Array.from({ length: concurrency }, (_, index) =>
-      tick("delivery", () => deliverOne(), index === 0 ? 1000 : 3500),
+      tick("delivery", () => deliverOne({ live }), index === 0 ? 1000 : 3500),
     ),
   ]);
 } finally {

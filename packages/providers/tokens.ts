@@ -1,0 +1,172 @@
+import { type Db, first, pool, transaction } from "../db/index";
+import { ensure, liveNetworks, unseal, seal, nonce, digest } from "../core/security";
+import {
+  type Credentials,
+  credentials,
+  tokenResponse,
+  request,
+  query,
+  client,
+  tiktok,
+  form,
+  remote,
+  ProviderError,
+} from "./http";
+import type { Network } from "./contract";
+type Principal = {
+  grantId: string | null;
+  workspaceId: string;
+  brandId: string;
+  accountId: string;
+  network: Network;
+};
+export async function freshCredentials(network: Network, auth: Credentials) {
+  if (network === "instagram") {
+    const token = await request(
+      tokenResponse,
+      query("https://graph.instagram.com/refresh_access_token", {
+        grant_type: "ig_refresh_token",
+        access_token: auth.token,
+      }),
+    );
+    return credentials(token, auth.scopes, auth);
+  }
+  if (!auth.refresh || network === "facebook") throw new ProviderError("reconnect");
+  const app = client(network);
+  const token = await request(
+    tokenResponse,
+    network === "youtube" ? "https://oauth2.googleapis.com/token" : tiktok("oauth/token"),
+    form({
+      grant_type: "refresh_token",
+      client_secret: app.secret,
+      [network === "youtube" ? "client_id" : "client_key"]: app.id,
+      refresh_token: auth.refresh,
+    }),
+  );
+  return credentials(token, auth.scopes, auth);
+}
+export async function accessToken(who: Principal, rejected?: string, dbOverride?: Db): Promise<string> {
+  if (!who.grantId || !liveNetworks().includes(who.network)) throw new ProviderError("reconnect");
+  const read = async (db: Db) => {
+    const row = await first(
+      db,
+      `SELECT g.credentials FROM oauth_grants g JOIN social_accounts a ON a.grant_id=g.id AND a.workspace_id=g.workspace_id AND a.brand_id=g.brand_id AND a.network=g.provider
+ WHERE g.id=$1 AND g.workspace_id=$2 AND g.brand_id=$3 AND a.id=$4 AND g.provider=$5 AND a.state='active' AND g.revoked_at IS NULL FOR UPDATE OF g`,
+      [who.grantId, who.workspaceId, who.brandId, who.accountId, who.network],
+    );
+    if (!row) throw new ProviderError("reconnect");
+    const context = "grant:" + who.grantId;
+    const current = unseal<Credentials>(row.credentials, context);
+    const margin = who.network === "instagram" ? 7 * 86400000 : 180000;
+    if (current.token !== rejected && (!current.expires || current.expires - Date.now() > margin))
+      return current.token;
+    const fresh = await freshCredentials(who.network, current);
+    await db.query(
+      "UPDATE oauth_grants SET credentials=$2,expires_at=$3,refreshed_at=now(),scopes=$4 WHERE id=$1",
+      [who.grantId, seal(fresh, context), fresh.expires ? new Date(fresh.expires) : null, fresh.scopes],
+    );
+    return fresh.token;
+  };
+  return dbOverride ? read(dbOverride) : transaction(read);
+}
+async function revoke(network: Network, auth: Credentials) {
+  if (network === "youtube") {
+    const res = await remote(
+      "https://oauth2.googleapis.com/revoke",
+      form({ token: auth.refresh || auth.token }),
+      8000,
+    );
+    if (res.ok) return true;
+    if (res.status === 400) return (await res.json().catch(() => ({}))).error === "invalid_token";
+    return false;
+  }
+  if (network === "tiktok") {
+    const app = client(network);
+    const res = await remote(
+      tiktok("oauth/revoke"),
+      form({ client_key: app.id, client_secret: app.secret, token: auth.token }),
+      8000,
+    );
+    return res.ok;
+  }
+  return true;
+}
+export async function disconnect(db: Db, id: string, external = false) {
+  const row = await first(
+    db,
+    "SELECT a.id,a.grant_id,a.network,a.workspace_id FROM social_accounts a WHERE a.id=$1 FOR UPDATE",
+    [id],
+  );
+  ensure(row);
+  let pending = false;
+  if (row.grant_id) {
+    const grant = await first(
+      db,
+      "SELECT credentials FROM oauth_grants WHERE id=$1 AND revoked_at IS NULL FOR UPDATE",
+      [row.grant_id],
+    );
+    if (grant) {
+      if (!external && ["youtube", "tiktok"].includes(row.network)) {
+        const auth = unseal<Credentials>(grant.credentials, "grant:" + row.grant_id);
+        pending = !(await revoke(row.network, auth).catch(() => false));
+        if (pending)
+          await db.query(
+            "INSERT INTO pending_revocations(grant_id,provider,credentials) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+            [row.grant_id, row.network, seal(auth, "revoke:" + row.grant_id)],
+          );
+      }
+      await db.query(
+        "UPDATE oauth_grants SET credentials='',identity=$2,subject_fingerprint=NULL,revoked_at=now(),scopes='{}',expires_at=NULL WHERE id=$1",
+        [row.grant_id, "revoked-" + nonce()],
+      );
+    }
+  }
+  const tombstone = "disconnected-" + nonce();
+  await db.query(
+    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL WHERE id=$1",
+    [id, tombstone],
+  );
+  await db.query("DELETE FROM metric_samples WHERE account_id=$1", [id]);
+  await db.query(
+    `UPDATE post_targets SET state=CASE WHEN state='queued' THEN 'cancelled' WHEN state IN ('sending','processing') THEN 'uncertain' ELSE state END,
+ checkpoint=NULL,remote_url=NULL,remote_id=CASE WHEN state='published' THEN 'removed-'||id::text ELSE NULL END,lease_id=NULL,lease_until=NULL,run_at=NULL WHERE account_id=$1`,
+    [id],
+  );
+  await db.query("DELETE FROM auth_flows WHERE workspace_id=$1 AND purpose='selection'", [
+    row.workspace_id,
+  ]);
+  return { id, state: "disconnected", revocationPending: pending };
+}
+export async function retryRevocation() {
+  const row = await first(
+    pool(),
+    `WITH claim AS (SELECT grant_id FROM pending_revocations WHERE next_attempt<=now() ORDER BY next_attempt FOR UPDATE SKIP LOCKED LIMIT 1)
+ UPDATE pending_revocations r SET attempts=attempts+1,next_attempt=now()+least(60,1+attempts*5)*interval '1 minute' FROM claim WHERE claim.grant_id=r.grant_id RETURNING r.*`,
+  );
+  if (!row) return false;
+  const auth = unseal<Credentials>(row.credentials, "revoke:" + row.grant_id);
+  if (await revoke(row.provider, auth))
+    await pool().query("DELETE FROM pending_revocations WHERE grant_id=$1", [row.grant_id]);
+  return true;
+}
+export async function expireProviderData() {
+  // Never retain unrefreshed YouTube observations past the local retention window.
+  await pool().query(
+    `DELETE FROM metric_samples WHERE source='youtube' AND collected_at<now()-interval '29 days'`,
+  );
+  await pool().query("DELETE FROM pending_revocations WHERE created_at<now()-interval '6 days'");
+  const rows = await pool().query(
+    `SELECT a.id FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.network='youtube' AND a.state IN ('paused','reconnect','active') AND coalesce(a.last_synced_at,g.refreshed_at)<now()-interval '29 days' AND g.refreshed_at<now()-interval '29 days' LIMIT 20`,
+  );
+  for (const row of rows.rows) await transaction((db) => disconnect(db, row.id));
+  return false;
+}
+export async function handleRevocation(network: Network, identity: string) {
+  return transaction(async (db) => {
+    const affected = await db.query(
+      `SELECT a.id FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.network=$1 AND (a.remote_id=$2 OR g.subject_fingerprint=$3) AND g.revoked_at IS NULL`,
+      [network, identity, digest(identity)],
+    );
+    for (const account of affected.rows) await disconnect(db, account.id, true);
+  });
+}

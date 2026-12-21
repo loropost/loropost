@@ -1,0 +1,186 @@
+import { z } from "zod";
+import { ensure, required } from "../core/security";
+import type { Network } from "./contract";
+const hosts = new Set([
+  "graph.instagram.com",
+  "api.instagram.com",
+  "graph.facebook.com",
+  "rupload.facebook.com",
+  "oauth2.googleapis.com",
+  "www.googleapis.com",
+  "youtubeanalytics.googleapis.com",
+  "youtube.googleapis.com",
+  "open.tiktokapis.com",
+]);
+export type FailureKind =
+  | "reconnect"
+  | "permission_denied"
+  | "rate_limited"
+  | "network_error"
+  | "provider_rejected"
+  | "invalid_response"
+  | "upload_expired";
+export class ProviderError extends Error {
+  constructor(
+    public kind: FailureKind,
+    public delay = 60,
+  ) {
+    super(kind);
+  }
+}
+export function trustedUrl(input: string | URL, allow?: readonly string[]) {
+  const url = new URL(input);
+  ensure(
+    url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      !url.hash &&
+      (allow ? allow.includes(url.hostname) : hosts.has(url.hostname)),
+    "invalid_provider_url",
+    400,
+  );
+  return url;
+}
+export function graphVersion() {
+  const version = process.env.META_GRAPH_VERSION || "v27.0";
+  ensure(/^v[0-9]{2}\.0$/.test(version), "invalid_version", 503);
+  return version;
+}
+export function client(network: Network) {
+  const prefix = network.toUpperCase();
+  return { id: required(prefix + "_CLIENT_ID"), secret: required(prefix + "_CLIENT_SECRET") };
+}
+export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
+export const bearer = (token: string) => ({ Authorization: "Bearer " + token });
+export function query(url: string, args: Record<string, string>) {
+  const result = new URL(url);
+  for (const [key, value] of Object.entries(args)) result.searchParams.set(key, value);
+  return result;
+}
+export const form = (fields: Record<string, string>, token?: string): RequestInit => ({
+  method: "POST",
+  body: new URLSearchParams(fields),
+  headers: token ? bearer(token) : {},
+});
+export const payload = (data: unknown, token: string): RequestInit => ({
+  method: "POST",
+  headers: { ...bearer(token), "Content-Type": "application/json; charset=UTF-8" },
+  body: JSON.stringify(data),
+});
+export async function remote(
+  url: string | URL,
+  options: RequestInit = {},
+  timeout = 18000,
+  allow?: readonly string[],
+) {
+  const safe = trustedUrl(url, allow);
+  try {
+    return await fetch(safe, {
+      ...options,
+      signal: AbortSignal.timeout(timeout),
+      redirect: "manual",
+      cache: "no-store",
+      credentials: "omit",
+    });
+  } catch {
+    throw new ProviderError("network_error");
+  }
+}
+export async function parse(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new ProviderError("invalid_response");
+  let bytes = 0;
+  const chunks: Uint8Array[] = [];
+  while (true) {
+    const { done, value } = await reader.read().catch(() => {
+      throw new ProviderError("network_error");
+    });
+    if (done) break;
+    bytes += value.length;
+    if (bytes > 2_000_000) {
+      await reader.cancel();
+      throw new ProviderError("invalid_response");
+    }
+    chunks.push(value);
+  }
+  let result;
+  try {
+    result = JSON.parse(Buffer.concat(chunks).toString("utf8"), (_key, value, context) =>
+      typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)
+        ? context?.source
+        : value,
+    );
+  } catch {
+    if (!response.ok) throw failure(response);
+    throw new ProviderError("invalid_response");
+  }
+  if (!response.ok || (result?.error && result.error.code !== "ok"))
+    throw failure(response, result?.error);
+  return result;
+}
+function failure(
+  response: Response,
+  error?: { code?: number | string; errors?: { reason?: string }[] } | string,
+) {
+  const code = typeof error === "string" ? error : error?.code;
+  const reason = typeof error === "object" ? error?.errors?.[0]?.reason : "";
+  if (
+    response.status === 401 ||
+    [190, 102, "access_token_invalid", "invalid_grant", "invalid_token"].includes(code ?? "")
+  )
+    return new ProviderError("reconnect");
+  if (
+    response.status === 429 ||
+    [4, 17, 32, 613, "rate_limit_exceeded"].includes(code ?? "") ||
+    reason === "quotaExceeded"
+  ) {
+    const retry = response.headers.get("retry-after");
+    const seconds = Number(retry) || Math.ceil((Date.parse(retry || "") - Date.now()) / 1000);
+    return new ProviderError("rate_limited", Math.max(30, Number.isFinite(seconds) ? seconds : 900));
+  }
+  if (response.status === 403 || [10, 200, "scope_not_authorized"].includes(code ?? ""))
+    return new ProviderError("permission_denied");
+  if (response.status >= 500 || response.status === 408) return new ProviderError("network_error");
+  return new ProviderError("provider_rejected");
+}
+export async function request<T extends z.ZodType>(
+  schema: T,
+  url: string | URL,
+  options?: RequestInit,
+): Promise<z.output<T>> {
+  const response = await remote(url, options);
+  const data = schema.safeParse(await parse(response));
+  if (!data.success) throw new ProviderError("invalid_response");
+  return data.data;
+}
+export const graph = (network: "instagram" | "facebook", path: string) =>
+  `https://graph.${network}.com/${graphVersion()}/${path}`;
+export const tiktok = (path: string) => "https://open.tiktokapis.com/v2/" + path + "/";
+export const youtube = (path: string) => "https://www.googleapis.com/youtube/v3/" + path;
+export const tokenResponse = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().optional(),
+  expires_in: z.coerce.number().positive().optional(),
+  scope: z.string().optional(),
+});
+export type Credentials = {
+  token: string;
+  refresh?: string;
+  subject?: string;
+  scopes: string[];
+  expires?: number;
+};
+export function credentials(
+  result: z.infer<typeof tokenResponse>,
+  scopes: string[],
+  fallback?: Credentials,
+): Credentials {
+  return {
+    token: result.access_token,
+    refresh: result.refresh_token || fallback?.refresh,
+    scopes: result.scope ? result.scope.split(/[ ,]+/) : scopes,
+    subject: fallback?.subject,
+    expires: result.expires_in ? Date.now() + result.expires_in * 1000 : undefined,
+  };
+}

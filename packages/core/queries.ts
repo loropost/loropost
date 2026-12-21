@@ -40,17 +40,18 @@ export async function findPost(db: Db, actor: Actor, brandId: string, postId: st
   );
   return post;
 }
-async function withTargets(db: Db, posts: StoredPost[], history = false) {
+async function withTargets(db: Db, posts: StoredPost[], history = false, metrics = false) {
   if (!posts.length) return [];
   const targets = await db.query<Target & { postId: string; revision: number }>(
     `SELECT t.id,t.post_id AS "postId",t.revision,t.account_id AS "accountId",a.network,a.name,t.state,t.attempt,
- t.error_code AS "errorCode",t.remote_id AS "remoteId",t.remote_url AS "remoteUrl",t.published_at AS "publishedAt"
+ t.error_code AS "errorCode",t.remote_id AS "remoteId",t.remote_url AS "remoteUrl",t.native_at AS "nativeAt",t.published_at AS "publishedAt"
  ${
    history
      ? `,COALESCE((SELECT jsonb_agg(jsonb_build_object('operation',d.operation,'startedAt',d.started_at,'outcome',d.outcome,'errorCode',d.error_code) ORDER BY d.started_at)
  FROM delivery_attempts d WHERE d.target_id=t.id),'[]') AS attempts`
      : ""
  }
+ ${metrics ? `,COALESCE((SELECT jsonb_agg(sample) FROM (SELECT DISTINCT ON (m.metric) m.metric,m.value::float8 AS value,m.unit,m.source,m.period::text,m.collected_at AS "collectedAt" FROM metric_samples m WHERE m.account_id=t.account_id AND m.remote_id=t.remote_id ORDER BY m.metric,m.period DESC) sample),'[]') AS metrics` : ""}
  FROM post_targets t JOIN social_accounts a ON a.id=t.account_id
  JOIN unnest($1::uuid[],$2::integer[]) selected(id,revision) ON selected.id=t.post_id AND selected.revision=t.revision
  ORDER BY a.created_at,a.id`,
@@ -69,7 +70,7 @@ async function withTargets(db: Db, posts: StoredPost[], history = false) {
 }
 export async function postDetail(db: Db, actor: Actor, brandId: string, postId: string) {
   const row = await findPost(db, actor, brandId, postId);
-  const [post] = await withTargets(db, [row], true);
+  const [post] = await withTargets(db, [row], true, actor.scopes.includes("analytics"));
   return post;
 }
 export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar">) {

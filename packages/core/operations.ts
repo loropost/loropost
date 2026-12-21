@@ -1,3 +1,6 @@
+import { disconnect, accessToken } from "../providers/tokens";
+import { creatorInfo } from "../providers/tiktok";
+import { directMode } from "../providers/accounts";
 import { randomUUID } from "node:crypto";
 import { pool, transaction, first, type Db } from "../db/index";
 import { schemas, permissions, type Operation, type Input, type Brand } from "../contracts/index";
@@ -188,15 +191,28 @@ const handlers: Handlers = {
   },
   async disconnect_account({ db, actor, brand }, input) {
     const row = await account(db, actor, brand.id, input.accountId);
-    ensure(brand.simulated, "provider_disabled", 409);
-    await db.query("UPDATE social_accounts SET state='disconnected',last_synced_at=NULL WHERE id=$1", [
-      row.id,
-    ]);
-    await db.query("DELETE FROM metric_samples WHERE account_id=$1", [row.id]);
-    return { id: row.id, state: "disconnected" };
+    return disconnect(db, row.id);
   },
-  async get_creator_info() {
-    ensure(false, "provider_disabled", 409);
+  async get_creator_info({ db, actor, brand }, input) {
+    const row = await account(db, actor, brand.id, input.accountId);
+    ensure(
+      !brand.simulated && row.network === "tiktok" && row.state === "active",
+      "account_unavailable",
+      409,
+    );
+    if (!directMode()) return { mode: "inbox" };
+    const token = await accessToken(
+      {
+        grantId: row.grant_id,
+        brandId: brand.id,
+        workspaceId: actor.workspaceId,
+        accountId: row.id,
+        network: "tiktok",
+      },
+      undefined,
+      db,
+    );
+    return creatorInfo(token);
   },
   async list_access({ db, actor }) {
     const rows = await db.query(

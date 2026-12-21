@@ -21,6 +21,8 @@ type Observation = {
   unit: string;
   source: string;
   remoteId: string;
+  remoteTitle?: string;
+  timezone?: string;
   collectedAt: string;
 };
 type Metrics = { availability: string; items: Observation[]; account: Account };
@@ -300,7 +302,7 @@ export function Analytics() {
           top.data.items.map((row, index) => (
             <button
               className="ranking"
-              key={row.remoteId}
+              key={row.remoteTitle || row.remoteId}
               onClick={() => {
                 setRemoteId(row.remoteId);
                 setMetric(ranking);
@@ -308,7 +310,7 @@ export function Analytics() {
               }}
             >
               <small>{index + 1}</small>
-              <span className="truncate">{row.remoteId}</span>
+              <span className="truncate">{row.remoteTitle || row.remoteId}</span>
               <b>{row.value.toLocaleString(language)}</b>
               <ArrowRight size={16} />
             </button>

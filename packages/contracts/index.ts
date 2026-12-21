@@ -39,6 +39,7 @@ const variant = z.strictObject({
   allowComment: z.boolean().optional(),
   allowDuet: z.boolean().optional(),
   allowStitch: z.boolean().optional(),
+  commercial: z.boolean().optional(),
   branded: z.boolean().optional(),
   ownBrand: z.boolean().optional(),
   consent: z.boolean().optional(),
@@ -290,6 +291,15 @@ export type Target = {
   remoteId?: string;
   remoteUrl?: string;
   publishedAt?: string;
+  nativeAt?: string;
+  metrics?: {
+    metric: string;
+    value: number;
+    unit: string;
+    period: string;
+    source: string;
+    collectedAt: string;
+  }[];
   attempts?: { operation: string; startedAt: string; outcome: string; errorCode?: string }[];
 };
 export type Post = {

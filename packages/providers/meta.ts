@@ -1,0 +1,231 @@
+import { z } from "zod";
+import type { Checkpoint, Receipt } from "./contract";
+import type { Delivery } from "./delivery";
+import { identifier, query, graph, bearer, request, form, graphVersion, ProviderError } from "./http";
+import { files, publishedUrl } from "./assets";
+const created = z.object({ id: identifier });
+const done = z.object({ success: z.literal(true) });
+const code = z.object({ status_code: z.string() });
+const missing: Receipt = { state: "uncertain", reason: "receipt_missing" };
+const waiting = (checkpoint: Checkpoint, waitSeconds = 60): Receipt => ({
+  state: "processing",
+  checkpoint,
+  waitSeconds,
+});
+async function instagramStatus(id: string, token: string) {
+  const row = await request(
+    code,
+    query(graph("instagram", identifier.parse(id)), { fields: "status_code" }),
+    { headers: bearer(token) },
+  );
+  return row.status_code;
+}
+function failed(status: string) {
+  return ["ERROR", "EXPIRED"].includes(status);
+}
+export async function instagram(task: Delivery, token: string, recover = false): Promise<Receipt> {
+  const current = task.checkpoint;
+  const account = identifier.parse(task.remoteId);
+  const { data, media, cover } = files(task);
+  if (current?.remoteId) {
+    const url = await request(
+      z.object({ permalink: z.string().optional() }),
+      query(graph("instagram", identifier.parse(current.remoteId)), { fields: "permalink" }),
+      { headers: bearer(token) },
+    ).catch(() => undefined);
+    return {
+      state: "published",
+      remoteId: current.remoteId,
+      url: url?.permalink?.startsWith("https://www.instagram.com/") ? url.permalink : undefined,
+    };
+  }
+  if (!current) {
+    if (recover) return missing;
+    const ids: string[] = [];
+    const multiple = media.length > 1;
+    for (const item of media) {
+      const video = item.mime === "video/mp4";
+      const params: Record<string, string> = {
+        [video ? "video_url" : "image_url"]: await publishedUrl(item.key),
+      };
+      if (video) params.media_type = multiple ? "VIDEO" : "REELS";
+      if (multiple) params.is_carousel_item = "true";
+      else {
+        params.caption = data.text;
+        if (cover) params.cover_url = await publishedUrl(cover.key);
+        if (data.synthetic) params.is_ai_generated = "true";
+      }
+      await task.check();
+      const container = await request(
+        created,
+        graph("instagram", account + "/media"),
+        form(params, token),
+      );
+      ids.push(container.id);
+    }
+    const checkpoint = multiple ? { step: "children", ids } : { step: "container", id: ids[0] };
+    await task.save(checkpoint);
+    return waiting(checkpoint, videoOrCarousel(media.length, media[0].mime));
+  }
+  if (current.step === "children") {
+    for (const id of current.ids!) {
+      const status = await instagramStatus(id, token);
+      if (failed(status)) return { state: "failed", reason: "container_failed" };
+      if (status !== "FINISHED") return waiting(current);
+    }
+    if (recover) return waiting(current, 1);
+    await task.check();
+    const album = await request(
+      created,
+      graph("instagram", account + "/media"),
+      form(
+        {
+          media_type: "CAROUSEL",
+          caption: data.text,
+          children: current.ids!.join(","),
+          ...(data.synthetic ? { is_ai_generated: "true" } : {}),
+        },
+        token,
+      ),
+    );
+    const checkpoint = { step: "container", id: album.id };
+    await task.save(checkpoint);
+    return waiting(checkpoint, 5);
+  }
+  if (!current.id) return missing;
+  const status = await instagramStatus(current.id, token);
+  if (failed(status)) return { state: "failed", reason: "container_failed" };
+  if (status === "PUBLISHED" || current.step === "publishing") return missing;
+  if (status !== "FINISHED" || recover) return waiting(current, recover ? 2 : 60);
+  await task.check();
+  await task.save({ ...current, step: "publishing" });
+  const receipt = await request(
+    created,
+    graph("instagram", account + "/media_publish"),
+    form({ creation_id: current.id }, token),
+  );
+  await task.save({ ...current, remoteId: receipt.id, step: "accepted" });
+  return instagram(task, token, true);
+}
+function videoOrCarousel(count: number, mime: string) {
+  return count > 1 || mime === "video/mp4" ? 60 : 3;
+}
+async function readFacebookPost(checkpoint: Checkpoint, token: string): Promise<Receipt> {
+  const remoteId = identifier.parse(checkpoint.remoteId);
+  const post = await request(
+    z.object({
+      id: identifier,
+      is_published: z.boolean().optional(),
+      permalink_url: z.string().optional(),
+    }),
+    query(graph("facebook", remoteId), { fields: "id,is_published,permalink_url" }),
+    { headers: bearer(token) },
+  );
+  if (!post.is_published) return waiting(checkpoint, 30);
+  return {
+    state: "published",
+    remoteId: post.id,
+    url: post.permalink_url?.startsWith("https://www.facebook.com/")
+      ? post.permalink_url
+      : "https://www.facebook.com/" + post.id,
+  };
+}
+const statusSchema = z.object({
+  status: z.object({
+    video_status: z.string().optional(),
+    publishing_phase: z
+      .object({ status: z.string().optional(), publish_status: z.string().optional() })
+      .optional(),
+  }),
+  permalink_url: z.string().optional(),
+});
+export async function facebook(task: Delivery, token: string, recover = false): Promise<Receipt> {
+  const account = identifier.parse(task.remoteId),
+    current = task.checkpoint;
+  const { data, media } = files(task);
+  if (current?.step === "accepted") return readFacebookPost(current, token);
+  if (current?.step === "reel_publishing" || current?.step === "reel_processing") {
+    const id = identifier.parse(current.id);
+    const details = await request(
+      statusSchema,
+      query(graph("facebook", id), { fields: "status,permalink_url" }),
+      { headers: bearer(token) },
+    );
+    const phase = details.status.publishing_phase;
+    if (phase?.status === "error" || details.status.video_status === "error")
+      return { state: "failed", reason: "provider_rejected" };
+    if (phase?.status === "complete" && phase.publish_status === "published")
+      return { state: "published", remoteId: id, url: "https://www.facebook.com/reel/" + id };
+    return waiting(current, 30);
+  }
+  if (recover || current) return missing;
+  const file = media[0];
+  if (!file || file.mime !== "video/mp4") {
+    const fields: Record<string, string> = file
+      ? { caption: data.text, url: await publishedUrl(file.key), published: "true" }
+      : { message: data.text, published: "true" };
+    await task.check();
+    await task.save({ step: "publishing" });
+    const result = await request(
+      z.object({ id: identifier, post_id: identifier.optional() }),
+      graph("facebook", account + (file ? "/photos" : "/feed")),
+      form(fields, token),
+    );
+    const postId = file ? result.post_id : result.id;
+    if (!postId) return missing;
+    const checkpoint = { step: "accepted", remoteId: postId };
+    await task.save(checkpoint);
+    return readFacebookPost(checkpoint, token);
+  }
+  const videoUrl = await publishedUrl(file.key);
+  const endpoint = graph("facebook", account + "/video_reels");
+  await task.check();
+  const start = await request(
+    z.object({ video_id: identifier }),
+    endpoint,
+    form({ upload_phase: "start" }, token),
+  );
+  const id = start.video_id;
+  await request(done, `https://rupload.facebook.com/video-upload/${graphVersion()}/${id}`, {
+    method: "POST",
+    headers: { Authorization: "OAuth " + token, file_url: videoUrl },
+  });
+  await task.check();
+  await task.save({ step: "reel_publishing", id });
+  await request(
+    done,
+    endpoint,
+    form(
+      {
+        upload_phase: "finish",
+        video_id: id,
+        video_state: "PUBLISHED",
+        title: data.title,
+        description: data.text,
+      },
+      token,
+    ),
+  );
+  const checkpoint = { step: "reel_processing", id };
+  await task.save(checkpoint);
+  return waiting(checkpoint, 15);
+}
+export function providerFailure(error: unknown, task: Delivery): Receipt {
+  if (error instanceof ProviderError) {
+    const code = error.kind;
+    if (
+      task.checkpoint &&
+      ["publishing", "reel_publishing", "uploading", "finishing"].includes(task.checkpoint.step)
+    )
+      return missing;
+    if (code === "rate_limited" && task.checkpoint) return waiting(task.checkpoint, error.delay);
+    if (code === "rate_limited") return { state: "retry", reason: code, waitSeconds: error.delay };
+    if (code === "reconnect" && !task.checkpoint) return { state: "reconnect", reason: code };
+    if (code === "permission_denied" || code === "reconnect")
+      return { state: "action_required", reason: code };
+    if (code === "provider_rejected" && !task.checkpoint) return { state: "failed", reason: code };
+    if (task.checkpoint && code === "network_error")
+      return waiting(task.checkpoint, Math.min(600, 15 * Math.pow(2, Math.min(task.polls, 5))));
+  }
+  return missing;
+}

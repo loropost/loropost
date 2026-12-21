@@ -666,6 +666,9 @@
                             "allowStitch": {
                               "type": "boolean"
                             },
+                            "commercial": {
+                              "type": "boolean"
+                            },
                             "branded": {
                               "type": "boolean"
                             },
@@ -849,6 +852,9 @@
                               "type": "boolean"
                             },
                             "allowStitch": {
+                              "type": "boolean"
+                            },
+                            "commercial": {
                               "type": "boolean"
                             },
                             "branded": {

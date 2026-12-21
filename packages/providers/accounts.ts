@@ -1,0 +1,322 @@
+import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import {
+  calculatePKCECodeChallenge,
+  generateRandomCodeVerifier,
+  generateRandomState,
+} from "oauth4webapi";
+import { network, type Network } from "../contracts/index";
+import { pool, transaction, first, type Db } from "../db/index";
+import {
+  type Actor,
+  origin,
+  digest,
+  nonce,
+  seal,
+  unseal,
+  audit,
+  ensure,
+  brandFor,
+  requireScope,
+  liveNetworks,
+} from "../core/security";
+import {
+  client,
+  query,
+  graphVersion,
+  graph,
+  bearer,
+  form,
+  identifier,
+  request,
+  tokenResponse,
+  tiktok,
+  youtube,
+  type Credentials,
+  credentials,
+} from "./http";
+type Candidate = { id: string; name: string; auth: Credentials };
+type Pending = {
+  brandId: string;
+  network: Network;
+  grantId: string;
+  verifier?: string;
+  candidates?: Candidate[];
+};
+export const directMode = () => process.env.TIKTOK_MODE === "direct";
+export function providerScopes(network: Network) {
+  switch (network) {
+    case "instagram":
+      return [
+        "instagram_business_basic",
+        "instagram_business_content_publish",
+        "instagram_business_manage_insights",
+      ];
+    case "facebook":
+      return ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "read_insights"];
+    case "youtube":
+      return [
+        "youtube.upload",
+        "youtube.readonly",
+        "yt-analytics.readonly",
+        ...(process.env.YOUTUBE_NATIVE_SCHEDULE === "true" ? ["youtube.force-ssl"] : []),
+      ].map((scope) => "https://www.googleapis.com/auth/" + scope);
+    case "tiktok":
+      return [
+        "user.info.basic",
+        "user.info.stats",
+        "video.list",
+        directMode() ? "video.publish" : "video.upload",
+      ];
+  }
+}
+const redirect = (provider: Network) => origin() + "/api/connect/callback/" + provider;
+async function storeFlow(actor: Actor, purpose: string, key: string, data: Pending) {
+  const id = digest(key);
+  await pool().query(
+    "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes')",
+    [id, actor.workspaceId, actor.userId, purpose, { sealed: seal(data, "flow:" + id) }],
+  );
+}
+async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, consume: boolean) {
+  requireScope(actor, "admin");
+  const id = digest(key);
+  const row = await first(
+    db,
+    `${consume ? "DELETE" : "SELECT data"} FROM auth_flows WHERE digest=$1 AND workspace_id=$2 AND user_id=$3 AND purpose=$4 AND expires_at>now() ${consume ? "RETURNING data" : ""}`,
+    [id, actor.workspaceId, actor.userId, purpose],
+  );
+  ensure(row, "invalid_state", 400);
+  const value = unseal<Pending>(row.data.sealed, "flow:" + id);
+  ensure(
+    value.grantId === actor.grantId && liveNetworks().includes(value.network),
+    "invalid_state",
+    400,
+  );
+  return value;
+}
+export async function startConnection(actor: Actor, input: unknown) {
+  requireScope(actor, "admin");
+  const { brandId, network: provider } = z.strictObject({ brandId: z.uuid(), network }).parse(input);
+  const brand = await brandFor(pool(), actor, brandId);
+  ensure(!brand.simulated && liveNetworks().includes(provider), "provider_disabled", 403);
+  const { id } = client(provider),
+    state = generateRandomState(),
+    verifier = generateRandomCodeVerifier();
+  const providers = {
+    instagram: "https://www.instagram.com/oauth/authorize",
+    facebook: "https://www.facebook.com/" + graphVersion() + "/dialog/oauth",
+    youtube: "https://accounts.google.com/o/oauth2/v2/auth",
+    tiktok: "https://www.tiktok.com/v2/auth/authorize/",
+  };
+  const url = query(providers[provider], {
+    [provider === "tiktok" ? "client_key" : "client_id"]: id,
+    response_type: "code",
+    redirect_uri: redirect(provider),
+    state,
+    scope: providerScopes(provider).join(provider === "youtube" ? " " : ","),
+  });
+  if (provider === "youtube") {
+    url.searchParams.set("access_type", "offline");
+    url.searchParams.set("prompt", "consent");
+    url.searchParams.set("code_challenge", await calculatePKCECodeChallenge(verifier));
+    url.searchParams.set("code_challenge_method", "S256");
+  }
+  if (provider === "instagram") {
+    url.searchParams.set("enable_fb_login", "0");
+    url.searchParams.set("force_reauth", "1");
+  }
+  await storeFlow(actor, "provider", state, {
+    brandId,
+    network: provider,
+    grantId: actor.grantId,
+    verifier,
+  });
+  return { url: url.href };
+}
+export async function redeem(provider: Network, code: string, verifier: string): Promise<Candidate[]> {
+  const { id, secret } = client(provider);
+  const fields = {
+    code,
+    redirect_uri: redirect(provider),
+    grant_type: "authorization_code",
+    client_secret: secret,
+  };
+  const scopes = providerScopes(provider);
+  if (provider === "instagram") {
+    const data = new FormData();
+    for (const [name, value] of Object.entries({ ...fields, client_id: id })) data.set(name, value);
+    const short = await request(tokenResponse, "https://api.instagram.com/oauth/access_token", {
+      method: "POST",
+      body: data,
+    });
+    const long = await request(
+      tokenResponse,
+      query("https://graph.instagram.com/access_token", {
+        grant_type: "ig_exchange_token",
+        client_secret: secret,
+        access_token: short.access_token,
+      }),
+    );
+    const profile = await request(
+      z.object({
+        user_id: z.union([
+          identifier,
+          z
+            .int()
+            .positive()
+            .transform((value) => String(value)),
+        ]),
+        username: z.string().min(1),
+      }),
+      query(graph("instagram", "me"), { fields: "user_id,username" }),
+      { headers: bearer(long.access_token) },
+    );
+    return [{ id: profile.user_id, name: "@" + profile.username, auth: credentials(long, scopes) }];
+  }
+  if (provider === "facebook") {
+    const short = await request(
+      tokenResponse,
+      graph("facebook", "oauth/access_token"),
+      form({ client_id: id, ...fields }),
+    );
+    const long = await request(
+      tokenResponse,
+      graph("facebook", "oauth/access_token"),
+      form({
+        grant_type: "fb_exchange_token",
+        client_id: id,
+        client_secret: secret,
+        fb_exchange_token: short.access_token,
+      }),
+    );
+    const session = { headers: bearer(long.access_token) };
+    const owner = await request(
+      z.object({ id: identifier }),
+      query(graph("facebook", "me"), { fields: "id" }),
+      session,
+    );
+    const pages = await request(
+      z.object({
+        data: z.array(
+          z.object({
+            id: identifier,
+            name: z.string(),
+            access_token: z.string(),
+            tasks: z.array(z.string()),
+          }),
+        ),
+      }),
+      query(graph("facebook", "me/accounts"), { fields: "id,name,access_token,tasks", limit: "100" }),
+      session,
+    );
+    return pages.data
+      .filter((page) =>
+        page.tasks.some(
+          (task) =>
+            task === "CREATE_CONTENT" || task === "MANAGE" || task === "PROFILE_PLUS_CREATE_CONTENT",
+        ),
+      )
+      .map((page) => ({
+        id: page.id,
+        name: page.name,
+        auth: { token: page.access_token, subject: owner.id, scopes },
+      }));
+  }
+  if (provider === "youtube") {
+    const response = await request(
+      tokenResponse,
+      "https://oauth2.googleapis.com/token",
+      form({ ...fields, client_id: id, code_verifier: verifier }),
+    );
+    const auth = credentials(response, scopes);
+    ensure(auth.refresh && auth.scopes.includes(scopes[0]), "permission_denied", 403);
+    const channels = await request(
+      z.object({
+        items: z.array(z.object({ id: identifier, snippet: z.object({ title: z.string() }) })),
+      }),
+      query(youtube("channels"), { part: "snippet", mine: "true" }),
+      { headers: bearer(auth.token) },
+    );
+    ensure(channels.items.length === 1, "choose_one_channel", 422);
+    return channels.items.map((item) => ({ id: item.id, name: item.snippet.title, auth }));
+  }
+  const response = await request(
+    tokenResponse,
+    tiktok("oauth/token"),
+    form({ ...fields, client_key: id }),
+  );
+  const auth = credentials(response, scopes);
+  ensure(auth.scopes.includes(scopes.at(-1)!), "permission_denied", 403);
+  const profile = await request(
+    z.object({ data: z.object({ user: z.object({ open_id: identifier, display_name: z.string() }) }) }),
+    query(tiktok("user/info"), { fields: "open_id,display_name" }),
+    { headers: bearer(auth.token) },
+  );
+  return [{ id: profile.data.user.open_id, name: profile.data.user.display_name, auth }];
+}
+export async function callback(actor: Actor, provider: Network, params: URLSearchParams) {
+  const state = z.string().min(20).max(256).parse(params.get("state"));
+  const pending = await loadFlow(pool(), actor, state, "provider", true);
+  ensure(pending.network === provider, "invalid_state", 400);
+  const code = z.string().min(1).max(8192).parse(params.get("code"));
+  const candidates = await redeem(provider, code, pending.verifier!);
+  ensure(candidates.length > 0, "no_accounts", 403);
+  const key = nonce();
+  await storeFlow(actor, "selection", key, { ...pending, verifier: undefined, candidates });
+  return key;
+}
+export async function selectConnection(actor: Actor, input: unknown, confirm: boolean) {
+  const { pending, brandId, identity } = z
+    .strictObject({
+      pending: z.string().min(20).max(128),
+      brandId: z.uuid(),
+      identity: identifier.optional(),
+    })
+    .parse(input);
+  return transaction(async (db) => {
+    const context = await loadFlow(db, actor, pending, "selection", confirm);
+    ensure(context.brandId === brandId && context.candidates, "invalid_state", 400);
+    const brand = await brandFor(db, actor, brandId);
+    ensure(!brand.simulated, "invalid_brand", 400);
+    if (!confirm)
+      return { items: context.candidates.map((item) => ({ id: item.id, name: item.name })) };
+    const chosen = context.candidates.find((item) => item.id === identity);
+    ensure(chosen);
+    const provider = context.network;
+    const existing = await first(
+      db,
+      "SELECT id FROM oauth_grants WHERE workspace_id=$1 AND brand_id=$2 AND provider=$3 AND identity=$4 FOR UPDATE",
+      [actor.workspaceId, brandId, provider, chosen.id],
+    );
+    const grantId = existing?.id || randomUUID();
+    const auth = chosen.auth;
+    await db.query(
+      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials,scopes=excluded.scopes,expires_at=excluded.expires_at,refreshed_at=now(),revoked_at=NULL`,
+      [
+        grantId,
+        actor.workspaceId,
+        brandId,
+        provider,
+        chosen.id,
+        seal(auth, "grant:" + grantId),
+        auth.scopes,
+        auth.expires ? new Date(auth.expires) : null,
+      ],
+    );
+    await db.query("UPDATE oauth_grants SET subject_fingerprint=$2 WHERE id=$1", [
+      grantId,
+      auth.subject ? digest(auth.subject) : null,
+    ]);
+    const row = await first(
+      db,
+      `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name) VALUES($1,$2,$3,$4,$5,$6)
+ ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,state='active',next_sync_at=now(),sync_error=NULL WHERE social_accounts.brand_id=excluded.brand_id RETURNING id`,
+      [actor.workspaceId, brandId, grantId, provider, chosen.id, chosen.name.slice(0, 128)],
+    );
+    ensure(row, "account_already_connected", 409);
+    await audit(db, actor, "connect_" + provider, row.id);
+    return { accountId: row.id };
+  });
+}

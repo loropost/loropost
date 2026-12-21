@@ -25,7 +25,7 @@ async function claim(options: Options) {
     const row = await first<ClaimRow>(
       db,
       `SELECT t.id,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",t.post_id AS "postId",t.account_id AS "accountId",
- t.revision,t.attempt,t.polls,t.state,t.run_at AS "runAt",t.checkpoint AS encrypted,p.scheduled_at AS "scheduledAt",
+ t.revision,t.attempt,t.polls,t.native_at AS "nativeAt",t.state,t.run_at AS "runAt",t.checkpoint AS encrypted,p.scheduled_at AS "scheduledAt",
  a.network,a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,a.behavior,r.content,
  (p.revision=t.revision AND p.status='scheduled' AND EXISTS(
  SELECT 1 FROM approvals ok JOIN access_grants g ON ok.grant_id=g.id WHERE ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL

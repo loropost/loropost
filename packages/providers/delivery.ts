@@ -16,6 +16,7 @@ export type Delivery = {
   simulated: boolean;
   behavior: string;
   scheduledAt: Date;
+  nativeAt?: Date | null;
   runAt: Date;
   lease: string;
   operation: "send" | "poll" | "reconcile";
