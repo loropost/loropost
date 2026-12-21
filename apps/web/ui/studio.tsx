@@ -95,7 +95,7 @@ export function Studio({ initialLanguage, email, setup, source, providerGuides }
       "; Path=/; Max-Age=31536000; SameSite=Lax" +
       (location.protocol === "https:" ? "; Secure" : "");
   }
-  if (!email) return <SignIn t={t} setup={setup} language={language} change={change} source={source} />;
+  if (!email) return <SignIn t={t} setup={setup} language={language} change={change} />;
   return (
     <Dashboard
       providerGuides={providerGuides}
@@ -244,7 +244,11 @@ function Dashboard({
         <Spinner />
       </main>
     );
-  const { overview, accounts } = data;
+  const { overview } = data;
+  const allAccounts = data.accounts.map((account) =>
+    account.state === "disconnected" ? { ...account, name: t("disconnected") } : account,
+  );
+  const accounts = allAccounts.filter((account) => account.state !== "disconnected");
   const value: StudioContext = {
     language,
     t,
@@ -253,6 +257,7 @@ function Dashboard({
     brand,
     brands: catalog.items,
     accounts,
+    allAccounts,
     overview,
     providerGuides,
     liveNetworks: catalog.liveNetworks,

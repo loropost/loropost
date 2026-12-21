@@ -5,7 +5,7 @@ test("the configured operator pages require an explicit acceptance of the curren
   page,
   browser,
 }) => {
-  const app = await standalone(true);
+  const app = await standalone(true, false, { localYouTube: true });
   try {
     const owner = {
       email: "policy@example.invalid",
@@ -24,6 +24,7 @@ test("the configured operator pages require an explicit acceptance of the curren
     const staticPage = await browser.newPage({ javaScriptEnabled: false, locale: "en-GB" });
     try {
       await staticPage.goto(root);
+      await expect(staticPage.getByRole("link")).toHaveCount(2);
       await expect(staticPage.getByRole("switch", { name: "Dark mode" })).toBeDisabled();
       await expect(staticPage.getByRole("button", { name: "Español" })).toBeDisabled();
       const form = staticPage.locator("form");
@@ -39,10 +40,10 @@ test("the configured operator pages require an explicit acceptance of the curren
       await staticPage.close();
     }
     await page.goto("/");
+    await expect(page.getByRole("link")).toHaveCount(2);
     for (const [name, path] of [
       ["Privacy policy", "privacy"],
       ["Terms of use", "terms"],
-      ["Request data deletion", "remove"],
     ]) {
       await expect(page.getByRole("link", { name })).toHaveAttribute(
         "href",
@@ -70,6 +71,25 @@ test("the configured operator pages require an explicit acceptance of the curren
     await expect(page).toHaveURL(root + "/");
     await expect(page.getByPlaceholder("Senda Studio")).toBeVisible();
     expect((await app.db.query("SELECT 1 FROM policy_acceptances")).rowCount).toBe(1);
+    const login = await browser.newPage({ locale: "es-ES", viewport: { width: 320, height: 680 } });
+    try {
+      await login.goto(root);
+      await expect(login.getByRole("link")).toHaveText([
+        "Política de privacidad",
+        "Condiciones de uso",
+      ]);
+      await expect(login.getByRole("button", { name: "Iniciar sesión" })).toBeDisabled();
+      await expect(login.getByRole("checkbox")).not.toBeChecked();
+      await expect(login.locator("body")).not.toContainText("YouTube");
+      expect(await login.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await login.getByRole("checkbox").check();
+      await expect(login.getByRole("button", { name: "Iniciar sesión" })).toBeEnabled();
+      await login.getByRole("button", { name: "English" }).click();
+      await expect(login.getByRole("link")).toHaveText(["Privacy policy", "Terms of use"]);
+      await expect(login.getByRole("checkbox")).toBeChecked();
+    } finally {
+      await login.close();
+    }
   } finally {
     await app.close();
   }

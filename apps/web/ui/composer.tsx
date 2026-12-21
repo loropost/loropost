@@ -279,7 +279,7 @@ function VariantFields({
   );
 }
 export function Composer({ editor, close }: { editor: Editor; close: () => void }) {
-  const { brand, accounts, t, notify, refresh, inspect, language } = useStudio();
+  const { brand, allAccounts: accounts, t, notify, refresh, inspect, language } = useStudio();
   const { post, asset } = editor,
     brandId = brand.id;
   const { busy, run } = useAction();

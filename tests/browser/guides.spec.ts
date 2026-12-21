@@ -148,6 +148,50 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
   }
 });
 
+test("disconnect removes an account from destinations and preserves existing drafts", async ({
+  page,
+}) => {
+  const app = await standalone();
+  try {
+    await begin(page, app.setupCode, true);
+    await page.getByRole("button", { name: "Add simulated account · YouTube" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("Lagoon Films");
+    await dialog.getByRole("button", { name: "Add account" }).click();
+    const row = page.locator(".connection-row");
+    await expect(row).toContainText("Lagoon Films");
+    await page.getByRole("button", { name: "New post", exact: true }).click();
+    await dialog.getByPlaceholder("Give your post a title").fill("Morning swim");
+    await dialog.getByRole("button", { name: /Lagoon Films/ }).click();
+    await dialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(dialog).toHaveCount(0);
+    page.once("dialog", async (confirmation) => {
+      expect(confirmation.message()).toContain("YouTube · Lagoon Films");
+      await confirmation.dismiss();
+    });
+    const disconnect = row.getByRole("button", { name: "Disconnect" });
+    await disconnect.click();
+    await expect(row).toContainText("Lagoon Films");
+    page.once("dialog", (confirmation) => confirmation.accept());
+    await disconnect.click();
+    await expect(page.getByRole("status")).toHaveText("Account disconnected");
+    await expect(row).toHaveCount(0);
+    await expect(page.getByText("Add a destination before creating your first post.")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Add a destination before creating your first post.")).toBeVisible();
+    await page.getByRole("link", { name: "Overview" }).click();
+    await expect(page.getByText("No accounts connected")).toBeVisible();
+    await page.locator(".metric.drafts").click();
+    await page.locator(".post-row").filter({ hasText: "Morning swim" }).click();
+    await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(dialog.getByPlaceholder("Give your post a title")).toHaveValue("Morning swim");
+    await dialog.getByRole("button", { name: /Disconnected/ }).click();
+    await expect(dialog.locator(".variant")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test("the guide waits for an explicit handoff and only offers real brands", async ({ page }) => {
   const app = await standalone(false, false, { localYouTube: true });
   try {
@@ -201,6 +245,14 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
     });
     await page.addInitScript(() => localStorage.setItem("DEPLOYMENT_MODE", "self-hosted"));
     await begin(page, app.setupCode, false, true);
+    for (const [name, href] of [
+      ["Request data deletion", "https://studio.example.invalid/remove"],
+      ["YouTube Terms of Service", "https://www.youtube.com/t/terms"],
+      ["Google Privacy Policy", "https://policies.google.com/privacy"],
+      ["Manage Google permissions", "https://myaccount.google.com/connections"],
+    ]) {
+      await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+    }
     await expect(page.locator(".connection-grid .connection")).toHaveCount(4);
     await expect(page.locator(".guide-shelf")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText("Server setup required");

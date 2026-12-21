@@ -45,7 +45,7 @@ export function Connections() {
   const permissions = new Map(capabilities.data?.items.map((item) => [item.accountId, item]));
   function accountAccess(account: Account) {
     const item = permissions.get(account.id);
-    if (!item || account.state === "disconnected") return null;
+    if (!item) return null;
     return (
       <details className="account-permissions">
         <summary>{t("permissionScope")}</summary>
@@ -93,7 +93,11 @@ export function Connections() {
   };
   const action = (item: Account, operation: "sync_account" | "pause_account" | "disconnect_account") =>
     run(async () => {
-      if (operation === "disconnect_account" && !confirm(t("disconnectWarning"))) return;
+      if (
+        operation === "disconnect_account" &&
+        !confirm(`${networkLabels[item.network]} · ${item.name}\n\n${t("disconnectWarning")}`)
+      )
+        return;
       const result = await api(operation, {
         brandId,
         requestId: requestId(),
@@ -104,9 +108,11 @@ export function Connections() {
         t(
           result.revocationPending
             ? "revocationPending"
-            : operation === "sync_account"
-              ? "syncQueued"
-              : "saved",
+            : operation === "disconnect_account"
+              ? "accountDisconnected"
+              : operation === "sync_account"
+                ? "syncQueued"
+                : "saved",
         ),
       );
       refresh();
@@ -207,17 +213,15 @@ export function Connections() {
                   </button>
                 )
               )}
-              {item.state !== "disconnected" && (
-                <button
-                  className="icon-btn danger"
-                  disabled={busy}
-                  title={t("disconnect")}
-                  aria-label={t("disconnect")}
-                  onClick={() => action(item, "disconnect_account")}
-                >
-                  <Unplug size={17} />
-                </button>
-              )}
+              <button
+                className="icon-btn danger"
+                disabled={busy}
+                title={t("disconnect")}
+                aria-label={t("disconnect")}
+                onClick={() => action(item, "disconnect_account")}
+              >
+                <Unplug size={17} />
+              </button>
             </div>
           </div>
         ))}

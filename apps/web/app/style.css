@@ -169,8 +169,7 @@ summary {
 .page-title,
 .modal-head,
 .sign-content header,
-.setup-card > header,
-.sign-content footer {
+.setup-card > header {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -280,8 +279,7 @@ summary {
 .page-title,
 .modal-head,
 .sign-content header,
-.setup-card > header,
-.sign-content footer {
+.setup-card > header {
   justify-content: space-between;
 }
 .grow {
@@ -386,11 +384,11 @@ button .spinner {
 .sign-content {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   padding: 18px clamp(22px, 4vw, 84px) 12px;
 }
 .sign-content form {
-  margin: 60px auto;
+  margin: auto;
+  padding-block: 60px;
   width: 100%;
   max-width: 396px;
 }
@@ -403,14 +401,6 @@ button .spinner {
 .sign-content h1 {
   font-size: clamp(28px, 2.5vw, 36px);
   margin-bottom: 10px;
-}
-.sign-content footer {
-  flex-wrap: wrap;
-  color: var(--muted);
-  font-size: 12px;
-}
-.sign-content footer a:hover {
-  color: var(--green);
 }
 .password {
   position: relative;
@@ -836,7 +826,7 @@ dialog::backdrop {
     display: none;
   }
   .sign-content form {
-    margin: 34px auto;
+    padding-block: 34px;
   }
   .sign-content .logo {
     font-size: 22px;

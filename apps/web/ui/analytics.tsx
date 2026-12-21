@@ -152,9 +152,7 @@ export function Analytics() {
   const [remoteId, setRemoteId] = useState(""),
     [metric, setMetric] = useState(""),
     [ranking, setRanking] = useState("views");
-  const account =
-    accounts.find((a) => a.id === selected && a.state !== "disconnected") ??
-    accounts.find((a) => a.state !== "disconnected");
+  const account = accounts.find((a) => a.id === selected) ?? accounts[0];
   const accountId = account?.id,
     brandId = brand.id;
   const query = { brandId, days, accountId, remoteId: remoteId || undefined };
@@ -216,13 +214,11 @@ export function Analytics() {
               setMetric("");
             }}
           >
-            {accounts
-              .filter((a) => a.state !== "disconnected")
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
+            {accounts.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
           </select>
         </div>
         <div className="row wrap">

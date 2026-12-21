@@ -14,7 +14,10 @@ type Consent = { accepted?: string; change: (value: string | undefined) => void 
 export function PolicyLinks({ t, consent }: { t: Translator; consent?: Consent }) {
   const policy = useContext(Policies);
   if (!policy) return null;
-  const { privacy, terms, deletion, youtube, fingerprint } = policy;
+  const { privacy, terms, fingerprint } = policy;
+  // Sign-in only asks for the operator's two policies. Provider controls live in Connections.
+  const deletion = !consent && policy.deletion;
+  const youtube = !consent && policy.youtube;
   if (!privacy && !terms && !deletion && !youtube) return null;
   return (
     <div className="policy-links choice-stack">
@@ -62,20 +65,18 @@ export function PolicyLinks({ t, consent }: { t: Translator; consent?: Consent }
           {t("acceptPolicy")}
         </label>
       )}
-      {!consent && youtube && !fingerprint && (
-        <small className="warning">{t("operator_policies_required")}</small>
-      )}
+      {youtube && !fingerprint && <small className="warning">{t("operator_policies_required")}</small>}
     </div>
   );
 }
 export function UploadNotice({ contents }: { contents: Content[] }) {
-  const { t, accounts, brand, language } = useStudio();
+  const { t, allAccounts, brand, language } = useStudio();
   const policy = useContext(Policies);
   if (
     brand.simulated ||
     !contents.some((content) =>
       content.targets.some((target) =>
-        accounts.some((a) => a.id === target.accountId && a.network === "youtube"),
+        allAccounts.some((a) => a.id === target.accountId && a.network === "youtube"),
       ),
     )
   )

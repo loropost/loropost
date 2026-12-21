@@ -35,6 +35,8 @@ export type StudioContext = {
   brand: Brand;
   brands: Brand[];
   accounts: Account[];
+  // Existing post targets can still reference a disconnected account.
+  allAccounts: Account[];
   overview: Overview;
   providerGuides: boolean;
   liveNetworks: Network[];

@@ -185,9 +185,7 @@ export function ProviderGuides({ connect, busy, fallback }: Props) {
                 : text("Start guide", "Empezar guía");
             const open = () => show(network, step || (configured ? 5 : 1));
             const canConnect = !brand.simulated && liveNetworks.includes(network) && ready;
-            const current = accounts.filter(
-              (a) => a.network === network && a.state !== "disconnected",
-            ).length;
+            const current = accounts.filter((a) => a.network === network).length;
             return (
               <article className={"card guide-tile tone-" + network} aria-label={name} key={network}>
                 <div className="guide-tile-top">

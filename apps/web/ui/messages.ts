@@ -133,6 +133,7 @@ export const messages = {
   active: ["Connected", "Conectada"],
   reconnect: ["Reconnect", "Volver a conectar"],
   disconnected: ["Disconnected", "Desconectada"],
+  accountDisconnected: ["Account disconnected", "Cuenta desconectada"],
   disconnect: ["Disconnect", "Desconectar"],
   disconnectWarning: [
     "Disconnect this account and remove its synced metrics? Pending posts will stop.",

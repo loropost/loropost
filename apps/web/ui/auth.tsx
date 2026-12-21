@@ -21,13 +21,11 @@ export function SignIn({
   setup,
   language,
   change,
-  source,
 }: {
   t: Translator;
   setup: boolean;
   language: Language;
   change: (locale: Language) => void;
-  source: string;
 }) {
   const [needsFactor, setNeedsFactor] = useState(false);
   const [ready, setReady] = useState(false);
@@ -150,15 +148,6 @@ export function SignIn({
             </button>
           </fieldset>
         </form>
-        <footer>
-          <a href={source} rel="noreferrer" target="_blank">
-            {t("source")} ↗
-          </a>
-          <a href="/licenses.txt" rel="noreferrer" target="_blank">
-            {t("licenses")} ↗
-          </a>
-          <span>AGPL-3.0</span>
-        </footer>
       </div>
       <aside className="poster">
         <h2>

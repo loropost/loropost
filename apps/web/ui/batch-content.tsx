@@ -4,11 +4,11 @@ import { effectiveContent, type Content } from "@loro/contracts/index";
 import { useStudio, NetworkIcon, MediaThumb } from "./common";
 
 export function BatchContent({ content }: { content: Content }) {
-  const { t, accounts } = useStudio();
+  const { t, allAccounts } = useStudio();
   return (
     <div className="batch-content">
       {content.targets.map((target) => {
-        const account = accounts.find(({ id }) => id === target.accountId);
+        const account = allAccounts.find(({ id }) => id === target.accountId);
         const item = effectiveContent(content, target);
         return (
           <details key={target.accountId}>
