@@ -257,6 +257,33 @@ export async function saveDraft(
     );
   return { postId: id, revision, status: "draft" };
 }
+export async function deleteDraft(context: Context, input: Input<"delete_draft">) {
+  const { db, actor, brand } = context;
+  requireScope(actor, "admin");
+  const post = await findPost(db, actor, brand.id, input.postId, true);
+  ensure(post.revision === input.revision, "stale_revision", 409);
+  ensure(["draft", "cancelled"].includes(post.status), "invalid_status", 409);
+  // Protect every historical revision. External activity must remain available for reconciliation.
+  const attempted = await first(
+    db,
+    `SELECT 1 FROM post_targets t WHERE t.post_id=$1
+   AND (t.state NOT IN ('draft','cancelled') OR t.checkpoint IS NOT NULL OR t.native_at IS NOT NULL
+   OR t.started_at IS NOT NULL OR t.attempt>0 OR t.remote_id IS NOT NULL
+   OR EXISTS(SELECT 1 FROM delivery_attempts d WHERE d.target_id=t.id)) LIMIT 1`,
+    [post.id],
+  );
+  ensure(!attempted, "delivery_started", 409);
+  await db.query("INSERT INTO erased_posts(id,workspace_id) VALUES ($1,$2)", [
+    post.id,
+    actor.workspaceId,
+  ]);
+  await db.query("DELETE FROM posts WHERE id=$1 AND workspace_id=$2 AND brand_id=$3", [
+    post.id,
+    actor.workspaceId,
+    brand.id,
+  ]);
+  return { postId: post.id, deleted: true };
+}
 export async function duplicate(context: Context, id: string) {
   const post = await findPost(context.db, context.actor, context.brand.id, id);
   return saveDraft(context, post.content);

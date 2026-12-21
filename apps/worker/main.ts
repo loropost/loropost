@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pool, closeDb } from "../../packages/db/index";
 import { syncOne } from "../../packages/core/analytics";
-import { keys } from "../../packages/core/security";
+import { keys, demoEnabled, liveNetworks } from "../../packages/core/security";
 import { workMedia, purgeIncoming, purgeStaging } from "./media";
 import { deliverOne } from "./queue";
 import { live } from "../../packages/providers/live";
@@ -36,8 +36,9 @@ async function tick(name: string, work: () => Promise<boolean>, interval: number
 }
 async function heartbeat() {
   await pool().query(
-    "INSERT INTO worker_heartbeats(id,last_seen_at,version) VALUES ($1,clock_timestamp(),'0.1.0') ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp()",
-    [id],
+    `INSERT INTO worker_heartbeats(id,last_seen_at,version,delivery_enabled,demo_enabled,live_networks) VALUES ($1,clock_timestamp(),'0.1.0',$2,$3,$4)
+    ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp(),delivery_enabled=excluded.delivery_enabled,demo_enabled=excluded.demo_enabled,live_networks=excluded.live_networks`,
+    [id, process.env.DISABLE_DELIVERIES !== "true", demoEnabled(), liveNetworks()],
   );
   if (process.env.WORKER_HEARTBEAT_PATH)
     await writeFile(process.env.WORKER_HEARTBEAT_PATH, id, { mode: 0o600 });

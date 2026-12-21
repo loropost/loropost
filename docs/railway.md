@@ -34,7 +34,7 @@ At the [resource rates](https://docs.railway.com/pricing) consulted, estimate mo
 + 0.015 × bucket GB-months
 ```
 
-Include PostgreSQL, Web and Worker usage, log retention, backups, staging environments, plan minimums and included credits. Measure a representative week before sizing. The formula is a planning estimate, not a quoted bill.
+Include PostgreSQL, Web and Worker usage, log retention, backups, staging environments, plan minimums and included credits. The example sets `STORAGE_USD_PER_GB_MONTH=0.015` for the optional original-media estimate in **Settings → System health**. Update the rate if pricing changes. Measure a representative week before sizing. The formula is a planning estimate, not a quoted bill.
 
 Clients upload directly with signed URLs. The default verifier copies the incoming object inside the bucket and reads that private copy before making it available. This avoids uploading the original again. `S3_COPY_ON_VERIFY=false` falls back to uploading the exact verified local file for stores without [CopyObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html). The worker still generates and uploads thumbnails.
 

@@ -154,6 +154,11 @@ export async function restore(
       );
       for (const row of removed.rows) excluded.add(row.id);
     }
+    const ledger = await admin.query("SELECT to_regclass('public.erased_posts') AS table_name");
+    if (ledger.rows[0].table_name) {
+      const removed = await admin.query("SELECT id FROM erased_posts");
+      for (const row of removed.rows) excluded.add(row.id);
+    }
     const databaseFile = join(temp, "database");
     // Authenticate the entire archive member before allowing pg_restore to read any of it.
     await decodeFile(archive, index.database, key, databaseFile);
@@ -175,6 +180,13 @@ export async function restore(
     await db.connect();
     connected = true;
     await sanitize(db);
+    if (excluded.size)
+      await db.query(
+        `WITH erased AS (
+      DELETE FROM posts WHERE id=ANY($1::uuid[]) RETURNING id,workspace_id
+    ) INSERT INTO erased_posts(id,workspace_id) SELECT id,workspace_id FROM erased ON CONFLICT DO NOTHING`,
+        [[...excluded]],
+      );
     const rows = (await db.query<Asset>(assets)).rows;
     if (rows.length !== index.assets) throw new Error("Asset manifest mismatch");
     const entries = new Map(index.objects.map((item) => [item.key, item.entry]));

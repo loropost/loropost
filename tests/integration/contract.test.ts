@@ -66,6 +66,10 @@ test("wire schemas cover the SDK, including a scheduling-only client and a restr
     scheduler,
   );
   assert.equal(newTime.revision, 3);
+  await assert.rejects(
+    execute(actor, "delete_draft", { ...piece, revision: 3, requestId: randomUUID() }),
+    /invalid_status/,
+  );
   assert.equal((await check("get_post", piece)).content.text, content.text);
   await assert.rejects(
     execute(scheduler, "update_draft", { ...piece, revision: 3, content, requestId: randomUUID() }),
@@ -73,7 +77,18 @@ test("wire schemas cover the SDK, including a scheduling-only client and a restr
   );
   await check("get_calendar", { brandId });
   await check("get_overview", { brandId });
+  await assert.rejects(execute(scheduler, "get_operations", { brandId }), /forbidden/);
   await check("cancel_schedule", { ...piece, revision: 3, requestId: randomUUID() }, scheduler);
+  await assert.rejects(
+    execute(scheduler, "delete_draft", { ...piece, revision: 3, requestId: randomUUID() }),
+    /forbidden/,
+  );
+  await assert.rejects(
+    execute(actor, "delete_draft", { ...piece, revision: 1, requestId: randomUUID() }),
+    /stale_revision/,
+  );
+  await execute(actor, "delete_draft", { ...piece, revision: 3, requestId: randomUUID() });
+  await assert.rejects(execute(actor, "get_post", piece), /not_found/);
   const batch = {
     brandId,
     rows: [{ postId: copy.postId, revision: 1, at: schedule.at, timezone: "UTC" }],
@@ -95,6 +110,13 @@ test("wire schemas cover the SDK, including a scheduling-only client and a restr
   const result = await check("get_post_results", { brandId, postId: live.postId });
   assert.equal(result.state, "published");
   assert.ok(result.targets[0].metrics.length);
+  const health = await execute(actor, "get_operations", { brandId });
+  assert.equal(health.networks.length, 1);
+  assert.equal(health.networks[0].completed, 1);
+  assert.equal(health.networks[0].samples, 1);
+  assert.equal(health.networks[0].available, false);
+  assert.equal(health.nativeCount, 0);
+  assert.equal(health.pendingRevocations, 0);
   for (const name of ["get_analytics", "get_top_posts", "export_analytics"] as const) {
     const value = await check(name, { brandId, accountId });
     assert.ok(value.items.length);

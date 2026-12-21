@@ -92,6 +92,32 @@ test("the independent SDK uploads a real image, prepares a scoped draft and resp
     await expect(
       client.call("get_analytics", { brandId, accountId: account.id }),
     ).rejects.toMatchObject({ status: 403 });
+    const exportPath = root + "/api/export/" + brandId;
+    expect(
+      (
+        await request.get(exportPath, { headers: { authorization: "Bearer " + access.token } })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (await request.get(exportPath, { headers: { Origin: "https://other.invalid" } })).status(),
+    ).toBe(403);
+    const brandExport = await request.get(exportPath);
+    expect(brandExport.status()).toBe(200);
+    expect(brandExport.headers()["cache-control"]).toContain("no-store");
+    const downloaded = await brandExport.text();
+    const records = downloaded
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(records.at(-1)).toEqual({ type: "end", totals: { post: 1, account: 2, media: 1 } });
+    expect(records.find((item) => item.type === "post").record.content.text).toBe(input.content.text);
+    expect(downloaded).not.toContain(access.token);
+    expect(downloaded).not.toMatch(
+      /Authorization|X-Amz|object_key|checkpoint|owner@example|Other page/,
+    );
+    await owner("/api/v1/delete_draft", { ...piece, requestId: randomUUID() });
+    expect((await client.call("get_calendar", { brandId })).items).toHaveLength(0);
+    expect((await client.call("list_media", { brandId, mediaId })).items).toHaveLength(1);
     await owner("/api/v1/revoke_access", { grantId: access.id, requestId: randomUUID() });
     await expect(client.call("list_brands", {})).rejects.toMatchObject({ status: 401 });
     expect(

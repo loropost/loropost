@@ -39,9 +39,21 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
     [workspaceId],
   );
   assert.equal(items.rows.length, 6);
+  const accountId = await context.addAccount("success", "facebook");
+  const pending = await execute(actor, "create_draft", {
+    brandId: context.brandId,
+    requestId: randomUUID(),
+    content: { text: "Erased after the snapshot", targets: [{ accountId }] },
+  });
   const key = randomBytes(32);
   const { archive, objects } = await backup(root, key);
   assert.equal(objects, 6);
+  await execute(actor, "delete_draft", {
+    brandId: context.brandId,
+    postId: pending.postId,
+    revision: 1,
+    requestId: randomUUID(),
+  });
   const options = { verifyOnly: true, workingDirectory: root, excludedIds: [items.rows[0].id] };
   await assert.rejects(restore(archive, randomBytes(32), options));
   await pool().query("UPDATE media_assets SET status='deleted' WHERE id=$1", [items.rows[1].id]);
@@ -66,6 +78,15 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
   const recovered = new pg.Client({ connectionString: recoveredUrl.href });
   await recovered.connect();
   try {
+    assert.equal(
+      (await recovered.query("SELECT 1 FROM erased_posts WHERE id=$1", [pending.postId])).rowCount,
+      1,
+    );
+    assert.equal(
+      (await recovered.query("SELECT 1 FROM post_revisions WHERE post_id=$1", [pending.postId]))
+        .rowCount,
+      0,
+    );
     const owner = await recovered.query("SELECT password_hash FROM users WHERE id=$1", [actor.userId]);
     const password = (await readFile(retained.passwordFile!, "utf8")).trim();
     assert(await verifyPassword(password, owner.rows[0].password_hash));

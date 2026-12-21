@@ -20,6 +20,7 @@ import { beginUpload, completeUpload, deleteMedia, listMedia, uploadUrl } from "
 import { accountList, calendar, overview, postDetail } from "./queries";
 import {
   saveDraft,
+  deleteDraft,
   duplicate,
   cancel,
   batch,
@@ -29,6 +30,7 @@ import {
   resolve,
   capabilities,
 } from "./posts";
+import { monitor } from "./monitor";
 import { analytics } from "./analytics";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
@@ -83,6 +85,9 @@ const handlers: Handlers = {
   },
   async list_media({ db, actor }, input) {
     return listMedia(db, actor, input);
+  },
+  delete_draft(context, input) {
+    return deleteDraft(context, input);
   },
   async delete_media({ db, actor }, input) {
     return deleteMedia(db, actor, input);
@@ -257,6 +262,9 @@ const handlers: Handlers = {
     ensure(row);
     return { id: row.id, revoked: true };
   },
+  get_operations({ db, actor, brand }) {
+    return monitor(db, actor, brand);
+  },
   async get_audit({ db, actor }, input) {
     const rows = await db.query(
       `SELECT e.id,e.action,e.subject_id AS "subjectId",e.outcome,e.created_at AS "createdAt",g.label FROM audit_events e LEFT JOIN access_grants g ON g.id=e.grant_id WHERE e.workspace_id=$1 ORDER BY e.created_at DESC,e.id DESC LIMIT $2 OFFSET $3`,
@@ -302,7 +310,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
           key,
           response,
         ]);
-      if (key || permissions[operation] === "admin" || operation === "export_analytics")
+      if (key || operation === "create_access" || operation === "export_analytics")
         await audit(
           db,
           actor,

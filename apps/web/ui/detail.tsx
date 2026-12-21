@@ -1,6 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Copy, Edit3, ExternalLink, CalendarDays, Ban, RotateCcw, RefreshCw } from "lucide-react";
+import {
+  Trash2,
+  Copy,
+  Edit3,
+  ExternalLink,
+  CalendarDays,
+  Ban,
+  RotateCcw,
+  RefreshCw,
+} from "lucide-react";
 import { type Target, type Post, effectiveContent } from "@loro/contracts/index";
 import {
   useStudio,
@@ -281,6 +290,24 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                   <Copy size={15} />
                   {t("duplicate")}
                 </button>
+                {["draft", "cancelled"].includes(post.status) &&
+                  post.targets.every((target) => !target.attempt && !target.attempts?.length) && (
+                    <button
+                      className="text-btn danger"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(t("deleteDraftConfirm"))) return;
+                        perform(async () => {
+                          await api("delete_draft", { ...base, requestId: requestId() });
+                          notify(t("draftDeleted"));
+                          close();
+                        });
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      {t("deleteDraft")}
+                    </button>
+                  )}
                 {(editable ||
                   post.targets.some((target) => target.nativeAt && target.state === "processing")) &&
                   post.status === "scheduled" && (

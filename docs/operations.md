@@ -12,6 +12,20 @@ Keep the database and bucket private. The packaged web and worker run as the Nod
 - Abandoned uploads expire after one hour. Replayed incoming objects are cleaned after the signing window. Invalid metadata expires after one day. Add a bucket rule for `incoming/` older than two days when supported. Never apply that rule to verified media.
 - Change the owner password in **Settings**. Other browser sessions and outstanding OAuth flows are invalidated. Review and revoke API and MCP keys separately. Review pending native YouTube schedules at the provider before changing credentials.
 
+## Read system health
+
+**Settings → System health** requires an owner session. An online worker can still have delivery disabled, or have no support enabled for a specific provider. The workspace summary includes all brands, active workers, revocations awaiting a response, original media sizes and outstanding uploads. Worker flags reflect the latest heartbeat. A pause is a separate control. Check every native reservation at YouTube before an emergency stop or handoff.
+
+The network panels are scoped to the current brand. They show current confirmed failures, items requiring review, overdue work and sync issues. Confirmed deliveries, rate-limit responses and local start delays cover the last 24 hours. Start delay is measured from the selected schedule to the recorded start of the active revision, including time lost before a manual retry. A dash means no sample. P95 measures the 95th percentile of those delays. It excludes native scheduling and does not measure provider processing time.
+
+Set `STORAGE_USD_PER_GB_MONTH` for an optional estimate of the monthly cost of holding the current verified originals, priced per decimal GB. The display also reports reserved capacity in binary units. Account for previews, transient files, snapshots, database volumes, compute and outgoing service traffic separately. Verify actual usage in the hosting dashboard.
+
+## Export or erase drafts
+
+An owner can download each brand from **Settings → Brand**. The private NDJSON stream includes the brand, local account IDs and networks, ready asset metadata, current authored content, schedule and delivery states. It excludes credentials, provider IDs, checkpoints, signed links, imported metrics and file bytes. Download original files from the library. Each nonempty line is a JSON object. Require the final `end` record and compare the reported totals before using the export. This is a paged view of current data. Edits during export can change later pages. Use a protected snapshot for recovery.
+
+Only an owner can delete a local draft or a cancelled item. The server checks its current revision and every past delivery. A send attempt, remote evidence or active reservation prevents erasure through this action. Deleting a draft erases its revision history while keeping the media library intact. Remove unused media separately. Audit records and a deletion ledger retain IDs without draft content. Preserve later erasures separately from old archives.
+
 ## Rotate social token encryption keys
 
 Keep `TOKEN_KEYS` in a secret manager outside the database. Use independent 32-byte random values encoded as base64url and a unique numeric version for every key.
@@ -38,13 +52,13 @@ The backup exports a repeatable-read [PostgreSQL snapshot](https://www.postgresq
 
 Only restore archives from your own trusted system. [PostgreSQL restore](https://www.postgresql.org/docs/18/app-pgrestore.html) processes executable database statements. Verify provenance and use an isolated host. Allow disk space for the database archive, one decrypted object, the restored database and its media. Run `restore:verify` regularly. It creates a new database, validates media by reading back new object keys, checks the quarantine state and disposes of the rehearsal copy.
 
-For an actual restoration, use an isolated Compose installation with `LIVE_PROVIDERS` empty, `DISABLE_DELIVERIES=true` and no web or worker processes. Start the private services with `pnpm services`. Supply a JSON array of media UUIDs deleted after the backup, including requests recorded outside the failed installation. The tool also excludes locally recorded deleted and pending-deletion media.
+For an actual restoration, use an isolated Compose installation with `LIVE_PROVIDERS` empty, `DISABLE_DELIVERIES=true` and no web or worker processes. Start the private services with `pnpm services`. Supply a JSON array of media and post UUIDs erased after the backup, including requests recorded outside the failed installation. The tool also consults the current local database for erased posts and deleted or pending-deletion media.
 
 ```sh
-pnpm run restore .local/backups/snapshot-EXAMPLE .local/erased-media.json
+pnpm run restore .local/backups/snapshot-EXAMPLE .local/erased-items.json
 ```
 
-The command creates a new `loropost_recovery_*` database. It never switches or replaces the active one. It pauses workspaces, invalidates approvals, cancels queued deliveries, flags in-flight items as uncertain, revokes sessions and machine keys, removes provider credentials and live network observations, clears remote identities and generates a new password file for the existing owner. Original authored posts and simulated examples remain. Verify later takedowns and workspace-level erasure requests independently before allowing access. Native schedules and remote grants survive outside this installation.
+The command creates a new `loropost_recovery_*` database. It never switches or replaces the active one. It pauses workspaces, invalidates approvals, cancels queued deliveries, flags in-flight items as uncertain, revokes sessions and machine keys, removes provider credentials and live network observations, clears remote identities and generates a new password file for the existing owner. Authored posts and simulated examples remain unless excluded by the erasure ledger. Verify later takedowns and workspace-level erasure requests independently before allowing access. Native schedules and remote grants survive outside this installation.
 
 1. Check the printed counts. Record the previous connection settings. Point `POSTGRES_DATABASE` and the database name in `DATABASE_URL` at the new database. Keep a fresh token keyring and independent service credentials.
 2. Start the local stack with `pnpm run up`. Use the recovery password file to sign in and immediately change the password. Recheck account deletions, restored content and the activity log. Remove the temporary password file securely.

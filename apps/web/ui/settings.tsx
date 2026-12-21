@@ -1,4 +1,5 @@
 "use client";
+import { Health } from "./monitoring";
 import { useState } from "react";
 import { KeyRound, Copy, ShieldCheck, Plus, Pause, Play } from "lucide-react";
 import {
@@ -28,7 +29,7 @@ type Audit = { id: string; label: string; action: string; outcome: string; creat
 export function Settings() {
   const { brand, brands, accounts, overview, t, language, setLanguage, notify, refresh, newBrand } =
     useStudio();
-  const [tab, setTab] = useState<"brand" | "access" | "activity">("brand");
+  const [tab, setTab] = useState<"brand" | "access" | "activity" | "monitoring">("brand");
   const [creating, setCreating] = useState(false),
     [limited, setLimited] = useState(false);
   const [zone, setZone] = useState(brand.timezone);
@@ -43,8 +44,8 @@ export function Settings() {
   };
   return (
     <div className="flow spacious">
-      <div className="segmented fit">
-        {(["brand", "access", "activity"] as const).map((item) => (
+      <div className="segmented fit wrap">
+        {(["brand", "access", "monitoring", "activity"] as const).map((item) => (
           <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>
             {t(item)}
           </button>
@@ -114,7 +115,16 @@ export function Settings() {
             </button>
           </section>
           <PasswordForm />
+          <section className="card padded flow">
+            <h2>{t("exportBrand")}</h2>
+            <p>{t("exportBrandHelp")}</p>
+            <a href={"/api/export/" + brand.id} download className="secondary">
+              {t("downloadBrand")}
+            </a>
+          </section>
         </div>
+      ) : tab === "monitoring" ? (
+        <Health />
       ) : tab === "access" ? (
         <section className="card padded flow">
           <div className="toolbar-row">

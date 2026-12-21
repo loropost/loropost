@@ -66,6 +66,44 @@
 .settings-grid {
   grid-template-columns: repeat(2, 1fr);
 }
+.health-summary {
+  align-items: stretch;
+}
+.health-summary progress {
+  width: 100%;
+  accent-color: var(--green);
+}
+.health-stats {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.health-stats > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.health-stats dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.health-stats dd {
+  margin: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.provider-health h4 {
+  margin-bottom: 9px;
+}
+.provider-health > div,
+.provider-health > dl:last-child {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
 .section-head {
   padding: 21px 23px 15px;
 }

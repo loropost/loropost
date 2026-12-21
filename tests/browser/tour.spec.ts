@@ -80,6 +80,24 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     expect(csv.split("\r\n")).toHaveLength(361);
     await page.locator(".ranking").first().click();
     await expect(page.getByRole("heading", { name: "Post metrics" })).toBeVisible();
+    await page.getByRole("link", { name: "Settings" }).click();
+    const brandEvent = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download brand data" }).click();
+    const exportFile = await readFile(await (await brandEvent).path(), "utf8");
+    expect(JSON.parse(exportFile.trim().split("\n").at(-1)!)).toEqual({
+      type: "end",
+      totals: { post: 20, account: 4, media: 6 },
+    });
+    await page.getByRole("button", { name: "System health" }).click();
+    await expect(page.locator(".provider-health")).toHaveCount(4);
+    await expect(page.locator(".health-summary")).toContainText("Verified originals");
+    await expect(
+      page.getByText("Workers with delivery enabled").locator("..").locator("dd"),
+    ).toHaveText("1");
+    await capture("health");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await noOverflow();
+    await page.setViewportSize({ width: 1440, height: 940 });
     await page.getByRole("link", { name: /Calendar/ }).click();
     await expect(page.locator(".event").first()).toBeVisible();
     await capture("planner");

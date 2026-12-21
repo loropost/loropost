@@ -144,6 +144,7 @@ export const schemas = {
   pause_account: z.strictObject({ ...writableAccount, paused: z.boolean() }),
   pause_workspace: z.strictObject({ ...key, paused: z.boolean() }),
   disconnect_account: z.strictObject(writableAccount),
+  delete_draft: z.strictObject({ ...revision, ...key }),
   delete_media: z.strictObject({ ...brand, ...key, mediaId: id }),
   list_access: z.strictObject({}),
   create_access: z.strictObject({
@@ -160,6 +161,7 @@ export const schemas = {
   revoke_access: z.strictObject({ grantId: id, ...key }),
   sync_account: z.strictObject(writableAccount),
   get_audit: z.strictObject(page),
+  get_operations: z.strictObject(brand),
   resolve_target: z.strictObject({
     ...key,
     ...revision,
@@ -210,12 +212,14 @@ export const permissions = {
   pause_account: "admin",
   pause_workspace: "admin",
   disconnect_account: "admin",
+  delete_draft: "admin",
   delete_media: "admin",
   list_access: "admin",
   create_access: "admin",
   revoke_access: "admin",
   sync_account: "admin",
   get_audit: "admin",
+  get_operations: "admin",
   resolve_target: "admin",
   get_creator_info: "admin",
 } as const satisfies Record<Operation, string>;
