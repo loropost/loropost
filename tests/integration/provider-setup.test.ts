@@ -121,6 +121,19 @@ test("setup diagnostics share OAuth settings, redact credentials and separate We
   assert.equal(insta.workerReady, false);
   assert.equal(insta.authorizedCount, 0);
   assert.equal(insta.webhook, "https://studio.example.invalid/api/webhooks/instagram");
+  assert.equal(insta.unified, false);
+  process.env.INSTAGRAM_CONFIG_ID = "456780123456";
+  const [unified] = await status();
+  assert.equal(unified.unified, true);
+  assert.equal(unified.configPresent, true);
+  assert.equal(unified.webhook, "https://studio.example.invalid/api/webhooks/facebook");
+  assert(!JSON.stringify(unified).includes(process.env.INSTAGRAM_CONFIG_ID));
+  assert.deepEqual(unified.scopes, [
+    "instagram_basic",
+    "instagram_content_publish",
+    "instagram_manage_insights",
+  ]);
+  delete process.env.INSTAGRAM_CONFIG_ID;
   assert(!fb.enabled && !fb.clientSecret);
   assert(!yt.canAuthorize && yt.scopes.some((s) => s.endsWith("youtube.force-ssl")));
   assert.equal(yt.webhook, null);

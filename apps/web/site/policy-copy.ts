@@ -4,6 +4,40 @@ import type { Locale } from "./copy";
 // All dynamic values are escaped by the page renderer before interpolation.
 type Section = [title: string, ...paragraphs: string[]];
 export type PolicyPage = "privacy" | "terms";
+export function instagramCopy(
+  locale: Locale,
+  contact: string,
+): Record<PolicyPage, Section> & { deletion: string } {
+  if (locale === "es")
+    return {
+      privacy: [
+        "Tu cuenta profesional de Instagram",
+        "Cuando autorizas el acceso en Meta, recibimos los identificadores de la integración, el negocio y los perfiles que compartes. Usamos el nombre de usuario y la foto para que elijas la cuenta correcta. Guardamos cifrada la credencial de la cuenta que conectas. Tu contraseña se queda en Meta.",
+        "Con tu permiso sincronizamos el perfil, los totales de seguidores y publicaciones, y los textos, formatos e identificadores de publicaciones recientes. El panel muestra las métricas disponibles, como alcance, visualizaciones, guardados, veces que se ha compartido una publicación, me gusta y número de comentarios. La configuración de esta instalación excluye mensajes privados, moderación de comentarios y publicidad.",
+        'Al publicar, compartimos con Meta el texto y enlaces temporales a los archivos que apruebas. Meta recibe también las solicitudes de acceso y de estadísticas y puede tratar datos fuera del Espacio Económico Europeo. Consulta la <a href="https://privacycenter.instagram.com/policy/">Política de privacidad de Meta</a>.',
+      ],
+      terms: [
+        "Publicar en Instagram",
+        'Conecta únicamente perfiles profesionales que puedas gestionar. Asegúrate de contar con los derechos sobre los textos, fotos, vídeos y música. Se aplican las <a href="https://help.instagram.com/581066165581870">Condiciones de uso de Instagram</a>.',
+        "Antes de confirmar, comprueba el perfil, los archivos y la hora. Al aprobar la publicación autorizas a LoroPost a enviarla a Instagram en el momento elegido. Una pausa de los envíos, una autorización caducada o el procesamiento de Meta pueden retrasar o impedir la publicación. Revisa el resultado antes de repetirla.",
+      ],
+      deletion: `En <strong>Conexiones</strong>, busca el perfil en Instagram y pulsa <strong>Desconectar</strong>. LoroPost borra la credencial local, la foto, el perfil sincronizado y sus métricas. Para retirar el permiso en Meta, elimina LoroPost de las aplicaciones o integraciones conectadas en la cuenta con la que autorizaste el acceso. Los originales que subiste a LoroPost y las publicaciones ya visibles en Instagram se gestionan por separado. También puedes pedir el borrado en ${contact} indicando tu @usuario.`,
+    };
+  return {
+    privacy: [
+      "Your professional Instagram account",
+      "When you authorize access through Meta, we receive identifiers for the integration, business and profiles you share. We use the username and profile photo to help you select the right account. We encrypt the credential we store for the account you connect. Your password stays with Meta.",
+      "With your permission, we sync your profile, follower and post counts, and the captions, formats and identifiers of recent posts. The dashboard shows available metrics such as reach, views, saves, shares, likes and comment counts. This installation excludes private messaging, comment moderation and advertising permissions.",
+      'When publishing, we send Meta your caption and temporary links to the files you approve. Meta also receives authorization and analytics requests and may process data outside the European Economic Area. See the <a href="https://privacycenter.instagram.com/policy/">Meta Privacy Policy</a>.',
+    ],
+    terms: [
+      "Publishing to Instagram",
+      'Connect only professional profiles you have permission to manage. Make sure you have the rights to the captions, photos, videos and music you use. The <a href="https://help.instagram.com/581066165581870">Instagram Terms of Use</a> apply.',
+      "Check the profile, files and time before confirming. Approving a post authorizes LoroPost to send it to Instagram at the time you choose. Paused deliveries, expired access or processing by Meta can delay or prevent publication. Check the result before retrying.",
+    ],
+    deletion: `In <strong>Connections</strong>, find your Instagram profile and choose <strong>Disconnect</strong>. LoroPost deletes the local credential, profile photo, synced profile and metrics. To revoke access at Meta, remove LoroPost from the connected apps or business integrations of the account you used to authorize access. Manage your original uploads in LoroPost and existing Instagram posts separately. You can also request deletion at ${contact} and include your @username.`,
+  };
+}
 export function tiktokInboxCopy(locale: Locale, contact: string): Record<PolicyPage, Section> {
   if (locale === "es")
     return {

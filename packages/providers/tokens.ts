@@ -7,6 +7,7 @@ import {
   request,
   query,
   client,
+  instagramConfigId,
   tiktok,
   form,
   remote,
@@ -23,6 +24,7 @@ type Principal = {
 };
 export async function freshCredentials(network: Network, auth: Credentials) {
   if (network === "instagram") {
+    if (auth.instagram || instagramConfigId()) throw new ProviderError("reconnect");
     const token = await request(
       tokenResponse,
       query("https://graph.instagram.com/refresh_access_token", {
@@ -63,6 +65,18 @@ export async function accessToken(
     if (!row) throw new ProviderError("reconnect");
     const context = "grant:" + who.grantId;
     const current = unseal<Credentials>(row.credentials, context);
+    if (who.network === "instagram" && (current.instagram || instagramConfigId())) {
+      if (
+        !current.instagram ||
+        current.instagram.configId !== instagramConfigId() ||
+        current.instagram.appId !== client("instagram").id ||
+        !current.expires ||
+        current.expires - Date.now() <= 180000 ||
+        current.token === rejected
+      )
+        throw new ProviderError("reconnect");
+      return current;
+    }
     const margin = who.network === "instagram" ? 7 * 86400000 : 180000;
     if (current.token !== rejected && (!current.expires || current.expires - Date.now() > margin))
       return current;

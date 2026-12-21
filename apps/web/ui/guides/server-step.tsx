@@ -23,6 +23,15 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
   const keyRows = [
     { label: content.idName, key: prefix + "_CLIENT_ID", ready: item.clientId },
     { label: content.secretName, key: prefix + "_CLIENT_SECRET", ready: item.clientSecret },
+    ...(item.unified
+      ? [
+          {
+            label: text("Configuration ID", "ID de configuración"),
+            key: "INSTAGRAM_CONFIG_ID",
+            ready: item.configPresent,
+          },
+        ]
+      : []),
   ];
   return (
     <div className="guide-stack">
@@ -81,7 +90,11 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
         </div>
       </div>
       <div className="guide-section">
-        <h4>{text("1. Match the two credentials", "1. Asigna las dos credenciales")}</h4>
+        <h4>
+          {item.unified
+            ? text("1. Match the three settings", "1. Asigna los tres valores")
+            : text("1. Match the two credentials", "1. Asigna las dos credenciales")}
+        </h4>
         <p>
           {text(
             "Copy the variable names here. Paste each value directly in your server’s settings.",

@@ -110,6 +110,7 @@ test("the private YouTube operator can publish both policies without exposing th
         await expect(page.locator("h1")).toHaveText(await link.innerText());
         await expect(page.locator(".mast")).toContainText("Studio & Team");
         await expect(page.locator("article")).not.toContainText("TikTok");
+        await expect(page.locator("article")).not.toContainText("Instagram");
         await expect(page.locator('a[href="mailto:contact@example.invalid"]').first()).toBeVisible();
         await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
           "href",
@@ -139,12 +140,13 @@ test("the private YouTube operator can publish both policies without exposing th
   }
 });
 
-test("TikTok inbox policies preserve the YouTube and deletion links in both languages", async ({
+test("Instagram and TikTok policies preserve the YouTube and deletion links in both languages", async ({
   page,
 }) => {
   const app = await standalone(false, true, {
     publicYouTubePolicies: true,
     publicTikTokInboxPolicy: true,
+    publicInstagramPolicy: true,
   });
   try {
     for (const language of ["es", "en"]) {
@@ -155,7 +157,18 @@ test("TikTok inbox policies preserve the YouTube and deletion links in both lang
         const response = await page.goto(app.env.PUBLIC_SITE_URL + path);
         expect(response?.status()).toBe(200);
         expect(response?.headers()["set-cookie"]).toBeUndefined();
-        await expect(page.locator(".mast")).toContainText("YouTube · TikTok");
+        await expect(page.locator(".mast")).toContainText("YouTube · TikTok · Instagram");
+        await page.locator('a[href="#instagram"]').click();
+        await expect(page.locator("#instagram h2")).toBeInViewport();
+        await expect(page.locator("#instagram")).toContainText(
+          es ? (privacy ? "mensajes privados" : "perfil") : privacy ? "private messaging" : "profile",
+        );
+        await expect(page.locator("#instagram a")).toHaveAttribute(
+          "href",
+          privacy
+            ? "https://privacycenter.instagram.com/policy/"
+            : "https://help.instagram.com/581066165581870",
+        );
         await page.locator('a[href="#tiktok"]').click();
         await expect(page.locator("#tiktok h2")).toBeInViewport();
         await expect(page.locator("#tiktok")).toContainText(es ? "bandeja de TikTok" : "TikTok inbox");
@@ -170,6 +183,7 @@ test("TikTok inbox policies preserve the YouTube and deletion links in both lang
           await page.locator('a[href="#deletion"]').click();
           await expect(page.locator("#deletion h2")).toBeInViewport();
           await expect(page.locator("#deletion")).toContainText("TikTok");
+          await expect(page.locator("#deletion")).toContainText("Instagram");
           await expect(page.locator('#deletion a[href*="security.google.com/"]')).toBeVisible();
         } else await expect(page.locator('a[href="https://www.youtube.com/t/terms"]')).toBeVisible();
         for (const width of [320, 768, 1330]) {

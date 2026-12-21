@@ -167,8 +167,16 @@ export async function request<T extends z.ZodType>(
   if (!data.success) throw new ProviderError("invalid_response");
   return data.data;
 }
-export const graph = (network: "instagram" | "facebook", path: string) =>
-  `https://graph.${network}.com/${graphVersion()}/${path}`;
+export function instagramConfigId() {
+  const id = process.env.INSTAGRAM_CONFIG_ID;
+  if (!id) return;
+  ensure(/^[1-9]\d{4,24}$/.test(id), "invalid_instagram_config", 503);
+  return id;
+}
+export const graph = (network: "instagram" | "facebook", path: string) => {
+  const host = network === "instagram" && !instagramConfigId() ? "instagram" : "facebook";
+  return `https://graph.${host}.com/${graphVersion()}/${path}`;
+};
 export const tiktok = (path: string) => "https://open.tiktokapis.com/v2/" + path + "/";
 export const youtube = (path: string) => "https://www.googleapis.com/youtube/v3/" + path;
 export const tokenResponse = z.object({
@@ -180,6 +188,7 @@ export const tokenResponse = z.object({
 });
 export type Credentials = {
   token: string;
+  instagram?: { configId: string; businessId: string; appId: string };
   refresh?: string;
   subject?: string;
   scopes: string[];

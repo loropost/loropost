@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { callback } from "@loro/providers/accounts";
 import { connectionIssue } from "@loro/providers/tiktok-login";
+import { InstagramLoginError } from "@loro/providers/instagram-login";
 import { origin } from "@loro/core/security";
 import { network } from "@loro/contracts/index";
 import { access } from "../../../../../server/http";
@@ -15,7 +16,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pro
     );
     url.searchParams.set("pending", pending);
   } catch (error) {
-    url.searchParams.set("connectionError", connectionIssue(error));
+    url.searchParams.set(
+      "connectionError",
+      error instanceof InstagramLoginError ? "instagram_" + error.problem : connectionIssue(error),
+    );
   }
   const response = NextResponse.redirect(url);
   response.headers.set("Cache-Control", "private, no-store");

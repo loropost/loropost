@@ -22,11 +22,98 @@ export type GuideContent = {
   trouble: string;
 };
 
-export function guideContent(network: Network, language: Language, directPost: boolean): GuideContent {
+export function guideContent(
+  network: Network,
+  language: Language,
+  directPost: boolean,
+  unified = false,
+): GuideContent {
   const text = (en: string, es: string) => (language === "es" ? es : en);
   const meta = { label: "Meta for Developers", href: "https://developers.facebook.com/apps/" };
   switch (network) {
     case "instagram":
+      if (unified)
+        return {
+          label: text("Professional account", "Cuenta profesional"),
+          intro: text(
+            "Connect a Business or Creator profile through Meta Unified Login.",
+            "Vincula un perfil de empresa o creador con el acceso unificado de Meta.",
+          ),
+          account: text("An Instagram professional profile", "Un perfil profesional de Instagram"),
+          accountHint: text(
+            "Switch to a professional account in Instagram if your profile is personal. A linked Facebook Page is optional for this login.",
+            "Si tu perfil es personal, cámbialo a profesional en Instagram. Para este método de acceso, vincular una página de Facebook es opcional.",
+          ),
+          access: text(
+            "Access to Meta for Developers, the business portfolio that will manage the app and the Instagram account you’ll use for testing.",
+            "Acceso a Meta for Developers, al portfolio empresarial que gestionará la aplicación y al perfil de Instagram que usarás para las pruebas.",
+          ),
+          console: meta,
+          docs: "https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started",
+          tasks: [
+            {
+              title: text("Choose your Meta app", "Elige tu aplicación de Meta"),
+              body: text(
+                "Open My Apps. Select an existing app or click Create App. Choose the Instagram use case, name your app and add a contact email.",
+                "Abre Mis aplicaciones. Selecciona una existente o pulsa Crear aplicación. Elige el caso de uso de Instagram, añade un nombre y un correo de contacto.",
+              ),
+            },
+            {
+              title: text("Choose the business portfolio", "Elige el portfolio empresarial"),
+              body: text(
+                "In Use cases, customize Instagram and open API setup with Unified login. If Meta asks for a portfolio, choose or create one for the business that will manage the entire app.",
+                "En Casos de uso, personaliza Instagram y abre API setup with Unified login. Si Meta pide un portfolio, elige o crea el del negocio que gestionará toda la aplicación.",
+              ),
+            },
+            {
+              title: text("Enable the three permissions", "Activa los tres permisos"),
+              body: text(
+                "Under Permissions and features, add the profile, publishing and insights permissions listed in the next step. Check that each is ready for testing.",
+                "En Permisos y funciones, añade los permisos de perfil, publicación y estadísticas que verás en el siguiente paso. Comprueba que los tres estén listos para pruebas.",
+              ),
+            },
+            {
+              title: text("Create a custom configuration", "Crea una configuración personalizada"),
+              body: text(
+                "Under Facebook Login for Business → Configurations, choose General, skip optional products and select a 60-day system user token. Require only Instagram accounts. Select the three permissions and check for the Instagram Login Compatible label.",
+                "En Facebook Login for Business → Configuraciones, elige General, omite productos opcionales y selecciona usuario de sistema con 60 días. Marca solo Cuenta de Instagram como obligatoria. Elige los tres permisos y comprueba la etiqueta Compatible con Instagram Login.",
+              ),
+            },
+            {
+              title: text("Invite the test account", "Invita a la cuenta de prueba"),
+              body: text(
+                "In App roles, invite the exact @username as an Instagram Tester. In Instagram on the web, open Settings → Website permissions → Apps and websites → Tester invites and accept.",
+                "En Roles de la aplicación, invita al @usuario exacto como probador de Instagram. En Instagram web, abre Configuración → Permisos de sitios web → Apps y sitios web → Invitaciones de prueba y acepta.",
+              ),
+            },
+          ],
+          oauth: text(
+            "In Unified login, select your configuration and register the Instagram redirect URL below. Keep any existing redirects.",
+            "En Unified login, elige tu configuración y registra esta URL de retorno de Instagram. Conserva los demás retornos.",
+          ),
+          webhook: text(
+            "Use this URL for deauthorization and data deletion in Facebook Login for Business settings. Both products can share one callback.",
+            "Usa esta URL para desautorización y eliminación de datos en los ajustes de Facebook Login for Business. Ambos productos pueden compartirla.",
+          ),
+          scopeHelp: text(
+            "Add only these three permissions. The default configuration can request advertising, messaging and moderation access.",
+            "Añade solo estos tres permisos. La configuración predeterminada puede pedir acceso a publicidad, mensajes y moderación.",
+          ),
+          idName: "Meta App ID",
+          secretName: "Meta App Secret",
+          findKeys: text(
+            "Get the Meta app ID and secret from App settings → Basic. Copy the configuration ID from Facebook Login for Business → Configurations. Legacy Instagram Login uses its own credentials and leaves INSTAGRAM_CONFIG_ID blank.",
+            "Busca el ID y el secreto de Meta en Configuración de la aplicación → Básica. Copia el ID de configuración de Facebook Login for Business → Configuraciones. El antiguo Instagram Login usa credenciales propias y deja INSTAGRAM_CONFIG_ID vacío.",
+          ),
+          authorize: text(
+            "Choose the business portfolio that owns the account. Share only the intended Instagram profile and check its @username when you return.",
+            "Elige el portfolio dueño de la cuenta. Comparte solo el perfil de Instagram que quieres vincular y comprueba su @usuario al volver.",
+          ),
+          trouble: text(
+            "Check the tester invitation, the profile’s portfolio and the configuration ID. Reconnect before the 60-day authorization expires.",
+            "Revisa la invitación, el portfolio del perfil y el ID de configuración. Vuelve a conectar antes de que venza el acceso de 60 días.",
+          ),
+        };
       return {
         label: text("Professional account", "Cuenta profesional"),
         intro: text(

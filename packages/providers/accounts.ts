@@ -8,6 +8,7 @@ import {
 import { network, type Network } from "../contracts/index";
 import { acceptedCurrentPolicy } from "../core/policies";
 import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
+import { InstagramLoginError, redeemUnifiedInstagram, unifiedPermissions } from "./instagram-login";
 import { pool, transaction, first, type Db } from "../db/index";
 import {
   type Actor,
@@ -27,6 +28,7 @@ import {
   client,
   query,
   graphVersion,
+  instagramConfigId,
   graph,
   bearer,
   form,
@@ -52,12 +54,14 @@ type Pending = {
   network: Network;
   grantId: string;
   verifier?: string;
+  instagramConfig?: string;
   candidates?: Candidate[];
 };
 export const directMode = () => process.env.TIKTOK_MODE === "direct";
 export function providerScopes(network: Network) {
   switch (network) {
     case "instagram":
+      if (instagramConfigId()) return [...unifiedPermissions];
       return [
         "instagram_business_basic",
         "instagram_business_content_publish",
@@ -102,6 +106,8 @@ async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, cons
   );
   ensure(row, "invalid_state", 400);
   const value = unseal<Pending>(row.data.sealed, "flow:" + id);
+  if (value.network === "instagram")
+    ensure(value.instagramConfig === instagramConfigId(), "invalid_state", 400);
   ensure(
     value.grantId === actor.grantId && liveNetworks().includes(value.network),
     "invalid_state",
@@ -119,8 +125,11 @@ export async function startConnection(actor: Actor, input: unknown) {
   const { id } = client(provider),
     state = generateRandomState(),
     verifier = generateRandomCodeVerifier();
+  const instagramConfig = provider === "instagram" ? instagramConfigId() : undefined;
   const providers = {
-    instagram: "https://www.instagram.com/oauth/authorize",
+    instagram: instagramConfig
+      ? "https://www.facebook.com/dialog/oauth"
+      : "https://www.instagram.com/oauth/authorize",
     facebook: "https://www.facebook.com/" + graphVersion() + "/dialog/oauth",
     youtube: "https://accounts.google.com/o/oauth2/v2/auth",
     tiktok: "https://www.tiktok.com/v2/auth/authorize/",
@@ -130,7 +139,14 @@ export async function startConnection(actor: Actor, input: unknown) {
     response_type: "code",
     redirect_uri: redirectUri(provider),
     state,
-    scope: providerScopes(provider).join(provider === "youtube" ? " " : ","),
+    ...(instagramConfig
+      ? {
+          config_id: instagramConfig,
+          override_default_response_type: "true",
+          display: "popup",
+          prompt: "login",
+        }
+      : { scope: providerScopes(provider).join(provider === "youtube" ? " " : ",") }),
   });
   if (provider === "youtube") {
     url.searchParams.set("access_type", "offline");
@@ -138,11 +154,12 @@ export async function startConnection(actor: Actor, input: unknown) {
     url.searchParams.set("code_challenge", await calculatePKCECodeChallenge(verifier));
     url.searchParams.set("code_challenge_method", "S256");
   }
-  if (provider === "instagram") {
+  if (provider === "instagram" && !instagramConfig) {
     url.searchParams.set("enable_fb_login", "0");
     url.searchParams.set("force_reauth", "1");
   }
   await storeFlow(actor, "provider", state, {
+    instagramConfig,
     brandId,
     network: provider,
     grantId: actor.grantId,
@@ -164,6 +181,12 @@ export async function redeem(
   };
   const scopes = providerScopes(provider);
   if (provider === "instagram") {
+    const configId = instagramConfigId();
+    if (configId)
+      return redeemUnifiedInstagram(
+        { client_id: id, client_secret: secret, code, redirect_uri: fields.redirect_uri },
+        configId,
+      );
     const data = new FormData();
     for (const [name, value] of Object.entries({ ...fields, client_id: id })) data.set(name, value);
     const short = await request(tokenResponse, "https://api.instagram.com/oauth/access_token", {
@@ -321,6 +344,8 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
     return loadFlow(db, actor, state, "provider", true);
   });
   ensure(pending.network === provider, "invalid_state", 400);
+  if (provider === "instagram" && params.has("error"))
+    throw new InstagramLoginError(params.get("error") === "access_denied" ? "cancelled" : "scope");
   if (provider === "tiktok" && params.has("error"))
     throw new TikTokLoginError(params.get("error") === "access_denied" ? "cancelled" : "request");
   const code = z.string().min(1).max(8192).parse(params.get("code"));

@@ -82,6 +82,11 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
         "target",
         "_blank",
       );
+      if (name === "Instagram") {
+        await expect(dialog).toContainText("Unified login");
+        await expect(dialog).toContainText("business portfolio");
+        await expect(dialog).toContainText("Permissions and features");
+      }
       if (name === "YouTube") {
         await expect(dialog.getByRole("link", { name: "YouTube Analytics API" })).toBeVisible();
         await capture(page, "guide-google");
@@ -91,10 +96,18 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
       await expect(dialog.getByText(callback, { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Copy · OAuth redirect URI" }).click();
       await expect(page.locator("body")).toHaveAttribute("data-clip", callback);
-      if (name !== "YouTube") await expect(dialog).toContainText(root + "/api/webhooks/" + network);
-      if (name === "Instagram") await capture(page, "guide-urls");
+      if (name !== "YouTube")
+        await expect(dialog).toContainText(
+          root + "/api/webhooks/" + (network === "instagram" ? "facebook" : network),
+        );
+      if (name === "Instagram") {
+        await expect(dialog).toContainText("instagram_manage_insights");
+        await expect(dialog).not.toContainText("instagram_manage_messages");
+        await capture(page, "guide-urls");
+      }
       await dialog.getByRole("button", { name: "Configure server" }).click();
       await expect(dialog).toContainText(network.toUpperCase() + "_CLIENT_SECRET");
+      if (name === "Instagram") await expect(dialog).toContainText("INSTAGRAM_CONFIG_ID");
       await dialog.getByRole("button", { name: "Railway", exact: true }).click();
       await expect(dialog.getByRole("link", { name: "Open Railway" })).toBeVisible();
       await expect(dialog.locator("input")).toHaveCount(0);
@@ -123,7 +136,7 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
     await page.getByRole("button", { name: "Continuar guía · Instagram" }).click();
     await expect(dialog).toContainText("Paso 4 de 5");
     await dialog.getByRole("button", { name: /^3\. URL/ }).click();
-    await expect(dialog).toContainText("instagram_business_content_publish");
+    await expect(dialog).toContainText("instagram_content_publish");
     for (const width of [1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: width === 320 ? 635 : 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

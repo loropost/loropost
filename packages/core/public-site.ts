@@ -32,5 +32,10 @@ export function publicYouTubeOperator() {
     !/^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email)
   )
     return;
-  return { name, email, tiktokInbox: process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true" };
+  return {
+    name,
+    email,
+    tiktokInbox: process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true",
+    instagram: process.env.PUBLIC_INSTAGRAM_POLICY === "true",
+  };
 }

@@ -102,6 +102,7 @@ export function configurationIssues(service: Service = "all") {
   );
   optional("TIKTOK_MODE", (value) => ["direct", "inbox"].includes(value));
   optional("META_GRAPH_VERSION", (value) => /^v[0-9]{2}\.0$/.test(value));
+  optional("INSTAGRAM_CONFIG_ID", (value) => /^[1-9]\d{4,24}$/.test(value));
   const live = liveNetworks();
   if (new Set(live).size !== live.length) issues.add("LIVE_PROVIDERS");
   for (const value of live) {
@@ -122,9 +123,15 @@ export function configurationIssues(service: Service = "all") {
   if (service !== "worker") {
     optional("PUBLIC_SITE_URL", siteOrigins);
     optional("PUBLIC_TIKTOK_INBOX_POLICY", (value) => value === "true" || value === "false");
+    optional("PUBLIC_INSTAGRAM_POLICY", (value) => value === "true" || value === "false");
     const inboxPolicy = process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true";
     if (inboxPolicy && process.env.TIKTOK_MODE === "direct") issues.add("PUBLIC_TIKTOK_INBOX_POLICY");
-    if (process.env.PUBLIC_YOUTUBE_OPERATOR || process.env.PUBLIC_YOUTUBE_CONTACT || inboxPolicy) {
+    if (
+      process.env.PUBLIC_YOUTUBE_OPERATOR ||
+      process.env.PUBLIC_YOUTUBE_CONTACT ||
+      inboxPolicy ||
+      process.env.PUBLIC_INSTAGRAM_POLICY === "true"
+    ) {
       requireValue("PUBLIC_SITE_URL");
       if (!publicYouTubeOperator()) {
         issues.add("PUBLIC_YOUTUBE_OPERATOR");

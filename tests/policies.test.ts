@@ -45,12 +45,17 @@ test("public YouTube pages require explicit self-hosting and a safe public conta
     PUBLIC_YOUTUBE_OPERATOR: "Example & Studio",
     PUBLIC_YOUTUBE_CONTACT: "test+contact@example.invalid",
     PUBLIC_TIKTOK_INBOX_POLICY: "false",
+    PUBLIC_INSTAGRAM_POLICY: "false",
   });
   assert.deepEqual(publicYouTubeOperator(), {
     name: "Example & Studio",
     email: "test+contact@example.invalid",
     tiktokInbox: false,
+    instagram: false,
   });
+  process.env.PUBLIC_INSTAGRAM_POLICY = "true";
+  assert.equal(publicYouTubeOperator()?.instagram, true);
+  assert.equal(publicYouTubeOperator()?.tiktokInbox, false);
   process.env.PUBLIC_TIKTOK_INBOX_POLICY = "true";
   assert.equal(publicYouTubeOperator()?.tiktokInbox, true);
   for (const mode of ["cloud", "", "self-hostedd"]) {

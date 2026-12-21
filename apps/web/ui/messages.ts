@@ -463,6 +463,26 @@ export const messages = {
     "This connection request has expired or was already used. Start again from Connections.",
     "Esta solicitud ha caducado o ya se ha usado. Empieza de nuevo desde Conexiones.",
   ],
+  connection_instagram_cancelled: [
+    "Instagram authorization was cancelled.",
+    "Se ha cancelado la autorización de Instagram.",
+  ],
+  connection_instagram_exchange: [
+    "Meta rejected the login code. Check the Meta app credentials and the Instagram redirect URL, then reconnect.",
+    "Meta rechazó el código. Revisa las credenciales de la aplicación de Meta y la URL de retorno de Instagram. Después vuelve a conectar.",
+  ],
+  connection_instagram_scope: [
+    "Check the login configuration. Select only Instagram profile, publishing and insights permissions.",
+    "Revisa la configuración de acceso. Selecciona solo los permisos de perfil, publicación y estadísticas de Instagram.",
+  ],
+  connection_instagram_empty: [
+    "No Instagram account was shared. Choose the portfolio that owns the professional profile and select that account.",
+    "No se ha compartido ninguna cuenta de Instagram. Elige el portfolio propietario del perfil profesional y selecciona esa cuenta.",
+  ],
+  connection_instagram_accounts: [
+    "Meta could not list the Instagram accounts. Check the tester invitation and the selected business portfolio.",
+    "Meta no ha podido listar las cuentas de Instagram. Revisa la invitación de prueba y el portfolio empresarial elegido.",
+  ],
   connection_tiktok_cancelled: [
     "TikTok authorization was cancelled.",
     "Se ha cancelado la autorización de TikTok.",

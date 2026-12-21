@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction, first } from "../db/index";
-import { client, identifier } from "./http";
+import { client, identifier, instagramConfigId } from "./http";
 import { ensure, same, digest, origin } from "../core/security";
 import { disconnect } from "./tokens";
 type Provider = "facebook" | "instagram" | "tiktok";
@@ -11,8 +11,19 @@ const recent = (timestamp: number) =>
     "expired_event",
     401,
   );
+// Unified Login has a single pair of Meta callbacks. Only handle accounts
+// belonging to the app whose credentials authenticated the notification.
+function destinations(provider: Provider): Provider[] {
+  if (provider !== "facebook" || !instagramConfigId()) return [provider];
+  if (!process.env.FACEBOOK_CLIENT_ID && !process.env.FACEBOOK_CLIENT_SECRET) return ["instagram"];
+  const instagram = client("instagram");
+  const facebook = client("facebook");
+  return instagram.id === facebook.id && same(instagram.secret, facebook.secret)
+    ? ["facebook", "instagram"]
+    : ["facebook"];
+}
 export function verifyEvent(provider: Provider, body: string, headers: Headers) {
-  const { id, secret } = client(provider);
+  const { id, secret } = client(destinations(provider)[0]);
   if (provider === "tiktok") {
     const signature = headers.get("TikTok-Signature") || "";
     const parts = signature.split(",").map((value) => value.trim());
@@ -60,8 +71,8 @@ export async function receiveEvent(provider: Provider, body: string, headers: He
     );
     if (!saved.rowCount || !event.identity) return;
     const rows = await db.query(
-      `SELECT a.id FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.network=$1 AND (a.remote_id=$2 OR g.subject_fingerprint=$3) AND g.revoked_at IS NULL ORDER BY a.id`,
-      [provider, event.identity, digest(event.identity)],
+      `SELECT a.id FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.network=ANY($1) AND (a.remote_id=$2 OR g.subject_fingerprint=$3) AND g.revoked_at IS NULL ORDER BY a.id`,
+      [destinations(provider), event.identity, digest(event.identity)],
     );
     for (const account of rows.rows) await disconnect(db, account.id, true);
   });

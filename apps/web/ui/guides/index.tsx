@@ -162,7 +162,7 @@ export function ProviderGuides({ connect, busy, fallback }: Props) {
           {report.items.map((item) => {
             const { network, step, authorizedCount } = item;
             const name = networkLabels[network];
-            const content = guideContent(network, language, report.directPost);
+            const content = guideContent(network, language, report.directPost, item.unified);
             const linked = authorizedCount > 0,
               ready = item.canAuthorize,
               configured = linked || ready;
@@ -310,7 +310,7 @@ function Tour({
   const { language, t } = useStudio();
   const text = useText();
   const name = networkLabels[item.network];
-  const content = guideContent(item.network, language, report.directPost);
+  const content = guideContent(item.network, language, report.directPost, item.unified);
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);

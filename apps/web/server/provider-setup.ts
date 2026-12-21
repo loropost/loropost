@@ -6,6 +6,8 @@ import { ensure, liveNetworks, lockGrant, origin, requireScope, type Actor } fro
 import { storageEndpoint } from "@loro/core/storage-endpoint";
 import { type Db, transaction } from "@loro/db/index";
 import { directMode, providerScopes, redirectUri } from "@loro/providers/accounts";
+import { instagramConfigId } from "@loro/providers/http";
+import { unifiedPermissions } from "@loro/providers/instagram-login";
 
 const bookmark = z.strictObject({ network, step: z.int().min(1).max(5) });
 const request = z.union([z.strictObject({}), bookmark]);
@@ -57,6 +59,12 @@ async function report(db: Db, actor: Actor) {
     const name = provider.toUpperCase();
     const clientId = present(name + "_CLIENT_ID");
     const clientSecret = present(name + "_CLIENT_SECRET");
+    const configPresent = provider === "instagram" && !!instagramConfigId();
+    const unified = provider === "instagram" && (configPresent || (!clientId && !clientSecret));
+    const sharedCallbacks =
+      unified &&
+      (!process.env.FACEBOOK_CLIENT_ID ||
+        process.env.FACEBOOK_CLIENT_ID === process.env.INSTAGRAM_CLIENT_ID);
     const enabled = live.includes(provider);
     const matches = workers.filter((worker) => worker.networks.includes(provider));
     const link = accounts.find((a) => a.network === provider);
@@ -64,8 +72,13 @@ async function report(db: Db, actor: Actor) {
       network: provider,
       step: progress.find((item) => item.network === provider)?.step ?? 0,
       callback: redirectUri(provider),
-      webhook: provider === "youtube" ? null : app + "/api/webhooks/" + provider,
-      scopes: providerScopes(provider),
+      webhook:
+        provider === "youtube"
+          ? null
+          : app + "/api/webhooks/" + (sharedCallbacks ? "facebook" : provider),
+      scopes: unified ? [...unifiedPermissions] : providerScopes(provider),
+      unified,
+      configPresent,
       enabled,
       clientId,
       clientSecret,

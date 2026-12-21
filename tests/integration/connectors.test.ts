@@ -10,8 +10,157 @@ import sharp from "sharp";
 import { accessToken } from "../../packages/providers/tokens";
 import { live } from "../../packages/providers/live";
 import { receiveEvent } from "../../packages/providers/webhooks";
+import { graph, type Credentials } from "../../packages/providers/http";
+import { unifiedPermissions } from "../../packages/providers/instagram-login";
+import { accountPermissions } from "../../packages/providers/permissions";
 import { deliverOne } from "../../apps/worker/queue";
 after(closeDb);
+test("Instagram Unified Login isolates selected assets, enforces expiry and accepts signed Meta removals", async (t) => {
+  const context = await fixture();
+  const oldEnv = { ...process.env },
+    originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    process.env = oldEnv;
+    await context.dispose();
+  });
+  const appSecret = nonce(),
+    token = nonce(),
+    config = "12345678901234",
+    appId = "456789012345";
+  Object.assign(process.env, {
+    LIVE_PROVIDERS: "instagram",
+    INSTAGRAM_CONFIG_ID: config,
+    INSTAGRAM_CLIENT_ID: appId,
+    INSTAGRAM_CLIENT_SECRET: appSecret,
+  });
+  const { actor, workspaceId } = context;
+  const { id: brandId } = await execute(actor, "create_brand", {
+    requestId: randomUUID(),
+    name: "Unified profile",
+    timezone: "UTC",
+    simulated: false,
+  });
+  const start = async () =>
+    new URL((await startConnection(actor, { brandId, network: "instagram" })).url);
+  const url = await start();
+  assert.equal(url.origin + url.pathname, "https://www.facebook.com/dialog/oauth");
+  assert.equal(url.searchParams.get("client_id"), appId);
+  assert.equal(url.searchParams.get("config_id"), config);
+  assert.equal(url.searchParams.get("prompt"), "login");
+  assert.equal(url.searchParams.get("override_default_response_type"), "true");
+  assert.equal(url.searchParams.get("response_type"), "code");
+  assert.equal(url.searchParams.has("scope"), false);
+  assert(!url.href.includes(appSecret));
+  const params = (u: URL) =>
+    new URLSearchParams({ state: u.searchParams.get("state")!, code: "one+/time=*&" });
+  const denied = params(await start());
+  denied.set("error", "access_denied");
+  await assert.rejects(callback(actor, "instagram", denied), /instagram_cancelled/);
+  const changed = params(await start());
+  process.env.INSTAGRAM_CONFIG_ID = "4938392934";
+  await assert.rejects(callback(actor, "instagram", changed), /invalid_state/);
+  process.env.INSTAGRAM_CONFIG_ID = config;
+  let extra = false;
+  const before = Date.now();
+  globalThis.fetch = async (input, options) => {
+    const u = new URL(String(input));
+    assert.equal(u.hostname, "graph.facebook.com");
+    assert(!u.href.includes(token) && !u.href.includes(appSecret));
+    const path = u.pathname.replace(/^\/v\d+\.0\//, "");
+    if (path === "oauth/access_token") {
+      assert.equal(options?.method, "POST");
+      const body = new URLSearchParams(String(options.body));
+      assert.equal(body.get("client_id"), appId);
+      assert.equal(body.get("client_secret"), appSecret);
+      assert.equal(body.get("code"), "one+/time=*&");
+      assert.equal(body.get("redirect_uri"), url.searchParams.get("redirect_uri"));
+      return Response.json({ access_token: token, expires_in: 90 * 86400 });
+    }
+    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer " + token);
+    if (path === "me") return Response.json({ id: "system", client_business_id: "portfolio" });
+    if (path === "me/permissions")
+      return Response.json({
+        data: [...unifiedPermissions, ...(extra ? ["instagram_manage_messages"] : [])].map(
+          (permission) => ({ permission, status: "granted" }),
+        ),
+      });
+    assert.equal(path, "me/assigned_instagram_accounts");
+    return Response.json(
+      u.searchParams.has("after")
+        ? { data: [{ id: "second", username: "second" }] }
+        : {
+            data: [{ id: "first", username: "first" }],
+            paging: { next: "https://other.invalid/private", cursors: { after: "next" } },
+          },
+    );
+  };
+  extra = true;
+  await assert.rejects(callback(actor, "instagram", params(await start())), /instagram_scope/);
+  extra = false;
+  const pending = await callback(actor, "instagram", params(url));
+  await assert.rejects(callback(actor, "instagram", params(url)), /invalid_state/);
+  const choices = await selectConnection(actor, { brandId, pending }, false);
+  assert.deepEqual(choices, {
+    network: "instagram",
+    items: [
+      { id: "first", name: "@first" },
+      { id: "second", name: "@second" },
+    ],
+  });
+  const { accountId } = await selectConnection(actor, { brandId, pending, identity: "second" }, true);
+  const rows = await pool().query(
+    "SELECT a.grant_id,a.remote_id,g.credentials,g.scopes,g.scopes_verified FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id WHERE a.brand_id=$1",
+    [brandId],
+  );
+  assert.equal(rows.rowCount, 1);
+  const row = rows.rows[0];
+  assert.equal(row.remote_id, "second");
+  assert(!row.credentials.includes(token));
+  const auth = unseal<Credentials>(row.credentials, "grant:" + row.grant_id);
+  assert.deepEqual(auth.instagram, { configId: config, businessId: "portfolio", appId });
+  assert.equal(auth.subject, "system");
+  assert(
+    auth.expires &&
+      auth.expires >= before + 60 * 86400000 &&
+      auth.expires <= Date.now() + 60 * 86400000,
+  );
+  const who = { network: "instagram" as const, workspaceId, brandId, accountId, grantId: row.grant_id };
+  assert.deepEqual(
+    accountPermissions(
+      { ...who, state: "active", scopes: row.scopes, verified: row.scopes_verified },
+      false,
+    ),
+    { publishPermission: "granted", analyticsPermission: "granted", nativeSchedule: false },
+  );
+  assert.equal(await accessToken(who), token);
+  assert.equal(new URL(graph("instagram", "second/media")).hostname, "graph.facebook.com");
+  await assert.rejects(accessToken(who, token), /reconnect/);
+  delete process.env.INSTAGRAM_CONFIG_ID;
+  await assert.rejects(accessToken(who), /reconnect/);
+  assert.equal(new URL(graph("instagram", "second/media")).hostname, "graph.instagram.com");
+  process.env.INSTAGRAM_CONFIG_ID = config;
+  await pool().query("UPDATE oauth_grants SET credentials=$2 WHERE id=$1", [
+    row.grant_id,
+    seal({ ...auth, expires: Date.now() - 1 }, "grant:" + row.grant_id),
+  ]);
+  await assert.rejects(accessToken(who), /reconnect/);
+  const data = Buffer.from(
+    JSON.stringify({
+      user_id: "system",
+      issued_at: Math.floor(Date.now() / 1000),
+      algorithm: "HMAC-SHA256",
+    }),
+  ).toString("base64url");
+  const signed = (secret: string) =>
+    "signed_request=" + createHmac("sha256", secret).update(data).digest("base64url") + "." + data;
+  await assert.rejects(receiveEvent("facebook", signed(nonce()), new Headers()), /invalid_signature/);
+  const state = async () =>
+    (await first(pool(), "SELECT state FROM social_accounts WHERE id=$1", [accountId]))?.state;
+  assert.equal(await state(), "active");
+  await receiveEvent("facebook", signed(appSecret), new Headers());
+  assert.equal(await state(), "disconnected");
+});
 test("TikTok browser authorization consumes each state once and only connects the chosen profile", async (t) => {
   const context = await fixture();
   const oldEnv = { ...process.env },

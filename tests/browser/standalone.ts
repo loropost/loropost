@@ -16,6 +16,7 @@ export async function standalone(
     localYouTube?: boolean;
     publicYouTubePolicies?: boolean;
     publicTikTokInboxPolicy?: boolean;
+    publicInstagramPolicy?: boolean;
   } = {},
 ) {
   const test = await testDatabase();
@@ -44,6 +45,7 @@ export async function standalone(
     PUBLIC_YOUTUBE_OPERATOR: options.publicYouTubePolicies ? "Studio & Team" : "",
     PUBLIC_YOUTUBE_CONTACT: options.publicYouTubePolicies ? "contact@example.invalid" : "",
     PUBLIC_TIKTOK_INBOX_POLICY: options.publicTikTokInboxPolicy ? "true" : "false",
+    PUBLIC_INSTAGRAM_POLICY: options.publicInstagramPolicy ? "true" : "false",
   };
   const env = {
     ...test.env,

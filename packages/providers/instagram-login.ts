@@ -1,0 +1,126 @@
+import { z } from "zod";
+import {
+  bearer,
+  credentials,
+  form,
+  graph,
+  identifier,
+  ProviderError,
+  query,
+  request,
+  tokenResponse,
+} from "./http";
+import { photoField } from "./profile";
+
+export const unifiedPermissions = [
+  "instagram_basic",
+  "instagram_content_publish",
+  "instagram_manage_insights",
+];
+export class InstagramLoginError extends Error {
+  constructor(readonly problem: "exchange" | "scope" | "accounts" | "cancelled" | "empty") {
+    super("instagram_" + problem);
+  }
+}
+
+const profile = z.object({
+  id: identifier,
+  username: z.string().trim().min(1).max(128),
+  profile_picture_url: photoField,
+});
+const assigned = z.object({
+  data: z.array(profile).max(100),
+  paging: z
+    .object({
+      next: z.string().optional(),
+      cursors: z.object({ after: z.string().max(2048).optional() }).optional(),
+    })
+    .optional(),
+});
+const maximumLifetime = 60 * 86400 * 1000;
+
+// A business integration system user can share more than one Instagram
+// profile. Only the account subsequently selected by the owner gets a grant.
+export async function redeemUnifiedInstagram(
+  fields: { client_id: string; client_secret: string; code: string; redirect_uri: string },
+  configId: string,
+) {
+  const started = Date.now();
+  const token = await request(
+    tokenResponse,
+    graph("facebook", "oauth/access_token"),
+    form(fields),
+  ).catch(() => {
+    throw new InstagramLoginError("exchange");
+  });
+  const options = { headers: bearer(token.access_token) };
+  const auth = credentials(token, unifiedPermissions);
+  auth.expires = Math.min(auth.expires ?? Infinity, started + maximumLifetime);
+  const [owner, permissions] = await Promise.all([
+    request(
+      z.object({ id: identifier, client_business_id: identifier }),
+      query(graph("facebook", "me"), { fields: "id,client_business_id" }),
+      options,
+    ),
+    auth.scopesVerified
+      ? undefined
+      : request(
+          z.object({ data: z.array(z.object({ permission: z.string(), status: z.string() })) }),
+          query(graph("facebook", "me/permissions"), { limit: "100" }),
+          options,
+        ).catch((error: unknown) => {
+          // Some system users do not expose this edge. Never claim verified
+          // permissions solely because they appeared in the login configuration.
+          if (
+            error instanceof ProviderError &&
+            ["provider_rejected", "permission_denied"].includes(error.kind)
+          )
+            return;
+          throw error;
+        }),
+  ]).catch(() => {
+    throw new InstagramLoginError("accounts");
+  });
+  if (permissions?.data.length) {
+    auth.scopes = permissions.data
+      .filter((item) => item.status === "granted")
+      .map((item) => item.permission);
+    auth.scopesVerified = true;
+  }
+  if (
+    auth.scopesVerified &&
+    (!auth.scopes.includes("instagram_basic") ||
+      auth.scopes.some((scope) => scope !== "public_profile" && !unifiedPermissions.includes(scope)))
+  ) {
+    throw new InstagramLoginError("scope");
+  }
+  auth.subject = owner.id;
+  auth.instagram = { businessId: owner.client_business_id, configId, appId: fields.client_id };
+  const profiles = new Map<string, z.infer<typeof profile>>();
+  let after: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const result = await request(
+      assigned,
+      query(graph("facebook", "me/assigned_instagram_accounts"), {
+        fields: "id,username,profile_picture_url",
+        limit: "50",
+        ...(after ? { after } : {}),
+      }),
+      options,
+    ).catch(() => {
+      throw new InstagramLoginError("accounts");
+    });
+    for (const account of result.data) profiles.set(account.id, account);
+    // Never follow arbitrary paging links or store their query strings.
+    const cursor = result.paging?.cursors?.after;
+    if (!result.paging?.next || !cursor || cursor === after || profiles.size >= 100) break;
+    after = cursor;
+  }
+  if (!profiles.size) throw new InstagramLoginError("empty");
+  return Array.from(profiles.values(), (item) => ({
+    id: item.id,
+    name: "@" + item.username,
+    photo: item.profile_picture_url,
+    auth,
+  }));
+}

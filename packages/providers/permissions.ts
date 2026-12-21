@@ -17,7 +17,7 @@ export function accountPermissions(account: PermissionSource, simulated: boolean
     return verified ? (granted ? "granted" : "missing") : "unverified";
   }
   const publish = {
-    instagram: has("instagram_business_content_publish"),
+    instagram: has("instagram_business_content_publish") || has("instagram_content_publish"),
     facebook: has("pages_manage_posts", "pages_read_engagement"),
     youtube:
       has(youtube("youtube.upload")) &&
@@ -25,7 +25,7 @@ export function accountPermissions(account: PermissionSource, simulated: boolean
     tiktok: has(process.env.TIKTOK_MODE === "direct" ? "video.publish" : "video.upload"),
   }[network];
   const metrics = {
-    instagram: has("instagram_business_manage_insights"),
+    instagram: has("instagram_business_manage_insights") || has("instagram_manage_insights"),
     facebook: has("pages_read_engagement", "read_insights"),
     youtube: has(youtube("youtube.readonly"), youtube("yt-analytics.readonly")),
     tiktok: has("video.list", "user.info.stats"),

@@ -1,7 +1,7 @@
 import type { publicYouTubeOperator } from "@loro/core/public-site";
 import { copy, type Locale } from "./copy";
 import { icon } from "./icons";
-import { policyCopy, tiktokInboxCopy, type PolicyPage } from "./policy-copy";
+import { instagramCopy, policyCopy, tiktokInboxCopy, type PolicyPage } from "./policy-copy";
 
 type Operator = NonNullable<ReturnType<typeof publicYouTubeOperator>>;
 const titles = {
@@ -51,6 +51,14 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
       copy: tiktokInboxCopy(locale, contact)[page],
       anchor: "tiktok",
     });
+  if (identity.instagram) {
+    const instagram = instagramCopy(locale, contact);
+    sections.splice((page === "privacy" ? 2 : 3) + Number(identity.tiktokInbox), 0, {
+      copy: instagram[page],
+      anchor: "instagram",
+    });
+    sections.find((section) => section.anchor === "deletion")?.copy.splice(1, 0, instagram.deletion);
+  }
   const counterpart = page === "privacy" ? "terms" : "privacy";
   return `<!doctype html>
 <html lang="${locale}"><head>
@@ -72,7 +80,7 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
 </header>
 <main id="content">
   <div class="mast"><div class="container">
-    <p>${es ? "Instalación privada" : "Private installation"} · YouTube${identity.tiktokInbox ? " · TikTok" : ""}</p>
+    <p>${es ? "Instalación privada" : "Private installation"} · YouTube${identity.tiktokInbox ? " · TikTok" : ""}${identity.instagram ? " · Instagram" : ""}</p>
     <h1>${title}</h1>
     <div>${operator} <span aria-hidden="true">·</span> <time datetime="2026-12-21">${es ? "21 de diciembre de 2026" : "December 21, 2026"}</time></div>
   </div></div>

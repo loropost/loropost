@@ -44,6 +44,20 @@ The server retrieves eligible thumbnails without forwarding provider credentials
 
 ## Meta
 
+### Instagram with Unified Login
+
+1. In the Instagram use case, choose the business portfolio that should manage the entire Meta app. Under Permissions and features, add `instagram_basic`, `instagram_content_publish` and `instagram_manage_insights` for standard access.
+2. In Facebook Login for Business, create a custom General configuration. Skip extra products. Choose a 60-day system user token, require only Instagram accounts and select only the three permissions above. Check the saved configuration details, including expiration, and confirm the Instagram Login Compatible label. The preset may include messaging and advertising.
+3. Keep existing redirects. Add the exact HTTPS `/api/connect/callback/instagram` on your dashboard origin. For one Meta app, set deauthorization and data deletion to `/api/webhooks/facebook`. If Facebook Pages uses a separate Meta app, use `/api/webhooks/instagram` for the Instagram app instead. No message subscriptions are needed.
+4. On both Web and Worker, set `INSTAGRAM_CLIENT_ID` and `INSTAGRAM_CLIENT_SECRET` from the Meta app's basic settings, plus `INSTAGRAM_CONFIG_ID` from the configuration. Store the secret privately. Include `instagram` in `LIVE_PROVIDERS` on both services. Keep deliveries paused until a controlled pilot is approved. Changing the login mode or configuration requires reconnecting existing profiles.
+5. Invite the professional @username as an Instagram Tester under App roles. Accept in Instagram web under Settings → Website permissions → Apps and websites → Tester invites. In LoroPost, select the intended brand and connect. Share only the intended Instagram account from its owning portfolio. Check the username and avatar before confirming.
+
+The [Unified Login flow](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) uses the system user's assigned accounts on Facebook Graph. LoroPost limits access to 60 days or the shorter lifetime returned by Meta. Reconnect before expiry. Automatic business token renewal would require additional portfolio permissions. Disconnecting locally removes synced data and credentials. Remove the business integration at Meta to revoke its access there.
+
+### Legacy Instagram Login and Facebook Pages
+
+Leave `INSTAGRAM_CONFIG_ID` empty for existing Instagram Login apps. Use the Instagram product's credentials and its own callback for those apps.
+
 The default Graph version is `v27.0`. Instagram requests `instagram_business_basic`, `instagram_business_content_publish` and `instagram_business_manage_insights`. Facebook requests `pages_show_list`, `pages_manage_posts`, `pages_read_engagement` and `read_insights`. Review the allowed Page tasks. Some analytics can require additional permissions. Configure signed deauthorization and data deletion callbacks at `/api/webhooks/instagram` and `/api/webhooks/facebook`. A successful deletion returns a confirmation code and an opaque status URL, kept for 30 days. Disconnect removes local access. Revoke Meta app access in the relevant account settings if needed.
 
 Check [Instagram publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing), [Instagram Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login/), [Page posts](https://developers.facebook.com/docs/pages-api/posts/), [Meta's Facebook API collection](https://www.postman.com/meta/facebook/documentation/r56bjfd/facebook-api) and [signed requests](https://developers.facebook.com/docs/reference/login/signed-request).
