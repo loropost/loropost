@@ -16,3 +16,21 @@ export function siteOrigins() {
   if (site.hostname === app.hostname) throw new Error("Public site requires a different host");
   return { site, app };
 }
+
+// These are intentionally public, deployment-specific values. Never infer them
+// from the signed-in user, OAuth credentials or the dashboard's owner record.
+export function publicYouTubeOperator() {
+  const name = process.env.PUBLIC_YOUTUBE_OPERATOR?.trim();
+  const email = process.env.PUBLIC_YOUTUBE_CONTACT?.trim();
+  if (
+    process.env.DEPLOYMENT_MODE !== "self-hosted" ||
+    !name ||
+    name.length > 120 ||
+    /[<>\p{Cc}]/u.test(name) ||
+    !email ||
+    email.length > 254 ||
+    !/^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email)
+  )
+    return;
+  return { name, email };
+}

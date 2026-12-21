@@ -68,6 +68,8 @@ test("the public website is separate from the owner, API and MCP on the same ser
       "/.well-known/oauth-authorization-server",
       "/_next/image",
       "/website/private.txt",
+      "/privacy",
+      "/es/terms",
     ]) {
       const closed = await request.get(site + path, {
         headers: { "X-Forwarded-Host": new URL(root).host },
@@ -82,6 +84,55 @@ test("the public website is separate from the owner, API and MCP on the same ser
     expect(await session.json()).toEqual({ setup: true });
     expect(session.headers()["cache-control"]).toContain("no-store");
     expect((await request.get(root + "/")).headers()["x-robots-tag"]).toContain("noindex");
+  } finally {
+    await app.close();
+  }
+});
+
+test("the private YouTube operator can publish both policies without exposing the dashboard", async ({
+  page,
+  request,
+}) => {
+  const app = await standalone(false, true, { publicYouTubePolicies: true });
+  const site = app.env.PUBLIC_SITE_URL;
+  try {
+    const sitemap = await (await request.get(site + "/sitemap.xml")).text();
+    for (const prefix of ["", "/es"]) {
+      await page.goto(site + (prefix || "/"));
+      for (const path of ["/privacy", "/terms"]) {
+        const link = page.locator(`footer a[href="${prefix}${path}"]`);
+        await expect(link).toBeVisible();
+        const response = await page.goto(site + prefix + path);
+        expect(response?.status()).toBe(200);
+        expect(response?.headers()["set-cookie"]).toBeUndefined();
+        expect(response?.headers()["content-security-policy"]).toContain("script-src 'none'");
+        expect(sitemap).toContain(`<loc>${site}${prefix}${path}</loc>`);
+        await expect(page.locator("h1")).toHaveText(await link.innerText());
+        await expect(page.locator(".mast")).toContainText("Studio & Team");
+        await expect(page.locator('a[href="mailto:contact@example.invalid"]').first()).toBeVisible();
+        await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+          "href",
+          site + prefix + path,
+        );
+        await expect(page.locator(".language")).toHaveAttribute("href", (prefix ? "" : "/es") + path);
+        if (path === "/privacy") {
+          await page.locator('a[href="#deletion"]').click();
+          await expect(page.locator("#deletion h2")).toBeInViewport();
+          await expect(page.locator('a[href*="security.google.com/"]')).toBeVisible();
+        } else await expect(page.locator('a[href="https://www.youtube.com/t/terms"]')).toBeVisible();
+        for (const width of [320, 768, 1330]) {
+          await page.setViewportSize({ width, height: 820 });
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+            width,
+          );
+        }
+        expect((await request.head(site + prefix + path)).status()).toBe(200);
+        expect((await request.post(site + prefix + path)).status()).toBe(405);
+      }
+    }
+    expect(await page.context().cookies()).toEqual([]);
+    expect((await request.get(site + "/privacy/other")).status()).toBe(404);
+    expect((await request.get(site + "/api/session")).status()).toBe(404);
   } finally {
     await app.close();
   }

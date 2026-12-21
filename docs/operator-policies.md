@@ -19,3 +19,11 @@ The privacy policy should identify the operator, explain exactly what the instal
 Offer an accessible contact method. Verify who controls a deletion request, pause affected work and check native schedules before disconnecting. Remove remaining copies in other systems and arrange deletion or exclusion from backups. Record the request, systems checked, completion time and unresolved provider actions without keeping unnecessary personal data. See [analytics retention](analytics.md) and [backup procedures](operations.md). Test the Meta deletion callback on a designated test user before filing for review.
 
 This is deployment guidance. A source checkout does not establish that a specific installation satisfies the operator's legal or provider obligations.
+
+## Optional pages for a private YouTube installation
+
+This template describes a private, self-hosted dashboard on Railway in Europe. The operator must review [both translations](../apps/web/site/policy-copy.ts), their data flows, the public contact address, connected clients, retention, backups and deletion commitments before opting in. Do not enable this template for a service offered to customers. The managed deployment mode never serves it.
+
+Set `DEPLOYMENT_MODE=self-hosted` and [configure a separate public origin](railway.md#optional-public-website) on Web. Only set both `PUBLIC_YOUTUBE_OPERATOR` and `PUBLIC_YOUTUBE_CONTACT` when you intend to publish that name and email address. The pages are then available without authentication at `/privacy` and `/terms` on the public origin. Spanish translations use the `/es` prefix. All four pages appear in the sitemap and the site footer. No dashboard login details or OAuth credentials supply these values.
+
+Check the live pages first. For example, on a public origin of `https://example.org` the links would be `PRIVACY_URL=https://example.org/privacy`, `TERMS_URL=https://example.org/terms` and `DATA_DELETION_URL=https://example.org/privacy#deletion`. Register the same public links in Google Auth Platform. Update `POLICY_VERSION` when the identity, text or data practices change and keep the upload notices up to date. A self-hosted policy page does not authorize an account or enable deliveries.

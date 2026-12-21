@@ -1,3 +1,4 @@
+import { policyLinks } from "./policies";
 import { copy, type Locale } from "./copy";
 import { icon, channel, channels } from "./icons";
 
@@ -66,7 +67,7 @@ function assistants(locale: Locale) {
 }
 // The public site is built entirely from local translations and validated origins.
 // It never reads cookies, owner data or social credentials.
-export function renderHome(locale: Locale, site: string, app: string) {
+export function renderHome(locale: Locale, site: string, app: string, policies = false) {
   const t = copy[locale],
     es = locale === "es";
   const path = es ? "/es" : "/";
@@ -130,7 +131,7 @@ export function renderHome(locale: Locale, site: string, app: string) {
 </main>
 <footer><div class="container">
  ${logo}
- <nav><a href="${repo}">GitHub</a><a href="${repo}/blob/main/SECURITY.md">${t.security}</a><a href="${repo}/blob/main/LICENSE">${t.license}</a><a href="/licenses.txt">${t.notices}</a></nav>
+ <nav><a href="${repo}">GitHub</a><a href="${repo}/blob/main/SECURITY.md">${t.security}</a><a href="${repo}/blob/main/LICENSE">${t.license}</a><a href="/licenses.txt">${t.notices}</a>${policies ? policyLinks(locale) : ""}</nav>
 </div></footer>
 </body></html>`;
 }

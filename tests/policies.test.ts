@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { publicYouTubeOperator } from "../packages/core/public-site";
 import { publicLink, operatorPolicy } from "../packages/core/policies";
 
 test("operator links use HTTPS and policy decisions are versioned", (t) => {
@@ -32,4 +33,40 @@ test("operator links use HTTPS and policy decisions are versioned", (t) => {
   assert.notEqual(operatorPolicy().fingerprint, next.fingerprint);
   process.env.PRIVACY_URL = "";
   assert.equal(operatorPolicy().fingerprint, undefined);
+});
+
+test("public YouTube pages require explicit self-hosting and a safe public contact", (t) => {
+  const saved = { ...process.env };
+  t.after(() => {
+    process.env = saved;
+  });
+  Object.assign(process.env, {
+    DEPLOYMENT_MODE: "self-hosted",
+    PUBLIC_YOUTUBE_OPERATOR: "Example & Studio",
+    PUBLIC_YOUTUBE_CONTACT: "test+contact@example.invalid",
+  });
+  assert.deepEqual(publicYouTubeOperator(), {
+    name: "Example & Studio",
+    email: "test+contact@example.invalid",
+  });
+  for (const mode of ["cloud", "", "self-hostedd"]) {
+    process.env.DEPLOYMENT_MODE = mode;
+    assert.equal(publicYouTubeOperator(), undefined);
+  }
+  process.env.DEPLOYMENT_MODE = "self-hosted";
+  for (const name of ["", "\n", "<script>alert(1)</script>", "X".repeat(121)]) {
+    process.env.PUBLIC_YOUTUBE_OPERATOR = name;
+    assert.equal(publicYouTubeOperator(), undefined);
+  }
+  process.env.PUBLIC_YOUTUBE_OPERATOR = "Example";
+  for (const value of [
+    "",
+    "a@b",
+    "a@b.test?subject=private",
+    'x@y.test" onclick="bad',
+    "x@y.test\r\nBcc:spam@ab.test",
+  ]) {
+    process.env.PUBLIC_YOUTUBE_CONTACT = value;
+    assert.equal(publicYouTubeOperator(), undefined);
+  }
 });

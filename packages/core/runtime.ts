@@ -2,7 +2,7 @@ import { z } from "zod";
 import { network } from "../contracts/index";
 import { AppError, keys, liveNetworks, origin } from "./security";
 import { deploymentMode } from "./deployment";
-import { siteOrigins } from "./public-site";
+import { siteOrigins, publicYouTubeOperator } from "./public-site";
 import { publicLink } from "./policies";
 import { storageEndpoint } from "./storage-endpoint";
 
@@ -121,6 +121,13 @@ export function configurationIssues(service: Service = "all") {
   }
   if (service !== "worker") {
     optional("PUBLIC_SITE_URL", siteOrigins);
+    if (process.env.PUBLIC_YOUTUBE_OPERATOR || process.env.PUBLIC_YOUTUBE_CONTACT) {
+      requireValue("PUBLIC_SITE_URL");
+      if (!publicYouTubeOperator()) {
+        issues.add("PUBLIC_YOUTUBE_OPERATOR");
+        issues.add("PUBLIC_YOUTUBE_CONTACT");
+      }
+    }
     optional("BOOTSTRAP_HASH", (value) => /^[a-f0-9]{64}$/.test(value));
     check("MCP_CLIENTS", mcpClients);
     optional(

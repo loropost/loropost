@@ -11,7 +11,11 @@ export { secret };
 export async function standalone(
   withPolicies = false,
   withSite = false,
-  options: { mode?: "self-hosted" | "cloud"; localYouTube?: boolean } = {},
+  options: {
+    mode?: "self-hosted" | "cloud";
+    localYouTube?: boolean;
+    publicYouTubePolicies?: boolean;
+  } = {},
 ) {
   const test = await testDatabase();
   const { database, endpoint } = test;
@@ -35,8 +39,13 @@ export async function standalone(
         DISABLE_DELIVERIES: "true",
       }
     : { LIVE_PROVIDERS: "" };
+  const publicPolicies = {
+    PUBLIC_YOUTUBE_OPERATOR: options.publicYouTubePolicies ? "Studio & Team" : "",
+    PUBLIC_YOUTUBE_CONTACT: options.publicYouTubePolicies ? "contact@example.invalid" : "",
+  };
   const env = {
     ...test.env,
+    ...publicPolicies,
     ...policies,
     NODE_ENV: "production" as const,
     NEXT_TELEMETRY_DISABLED: "1",
@@ -67,6 +76,7 @@ export async function standalone(
     url.hostname = "db";
     url.port = "5432";
     const variables = {
+      ...publicPolicies,
       ...policies,
       DATABASE_URL: url.href,
       DEPLOYMENT_MODE: env.DEPLOYMENT_MODE,
