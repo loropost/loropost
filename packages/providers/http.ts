@@ -24,6 +24,7 @@ export class ProviderError extends Error {
   constructor(
     public kind: FailureKind,
     public delay = 60,
+    public oauthIssue?: "client" | "request" | "grant" | "scope",
   ) {
     super(kind);
   }
@@ -61,7 +62,7 @@ export function query(url: string, args: Record<string, string>) {
 export const form = (fields: Record<string, string>, token?: string): RequestInit => ({
   method: "POST",
   body: new URLSearchParams(fields),
-  headers: token ? bearer(token) : {},
+  headers: { "Content-Type": "application/x-www-form-urlencoded", ...(token && bearer(token)) },
 });
 export const payload = (data: unknown, token: string): RequestInit => ({
   method: "POST",
@@ -125,9 +126,21 @@ function failure(
 ) {
   const code = typeof error === "string" ? error : error?.code;
   const reason = typeof error === "object" ? error?.errors?.[0]?.reason : "";
+  // Never retain an upstream error description, URL, log ID or arbitrary response code.
+  if (code === "invalid_client" || code === "unauthorized_client")
+    return new ProviderError("provider_rejected", 60, "client");
+  if (
+    code === "invalid_request" ||
+    code === "invalid_redirect_uri" ||
+    code === "unsupported_grant_type"
+  )
+    return new ProviderError("provider_rejected", 60, "request");
+  if (code === "invalid_grant") return new ProviderError("reconnect", 60, "grant");
+  if (code === "invalid_scope" || code === "scope_permission_missed" || code === "scope_not_authorized")
+    return new ProviderError("permission_denied", 60, "scope");
   if (
     response.status === 401 ||
-    [190, 102, "access_token_invalid", "invalid_grant", "invalid_token"].includes(code ?? "")
+    [190, 102, "access_token_invalid", "invalid_token"].includes(code ?? "")
   )
     return new ProviderError("reconnect");
   if (
@@ -139,7 +152,7 @@ function failure(
     const seconds = Number(retry) || Math.ceil((Date.parse(retry || "") - Date.now()) / 1000);
     return new ProviderError("rate_limited", Math.max(30, Number.isFinite(seconds) ? seconds : 900));
   }
-  if (response.status === 403 || [10, 200, "scope_not_authorized"].includes(code ?? ""))
+  if (response.status === 403 || [10, 200].includes(Number(code)))
     return new ProviderError("permission_denied");
   if (response.status >= 500 || response.status === 408) return new ProviderError("network_error");
   return new ProviderError("provider_rejected");

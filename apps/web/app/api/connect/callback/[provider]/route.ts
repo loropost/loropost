@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { callback } from "@loro/providers/accounts";
+import { connectionIssue } from "@loro/providers/tiktok-login";
 import { origin } from "@loro/core/security";
 import { network } from "@loro/contracts/index";
 import { access } from "../../../../../server/http";
@@ -13,8 +14,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pro
       request.nextUrl.searchParams,
     );
     url.searchParams.set("pending", pending);
-  } catch {
-    url.searchParams.set("connectionError", "1");
+  } catch (error) {
+    url.searchParams.set("connectionError", connectionIssue(error));
   }
-  return NextResponse.redirect(url);
+  const response = NextResponse.redirect(url);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }

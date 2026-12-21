@@ -459,6 +459,58 @@ export const messages = {
     "Could not connect this account. Check your credentials and permissions.",
     "No se ha podido conectar esta cuenta. Revisa las credenciales y los permisos.",
   ],
+  connection_expired: [
+    "This connection request has expired or was already used. Start again from Connections.",
+    "Esta solicitud ha caducado o ya se ha usado. Empieza de nuevo desde Conexiones.",
+  ],
+  connection_tiktok_cancelled: [
+    "TikTok authorization was cancelled.",
+    "Se ha cancelado la autorización de TikTok.",
+  ],
+  connection_tiktok_client: [
+    "TikTok rejected the app credentials. Check that the key and secret belong to the same environment.",
+    "TikTok rechazó las credenciales de la aplicación. Comprueba que la clave y el secreto sean del mismo entorno.",
+  ],
+  connection_tiktok_grant: [
+    "TikTok rejected the authorization code. Start again and check the web redirect URI if this keeps happening.",
+    "TikTok rechazó el código de autorización. Vuelve a conectar y, si se repite, revisa la URL de retorno web.",
+  ],
+  connection_tiktok_request: [
+    "TikTok rejected the login request. Check the web redirect URI and the app settings.",
+    "TikTok rechazó la solicitud de acceso. Revisa la URL de retorno web y la configuración de la aplicación.",
+  ],
+  connection_tiktok_scope: [
+    "TikTok did not confirm the required permissions. Review the profile and video permissions before reconnecting.",
+    "TikTok no confirmó los permisos necesarios. Revisa los permisos de perfil y vídeo antes de volver a conectar.",
+  ],
+  connection_tiktok_exchange: [
+    "TikTok could not complete the authorization exchange. Check the app’s test users and try again.",
+    "TikTok no completó el intercambio de autorización. Revisa los usuarios de prueba y vuelve a conectar.",
+  ],
+  connection_tiktok_exchange_data: [
+    "TikTok returned an incomplete authorization response. Please reconnect.",
+    "La respuesta de autorización de TikTok llegó incompleta. Vuelve a conectar.",
+  ],
+  connection_tiktok_profile: [
+    "TikTok authorized access but the profile request failed. Check profile access and try again.",
+    "TikTok autorizó el acceso, pero falló la consulta del perfil. Revisa el permiso de perfil y vuelve a intentarlo.",
+  ],
+  connection_tiktok_profile_data: [
+    "TikTok authorized access but returned an incomplete profile. Check the display name and try again.",
+    "TikTok autorizó el acceso, pero devolvió un perfil incompleto. Revisa el nombre del perfil y vuelve a intentarlo.",
+  ],
+  connection_tiktok_identity: [
+    "We could not verify the identity of the TikTok account. No account was linked.",
+    "No se pudo verificar la identidad del perfil de TikTok. La cuenta sigue sin vincularse.",
+  ],
+  connection_tiktok_network: [
+    "TikTok is temporarily unreachable. Try again in a few minutes.",
+    "No se pudo contactar con TikTok. Vuelve a intentarlo en unos minutos.",
+  ],
+  connection_tiktok_limit: [
+    "TikTok has temporarily limited requests. Wait a few minutes before reconnecting.",
+    "TikTok ha limitado las solicitudes temporalmente. Espera unos minutos antes de volver a conectar.",
+  ],
   account_already_connected: [
     "This account is already connected to another brand.",
     "Esta cuenta ya está conectada a otra marca.",

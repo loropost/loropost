@@ -7,6 +7,7 @@ import {
 } from "oauth4webapi";
 import { network, type Network } from "../contracts/index";
 import { acceptedCurrentPolicy } from "../core/policies";
+import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
 import { pool, transaction, first, type Db } from "../db/index";
 import {
   type Actor,
@@ -32,7 +33,6 @@ import {
   identifier,
   request,
   tokenResponse,
-  tiktok,
   youtube,
   type Credentials,
   credentials,
@@ -294,30 +294,7 @@ export async function redeem(
       handle: snippet.customUrl?.startsWith("@") ? profileHandle(snippet.customUrl) : undefined,
     }));
   }
-  const response = await request(
-    tokenResponse,
-    tiktok("oauth/token"),
-    form({ ...fields, client_key: id }),
-  );
-  const auth = credentials(response, scopes);
-  ensure(auth.scopes.includes(scopes.at(-1)!), "permission_denied", 403);
-  const profile = await request(
-    z.object({
-      data: z.object({
-        user: z.object({ open_id: identifier, display_name: z.string(), avatar_url: photoField }),
-      }),
-    }),
-    query(tiktok("user/info"), { fields: "open_id,display_name,avatar_url" }),
-    { headers: bearer(auth.token) },
-  );
-  return [
-    {
-      id: profile.data.user.open_id,
-      name: profile.data.user.display_name,
-      photo: profile.data.user.avatar_url,
-      auth,
-    },
-  ];
+  return redeemTikTok({ ...fields, client_key: id }, scopes);
 }
 
 // Convert only eligible choices, outside any database transaction. A large Page
@@ -343,6 +320,8 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
     return loadFlow(db, actor, state, "provider", true);
   });
   ensure(pending.network === provider, "invalid_state", 400);
+  if (provider === "tiktok" && params.has("error"))
+    throw new TikTokLoginError(params.get("error") === "access_denied" ? "cancelled" : "request");
   const code = z.string().min(1).max(8192).parse(params.get("code"));
   const candidates = await prepareChoices(provider, await redeem(provider, code, pending.verifier!));
   ensure(candidates.length > 0, "no_accounts", 403);

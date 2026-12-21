@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Pause, Play, Plus, Unplug, RefreshCw, ArrowUpRight } from "lucide-react";
 import type { Network, Account } from "@loro/contracts/index";
+import { messages } from "./messages";
 import {
   useStudio,
   useAction,
@@ -75,8 +76,10 @@ export function Connections() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.has("connectionError")) {
-      setError(t("connectFailed"));
+      const key = "connection_" + params.get("connectionError");
+      setError(t(Object.hasOwn(messages, key) ? key : "connectFailed"));
       history.replaceState({}, "", "/#connections");
+      return;
     }
     const pending = params.get("pending");
     if (!pending) return;

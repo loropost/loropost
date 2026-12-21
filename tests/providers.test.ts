@@ -8,6 +8,7 @@ import { verifyEvent } from "../packages/providers/webhooks";
 import { collectNetwork } from "../packages/providers/metrics";
 import { parse, ProviderError, trustedUrl } from "../packages/providers/http";
 import { redeem } from "../packages/providers/accounts";
+import { connectionIssue } from "../packages/providers/tiktok-login";
 import { nonce } from "../packages/core/security";
 import type { Network, Checkpoint } from "../packages/providers/contract";
 import type { Delivery } from "../packages/providers/delivery";
@@ -206,6 +207,46 @@ test("TikTok keeps an inbox draft pending, preserves 64-bit IDs, honors creator 
   assert.equal((await publishTikTok(changed, token)).state, "action_required");
   assert.equal(calls.length, 0);
   process.env.TIKTOK_MODE = "inbox";
+});
+test("TikTok's web exchange checks identity, preserves the code and only returns known errors", async () => {
+  const code = "once+only/*=&%";
+  const grant = {
+    access_token: token,
+    refresh_token: nonce(),
+    open_id: "creator",
+    expires_in: 7200,
+    scope: "video.upload,user.info.stats,video.list,user.info.basic",
+  };
+  const user = { open_id: "creator", display_name: "Test channel" };
+  const calls = mock([grant, { data: { user }, error: { code: "ok" } }]);
+  const [candidate] = await redeem("tiktok", code, nonce());
+  assert.equal(candidate.id, "creator");
+  assert.equal(calls[0].url.href, "https://open.tiktokapis.com/v2/oauth/token/");
+  assert.equal(
+    new Headers(calls[0].options.headers).get("Content-Type"),
+    "application/x-www-form-urlencoded",
+  );
+  const body = new URLSearchParams(String(calls[0].options.body));
+  assert.equal(body.get("code"), code);
+  assert.equal(body.get("client_key"), "client");
+  assert.equal(body.get("redirect_uri"), process.env.APP_URL + "/api/connect/callback/tiktok");
+  assert.equal(body.has("client_id"), false);
+  assert.equal(new Headers(calls[1].options.headers).get("Authorization"), "Bearer " + token);
+  for (const [responses, issue] of [
+    [[{ error: "invalid_grant", error_description: secret }], "tiktok_grant"],
+    [[{ error: "invalid_client", error_description: secret }], "tiktok_client"],
+    [[{ error: secret }], "tiktok_exchange"],
+    [[{ ...grant, scope: "user.info.basic" }], "tiktok_scope"],
+    [[grant, { error: { code: "scope_not_authorized" } }], "tiktok_scope"],
+    [[grant, { data: { user: { ...user, open_id: "other" } } }], "tiktok_identity"],
+    [[grant, { data: { user: { ...user, open_id: "../other" } } }], "tiktok_identity"],
+    [[grant, { data: { user: {} } }], "tiktok_profile_data"],
+    [[grant, { error: { code: secret } }], "tiktok_profile"],
+  ] as [unknown[], string][]) {
+    mock(responses);
+    await assert.rejects(redeem("tiktok", code, nonce()), (error) => connectionIssue(error) === issue);
+  }
+  assert.equal(connectionIssue(new Error(secret)), "1");
 });
 test("untrusted hosts, invalid OAuth identities and indeterminate network responses fail closed", async () => {
   for (const url of [
