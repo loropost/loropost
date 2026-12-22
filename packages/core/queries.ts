@@ -46,10 +46,25 @@ export async function findPost(db: Db, actor: Actor, brandId: string, postId: st
   );
   return post;
 }
+// Diagnose each queued destination without changing its durable state. The same
+// expression powers the overview, calendar filter and post detail.
+const readinessJoins = `JOIN brands b ON b.id=t.brand_id JOIN workspaces w ON w.id=t.workspace_id`;
+const blockedReason = `CASE
+  WHEN t.state<>'queued' THEN NULL
+  WHEN w.paused THEN 'workspace_paused'
+  WHEN a.state='paused' THEN 'account_paused'
+  WHEN a.state='reconnect' THEN 'account_reconnect'
+  WHEN a.state='disconnected' THEN 'account_disconnected'
+  WHEN NOT EXISTS (
+    SELECT 1 FROM worker_heartbeats worker
+    WHERE worker.delivery_enabled AND worker.last_seen_at>now()-interval '45 seconds'
+      AND CASE WHEN b.simulated THEN worker.demo_enabled ELSE a.network=ANY(worker.live_networks) END
+  ) THEN 'worker_unavailable'
+END`;
 async function withTargets(db: Db, posts: StoredPost[], history = false, metrics = false) {
   if (!posts.length) return [];
   const targets = await db.query<Target & { postId: string; revision: number }>(
-    `SELECT t.id,t.post_id AS "postId",t.revision,t.account_id AS "accountId",a.network,a.name,t.state,t.attempt,
+    `SELECT t.id,t.post_id AS "postId",t.revision,t.account_id AS "accountId",a.network,a.name,t.state,t.attempt,${blockedReason} AS "blockedReason",
  t.error_code AS "errorCode",t.remote_id AS "remoteId",t.remote_url AS "remoteUrl",t.native_at AS "nativeAt",t.published_at AS "publishedAt"
  ${
    history
@@ -58,7 +73,7 @@ async function withTargets(db: Db, posts: StoredPost[], history = false, metrics
      : ""
  }
  ${metrics ? `,COALESCE((SELECT jsonb_agg(sample) FROM (SELECT DISTINCT ON (m.metric) m.metric,m.value::float8 AS value,m.unit,m.source,m.period::text,m.collected_at AS "collectedAt" FROM metric_samples m WHERE m.account_id=t.account_id AND m.remote_id=t.remote_id AND (m.source<>'youtube' OR m.collected_at>=now()-interval '29 days') ORDER BY m.metric,m.period DESC) sample),'[]') AS metrics` : ""}
- FROM post_targets t JOIN social_accounts a ON a.id=t.account_id
+ FROM post_targets t JOIN social_accounts a ON a.id=t.account_id ${readinessJoins}
  JOIN unnest($1::uuid[],$2::integer[]) selected(id,revision) ON selected.id=t.post_id AND selected.revision=t.revision
  ORDER BY a.created_at,a.id`,
     [posts.map((p) => p.id), posts.map((p) => p.revision)],
@@ -81,7 +96,8 @@ export async function postDetail(db: Db, actor: Actor, brandId: string, postId: 
 }
 export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar">) {
   if (input.accountId) checkAccounts(actor, [input.accountId]);
-  const { brandId, limit, offset, from, to, accountId, network, state, order } = input;
+  const { brandId, limit, offset, from, to, accountId, network, state, order, search } = input;
+  if (from && to) ensure(Date.parse(from) < Date.parse(to), "invalid_range", 422);
   const values: unknown[] = [actor.workspaceId, brandId, actor.accountIds];
   const add = (value: unknown) => {
     values.push(value);
@@ -90,11 +106,22 @@ export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar"
   let where = "";
   if (from) where += " AND p.scheduled_at>=" + add(from);
   if (to) where += " AND p.scheduled_at<" + add(to);
-  if (network || accountId || state) {
+  if (network || accountId || state || search) {
     let filter = "";
     if (accountId) filter += " AND t.account_id=" + add(accountId);
     if (network) filter += " AND a.network=" + add(network);
+    if (search) {
+      // Literal substrings, even for %, underscores and backslashes. Match a
+      // channel or override only on the destination selected by the other filters.
+      const term = "lower(" + add(search) + "::text)";
+      filter += ` AND (strpos(lower(r.content->>'title'),${term})>0
+        OR strpos(lower(r.content->>'text'),${term})>0 OR strpos(lower(a.name),${term})>0
+        OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.content->'targets') v
+          WHERE v->>'accountId'=a.id::text AND
+          (strpos(lower(v->>'text'),${term})>0 OR strpos(lower(v->>'title'),${term})>0)))`;
+    }
     if (state === "issues") filter += " AND t.state IN ('failed','action_required','uncertain')";
+    else if (state === "blocked") filter += ` AND ${blockedReason} IS NOT NULL`;
     else if (state === "scheduled") filter += " AND t.state IN ('queued','sending','processing')";
     else if (state === "delivered")
       filter +=
@@ -102,7 +129,8 @@ export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar"
     else if (state === "partial")
       filter += ` AND EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state='published') AND EXISTS(SELECT 1 FROM post_targets s WHERE s.post_id=p.id AND s.revision=p.revision AND s.state<>'published')`;
     else if (state) filter += " AND t.state=" + add(state);
-    where += ` AND EXISTS(SELECT 1 FROM post_targets t JOIN social_accounts a ON a.id=t.account_id WHERE t.post_id=p.id AND t.revision=p.revision ${filter})`;
+    const readiness = state === "blocked" ? readinessJoins : "";
+    where += ` AND EXISTS(SELECT 1 FROM post_targets t JOIN social_accounts a ON a.id=t.account_id ${readiness} WHERE t.post_id=p.id AND t.revision=p.revision ${filter})`;
   }
   const result = await db.query<StoredPost>(
     `SELECT ${columns} ${common} ${where} ORDER BY ${order === "recent" ? "p.updated_at DESC" : "p.scheduled_at ASC NULLS LAST"},p.id LIMIT ${add(limit + 1)} OFFSET ${add(offset)}`,
@@ -124,8 +152,11 @@ export async function overview(db: Db, actor: Actor, brandId: string) {
        bool_or(t.state='draft') AS draft,
        count(*) FILTER(WHERE t.state='published') AS published_count,
        count(*) FILTER(WHERE t.state IN ('queued','sending','processing')) AS scheduled_count,
+       count(${blockedReason}) AS blocked_count,
        min(t.run_at) FILTER(WHERE t.state='queued' AND t.run_at<=now()) AS oldest
       FROM posts p JOIN post_targets t ON p.id=t.post_id AND t.revision=p.revision
+      JOIN social_accounts a ON a.id=t.account_id
+      ${readinessJoins}
       WHERE p.workspace_id=$1 AND p.brand_id=$2
       GROUP BY p.id HAVING $3::uuid[] IS NULL OR bool_and(t.account_id=ANY($3))
     ) SELECT count(*) FILTER(WHERE delivered)::int AS published,
@@ -133,14 +164,18 @@ export async function overview(db: Db, actor: Actor, brandId: string) {
      count(*) FILTER(WHERE issues)::int AS issues,count(*) FILTER(WHERE draft)::int AS drafts,
      coalesce(sum(published_count),0)::int AS "publishedDeliveries",
      coalesce(sum(scheduled_count),0)::int AS "scheduledDeliveries",
+     coalesce(sum(blocked_count),0)::int AS "blockedDeliveries",
      coalesce(array_agg(DISTINCT scheduled_at) FILTER (WHERE scheduled AND scheduled_at BETWEEN now()-interval '1 day' AND now()+interval '8 days'),'{}') AS "upcomingDates",
      coalesce(extract(epoch from now()-min(oldest)),0)::int AS "queueAgeSeconds" FROM by_post`,
     [actor.workspaceId, brandId, actor.accountIds],
   );
   const status = await first(
     db,
-    `SELECT paused,EXISTS(SELECT 1 FROM worker_heartbeats WHERE last_seen_at>now()-interval '45 seconds') AS "workerOnline" FROM workspaces WHERE id=$1`,
-    [actor.workspaceId],
+    `SELECT w.paused, EXISTS(SELECT 1 FROM worker_heartbeats WHERE last_seen_at>now()-interval '45 seconds') AS "workerOnline",
+       EXISTS(SELECT 1 FROM worker_heartbeats WHERE last_seen_at>now()-interval '45 seconds'
+         AND delivery_enabled AND CASE WHEN b.simulated THEN demo_enabled ELSE cardinality(live_networks)>0 END) AS "deliveryEnabled"
+       FROM workspaces w JOIN brands b ON b.workspace_id=w.id WHERE w.id=$1 AND b.id=$2`,
+    [actor.workspaceId, brandId],
   );
   return { ...counts, ...status };
 }

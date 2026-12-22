@@ -121,12 +121,29 @@ export async function completeUpload(db: Db, actor: Actor, input: Input<"complet
   return { mediaId: input.mediaId, status: "verifying" };
 }
 export async function listMedia(db: Db, actor: Actor, input: Input<"list_media">) {
+  const ordering = {
+    newest: "created_at DESC",
+    oldest: "created_at ASC",
+    largest: "size_bytes DESC,created_at DESC",
+  };
   const items = (
     await db.query(
       `SELECT id,name,size_bytes::float8 AS size,mime,status,error_code AS "errorCode",duration_ms AS "durationMs",width,height,created_at AS "createdAt"
  FROM media_assets WHERE workspace_id=$1 AND brand_id=$2 AND ($3::uuid IS NULL OR id=$3) AND status NOT IN ('deleting','deleted')
- ORDER BY created_at DESC,id LIMIT $4 OFFSET $5`,
-      [actor.workspaceId, input.brandId, input.mediaId, input.limit + 1, input.offset],
+ AND ($6::text IS NULL OR strpos(lower(name),lower($6))>0)
+ AND ($7::text IS NULL OR split_part(mime,'/',1)=$7)
+ AND ($8::text IS NULL OR status=$8)
+ ORDER BY ${ordering[input.order]},id LIMIT $4 OFFSET $5`,
+      [
+        actor.workspaceId,
+        input.brandId,
+        input.mediaId,
+        input.limit + 1,
+        input.offset,
+        input.search,
+        input.format,
+        input.status,
+      ],
     )
   ).rows;
   return { items: items.slice(0, input.limit), hasMore: items.length > input.limit };

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { digest, ensure, nonce, origin } from "@loro/core/security";
+import { revokeMachineGrant } from "@loro/core/grants";
 import { transaction, first, type Db } from "@loro/db/index";
 import { assistants, assistantFor, type Assistant } from "../assistants";
 import { readBody } from "./http";
@@ -78,9 +79,15 @@ export async function rotateRefresh(params: URLSearchParams) {
   );
   const fingerprint = digest(token);
   const result = await transaction(async (db) => {
-    const row = await first<{ id: string; scopes: string[]; consumed: boolean }>(
+    const row = await first<{
+      id: string;
+      workspaceId: string;
+      userId: string;
+      scopes: string[];
+      consumed: boolean;
+    }>(
       db,
-      `SELECT g.id,g.scopes,t.consumed FROM mcp_refresh_tokens t
+      `SELECT g.id,g.workspace_id AS "workspaceId",g.user_id AS "userId",g.scopes,t.consumed FROM mcp_refresh_tokens t
       JOIN access_grants g ON g.id=t.grant_id JOIN memberships m USING(user_id,workspace_id)
       WHERE t.fingerprint=$1 AND g.mcp_client=$2 AND g.kind='oauth' AND g.audience='mcp'
       AND g.revoked_at IS NULL AND m.role='owner' AND g.refresh_until>clock_timestamp()
@@ -89,10 +96,13 @@ export async function rotateRefresh(params: URLSearchParams) {
     );
     ensure(row, "invalid_grant", 400);
     if (row.consumed) {
-      // Commit expiry before reporting a replay. Revoke this token family only.
-      await db.query("UPDATE access_grants SET expires_at=now(),refresh_until=now() WHERE id=$1", [
-        row.id,
-      ]);
+      // Commit the revocation and its audit event before returning invalid_grant.
+      await revokeMachineGrant(db, row, row.id);
+      await db.query(
+        `INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome)
+         VALUES ($1,$2,'mcp_refresh_reuse',$2,'revoked')`,
+        [row.workspaceId, row.id],
+      );
       return null;
     }
     const requested = params

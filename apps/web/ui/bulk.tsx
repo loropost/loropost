@@ -3,7 +3,7 @@ import { useState } from "react";
 import { CalendarRange, FileUp } from "lucide-react";
 import type { Content, Input } from "@loro/contracts/index";
 import { useStudio, api, requestId, useAction, useQuery, Modal, Spinner, NetworkIcon } from "./common";
-import { type Timing, TimePicker, initialTime, instant } from "./composer";
+import { type Timing, TimePicker, initialTime, instant, storedTiming } from "./composer";
 import type { ListResponse } from "./home";
 import { CsvImport } from "./import";
 import { UploadNotice } from "./policy";
@@ -35,7 +35,7 @@ export function Bulk() {
 }
 const limit = 50;
 function BatchForm({ close }: { close: () => void }) {
-  const { brand, t, refresh, notify } = useStudio();
+  const { brand, t, language, refresh, notify } = useStudio();
   const [selection, setSelection] = useState<Selection>({}),
     [preview, setPreview] = useState<{
       result: Result;
@@ -58,6 +58,9 @@ function BatchForm({ close }: { close: () => void }) {
   );
   const { run, busy } = useAction();
   const [issue, setIssue] = useState("");
+  const [spacing, setSpacing] = useState(60);
+  const [acceptOverlap, setAcceptOverlap] = useState(false);
+  const conflicts = preview?.result.rows.some((row) => row.conflict) ?? false;
   const entries = Object.entries(selection);
   function choose(id: string, value?: Selection[string]) {
     const next = { ...selection };
@@ -67,12 +70,37 @@ function BatchForm({ close }: { close: () => void }) {
     setPreview(undefined);
     setIssue("");
   }
+  function distribute() {
+    try {
+      const start = Date.parse(instant(entries[0][1].timing));
+      const next = Object.fromEntries(
+        entries.map(([id, item], index) => {
+          const at = new Date(start + index * spacing * 60000).toISOString();
+          return [id, { ...item, timing: storedTiming(at, item.timing.zone) }];
+        }),
+      );
+      setSelection(next);
+      setPreview(undefined);
+      setIssue("");
+    } catch (error) {
+      setIssue(t(error instanceof RangeError ? "invalid_time" : (error as Error).message));
+    }
+  }
   function submit() {
     void run(async () => {
       try {
         setIssue("");
         if (preview?.result.valid) {
-          await api("bulk_schedule", { brandId: brand.id, rows: preview.rows, requestId: preview.key });
+          if (conflicts && !acceptOverlap) return;
+          await api("bulk_schedule", {
+            brandId: brand.id,
+            rows: preview.rows,
+            requestId: preview.key,
+            avoidConflicts: true,
+            acceptedConflictIds: preview.result.rows
+              .filter((row) => row.conflict)
+              .map((row) => preview.rows[row.index].postId),
+          });
           notify(t("postScheduled"));
           refresh();
           close();
@@ -85,8 +113,10 @@ function BatchForm({ close }: { close: () => void }) {
           timezone: timing.zone,
         }));
         const result = await api<Result>("preview_bulk", { brandId: brand.id, rows });
+        setAcceptOverlap(false);
         setPreview({ rows, result, key: requestId() });
       } catch (error) {
+        if ((error as Error).message === "slot_conflict") setPreview(undefined);
         setIssue(t((error as Error).message));
       }
     });
@@ -167,6 +197,38 @@ function BatchForm({ close }: { close: () => void }) {
                   {t("next")}
                 </button>
               )}
+            </div>
+          </div>
+        )}
+        {!preview && entries.length > 1 && (
+          <div className="batch-spacing">
+            <div className="grow">
+              <b>{t("spaceDrafts")}</b>
+              <small>
+                {t("startWith")} · {entries[0][1].timing.value.replace("T", " ")} ·{" "}
+                {entries[0][1].timing.zone}
+              </small>
+            </div>
+            <div className="row wrap">
+              <select
+                aria-label={t("interval")}
+                disabled={busy}
+                value={spacing}
+                onChange={(event) => setSpacing(Number(event.target.value))}
+              >
+                {[15, 30, 60, 120, 180, 360, 720, 1440].map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {new Intl.NumberFormat(language, {
+                      style: "unit",
+                      unit: minutes >= 60 ? "hour" : "minute",
+                      unitDisplay: "long",
+                    }).format(minutes >= 60 ? minutes / 60 : minutes)}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="secondary" disabled={busy} onClick={distribute}>
+                {t("applyInterval")}
+              </button>
             </div>
           </div>
         )}
@@ -257,6 +319,17 @@ function BatchForm({ close }: { close: () => void }) {
             {issue}
           </p>
         )}
+        {preview?.result.valid && conflicts && (
+          <label className="notice check">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={acceptOverlap}
+              onChange={(event) => setAcceptOverlap(event.target.checked)}
+            />
+            {t("allowOverlap")}
+          </label>
+        )}
         {preview && <UploadNotice contents={entries.map(([, item]) => item.content)} />}
         <div className="actions batch-actions">
           <button
@@ -275,7 +348,12 @@ function BatchForm({ close }: { close: () => void }) {
           </button>
           <button
             className="primary"
-            disabled={busy || !entries.length || preview?.result.valid === false}
+            disabled={
+              busy ||
+              !entries.length ||
+              preview?.result.valid === false ||
+              (conflicts && !acceptOverlap)
+            }
             onClick={submit}
           >
             {busy ? <Spinner /> : t(preview?.result.valid ? "confirm" : "review")} ({entries.length})

@@ -125,6 +125,8 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     await popup.getByRole("checkbox").nth(1).check();
     await popup.getByRole("button", { name: /Review/ }).click();
     await expect(popup.getByText(/already a post/)).toBeVisible();
+    await expect(popup.getByRole("button", { name: /Confirm/ })).toBeDisabled();
+    await popup.getByRole("checkbox", { name: /Allow the posts/ }).check();
     await capture("batch");
     await popup.getByRole("button", { name: /Confirm/ }).click();
     await expect(popup).toHaveCount(0);

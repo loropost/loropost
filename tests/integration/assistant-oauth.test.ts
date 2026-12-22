@@ -1,6 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { drain } from "../../apps/worker/queue";
 import { fixture } from "./fixture";
 import { closeDb, pool } from "../../packages/db/index";
 import { authenticate, nonce, origin } from "../../packages/core/security";
@@ -154,11 +155,57 @@ for (const client of assistantIds) {
       assert(fresh.refresh_token && fresh.refresh_token !== issued.refresh_token);
       assert.equal((await authenticate(fresh.access_token, "mcp")).grantId, principal.grantId);
       await assert.rejects(authenticate(issued.access_token, "mcp"), /unauthorized/);
+      await assert.rejects(execute(principal, "list_brands", {}), /unauthorized/);
       await assert.rejects(refresh(issued.refresh_token), /invalid_grant/);
       await assert.rejects(authenticate(fresh.access_token, "mcp"), /unauthorized/);
       await assert.rejects(refresh(fresh.refresh_token), /invalid_grant/);
       assert.deepEqual((await list()).connected, []);
+      // Rotation preserves a schedule but a reused refresh token revokes only its own grant.
+      input.permissions = ["read", "schedule"];
+      const scheduling = await exchange(await consent());
+      const scheduler = await authenticate(scheduling.access_token, "mcp");
+      const accountId = await f.addAccount();
+      const draft = await execute(actor, "create_draft", {
+        brandId,
+        requestId: randomUUID(),
+        content: { text: "Review authorization", targets: [{ accountId }] },
+      });
+      const scheduled = {
+        brandId,
+        postId: draft.postId,
+        revision: 1,
+        requestId: randomUUID(),
+        timezone: "UTC",
+        at: new Date(Date.now() + 60000).toISOString(),
+      };
+      await execute(scheduler, "schedule_post", scheduled);
       const next = await exchange(await consent());
+      const current = await refresh(scheduling.refresh_token!);
+      await assert.rejects(execute(scheduler, "schedule_post", scheduled), /unauthorized/);
+      const rotated = await authenticate(current.access_token, "mcp");
+      assert.equal((await execute(rotated, "schedule_post", scheduled)).postId, draft.postId);
+      assert.equal(
+        (await list()).items.find((g: { id: string }) => g.id === scheduler.grantId).pending,
+        1,
+      );
+      await assert.rejects(refresh(scheduling.refresh_token!), /invalid_grant/);
+      await assert.rejects(authenticate(current.access_token, "mcp"), /unauthorized/);
+      assert.equal(
+        await drain(1, { workspaceId: f.workspaceId, now: new Date(Date.now() + 65000) }),
+        0,
+      );
+      const cancelled = await execute(actor, "get_post", { brandId, postId: draft.postId });
+      assert.equal(cancelled.status, "cancelled");
+      assert.equal(cancelled.targets[0].errorCode, "approval_revoked");
+      const events = await execute(actor, "get_audit", { kind: "oauth", outcome: "error" });
+      assert(
+        events.items.some(
+          (event: { action: string; subjectId: string }) =>
+            event.action === "mcp_refresh_reuse" && event.subjectId === scheduler.grantId,
+        ),
+      );
+      assert(!JSON.stringify(events).includes(current.access_token));
+      assert(!JSON.stringify(events).includes(scheduling.refresh_token!));
       const grantId = (await authenticate(next.access_token, "mcp")).grantId;
       await execute(actor, "revoke_access", { grantId, requestId: randomUUID() });
       await assert.rejects(refresh(next.refresh_token!), /invalid_grant/);

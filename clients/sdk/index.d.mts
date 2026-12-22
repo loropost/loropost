@@ -66,6 +66,13 @@ export type Target = {
   name: string;
   state: string;
   attempt: number;
+  blockedReason?:
+    | "workspace_paused"
+    | "account_paused"
+    | "account_reconnect"
+    | "account_disconnected"
+    | "worker_unavailable"
+    | null;
   errorCode: string | null;
   remoteId: string | null;
   remoteUrl: string | null;
@@ -108,6 +115,7 @@ type Revision = Piece & { revision: number };
 type Upload = Selected & Key & { name: string; mime: MediaType; size: number };
 type Destinations = { items: Account[] };
 type Schedule = { postId: string; revision: number; at: string; timezone: string };
+type Slot = { avoidConflicts?: boolean };
 type Batch = Selected & { rows: Schedule[] };
 type Report = Selected & {
   accountId: string;
@@ -135,6 +143,7 @@ type Reservation = {
 type Paged<T> = { items: T[]; hasMore: boolean };
 type Calendar = Selected &
   Page & {
+    search?: string;
     from?: string;
     to?: string;
     accountId?: string;
@@ -152,7 +161,8 @@ type Calendar = Selected &
       | "uncertain"
       | "cancelled"
       | "partial"
-      | "issues";
+      | "issues"
+      | "blocked";
     order?: "recent" | "time";
   };
 type Overview = {
@@ -166,6 +176,8 @@ type Overview = {
   queueAgeSeconds: number;
   paused: boolean;
   workerOnline: boolean;
+  deliveryEnabled: boolean;
+  blockedDeliveries: number;
 };
 export type AccessState = "granted" | "missing" | "unverified" | "simulated" | "unavailable";
 type Capability = {
@@ -187,7 +199,14 @@ export type Requests = {
   get_capabilities: Selected & { accountId?: string };
   get_calendar: Calendar;
   get_overview: Selected;
-  list_media: Selected & Page & { mediaId?: string };
+  list_media: Selected &
+    Page & {
+      mediaId?: string;
+      search?: string;
+      format?: "image" | "video";
+      status?: "ready" | "uploading" | "verifying" | "invalid";
+      order?: "newest" | "oldest" | "largest";
+    };
   create_upload: Upload;
   complete_upload: Selected & Key & { mediaId: string };
   create_draft: Selected & Key & { content: Content };
@@ -195,11 +214,11 @@ export type Requests = {
   duplicate_post: Piece & Key;
   validate_post: Revision;
   preview_post: Revision;
-  schedule_post: Selected & Key & Schedule;
-  reschedule_post: Selected & Key & Schedule;
+  schedule_post: Selected & Key & Schedule & Slot;
+  reschedule_post: Selected & Key & Schedule & Slot;
   publish_now: Revision & Key;
   preview_bulk: Batch;
-  bulk_schedule: Batch & Key;
+  bulk_schedule: Batch & Key & Slot & { acceptedConflictIds?: string[] };
   cancel_schedule: Revision & Key;
   get_post: Piece;
   get_post_results: Piece;

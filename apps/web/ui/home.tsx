@@ -32,32 +32,47 @@ export function PostList({ posts, compact = false }: { posts: Post[]; compact?: 
   const { inspect, t, language, brand } = useStudio();
   return (
     <div className="post-list">
-      {posts.map((post) => (
-        <button className="post-row" key={post.id} onClick={() => inspect(post.id)}>
-          <MediaThumb id={post.content.mediaIds[0] ?? post.content.targets[0]?.mediaIds?.[0]} />
-          <span className="post-main">
-            <b className="truncate">{post.content.title || post.content.text || t("posts")}</b>
-            <small>
-              {post.scheduledAt ? (
-                <>
-                  <Clock3 size={13} />
-                  {dateLabel(post.scheduledAt, language, brand.timezone)}
-                </>
-              ) : (
-                t("draft")
+      {posts.map((post) => {
+        const blocked = post.targets.filter((target) => target.blockedReason);
+        const reason = blocked[0]?.blockedReason;
+        return (
+          <button className="post-row" key={post.id} onClick={() => inspect(post.id)}>
+            <MediaThumb id={post.content.mediaIds[0] ?? post.content.targets[0]?.mediaIds?.[0]} />
+            <span className="post-main">
+              <b className="truncate">{post.content.title || post.content.text || t("posts")}</b>
+              <small>
+                {post.scheduledAt ? (
+                  <>
+                    <Clock3 size={13} />
+                    {dateLabel(post.scheduledAt, language, brand.timezone)}
+                  </>
+                ) : (
+                  t("draft")
+                )}
+              </small>
+              {reason && (
+                <small className="warning blocked-target">
+                  <TriangleAlert size={12} aria-hidden />
+                  <span className="truncate">
+                    {t(reason)} · {blocked[0].name}
+                  </span>
+                  {blocked.length > 1 && <span>+{blocked.length - 1}</span>}
+                </small>
               )}
-            </small>
-          </span>
-          <span className="social-stack">
-            {post.targets.slice(0, 4).map((target) => (
-              <NetworkIcon key={target.id} network={target.network} size={24} />
-            ))}
-            {post.targets.length > 4 && <small>+{post.targets.length - 4}</small>}
-          </span>
-          {!compact && <State value={post.state} />}
-          <ChevronRight className="chevron" size={16} />
-        </button>
-      ))}
+            </span>
+            <span className="social-stack">
+              {post.targets.slice(0, 4).map((target) => (
+                <NetworkIcon key={target.id} network={target.network} size={24} />
+              ))}
+              {post.targets.length > 4 && <small>+{post.targets.length - 4}</small>}
+            </span>
+            {!compact && (
+              <State value={reason && post.state === "queued" ? "blockedStatus" : post.state} />
+            )}
+            <ChevronRight className="chevron" size={16} />
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -100,6 +115,12 @@ export function Home() {
     tab !== "upcoming",
   );
   const query = tab === "upcoming" ? upcoming : recent;
+  const calendarView = {
+    upcoming: "scheduled",
+    recent: "delivered",
+    drafts: "draft",
+    issues: "issues",
+  }[tab];
   const metrics = [
     { key: "scheduled", value: overview.scheduled, icon: CalendarCheck2, tab: "upcoming" },
     { key: "delivered", value: overview.published, icon: CheckCheck, tab: "recent" },
@@ -142,10 +163,10 @@ export function Home() {
         <section className="card schedule">
           <header className="section-head">
             <h2>{t(tab === "recent" ? "delivered" : tab)}</h2>
-            <button className="text-btn" onClick={() => navigate("calendar")}>
+            <a className="text-btn" href={"#calendar/" + calendarView}>
               {t("viewCalendar")}
               <ChevronRight size={15} />
-            </button>
+            </a>
           </header>
           {tab === "upcoming" && (
             <div className="day-strip">

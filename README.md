@@ -35,6 +35,12 @@ On a self-hosted installation, sign in as the owner and open **Connections → S
 
 The dashboard starts in light mode. Use the moon or sun next to the language selector to switch themes. The sign-in page and workspace share this browser preference.
 
+## Plan and monitor posts
+
+Search the **Calendar** by title, caption, channel or account-specific text. Open **Blocked deliveries** to see which accounts need attention and inspect each destination. In **Schedule in bulk**, select drafts, choose the first time and apply a [posting interval](docs/import.md). Review any overlaps before confirming. The **Media library** and attachment picker support filename search, format and status filters, and sorting by date or size.
+
+Use **Settings → Sessions** to sign out other browsers while keeping your current session open. Filter **Access history** by access type and result to investigate failed sign-ins. Manage API and MCP keys separately.
+
 ## Operator guides
 
 | Task | Guide |

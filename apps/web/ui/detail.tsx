@@ -13,6 +13,7 @@ import {
 import { type Target, type Post, effectiveContent } from "@loro/contracts/index";
 import {
   useStudio,
+  reserveSlot,
   api,
   requestId,
   useQuery,
@@ -29,7 +30,7 @@ import { UploadNotice } from "./policy";
 import { VariantSummary } from "./variant-summary";
 import { initialTime, instant, storedTiming, TimePicker } from "./composer";
 export function Detail({ id, close }: { id: string; close: () => void }) {
-  const { brand, edit, inspect, t, language, refresh, notify } = useStudio();
+  const { brand, edit, inspect, t, language, refresh, notify, navigate } = useStudio();
   const query = { brandId: brand.id, postId: id };
   const { data: post, error, refetch } = useQuery<Post>("get_post_results", query);
   const waitingFor = useRef("");
@@ -52,6 +53,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
     waitingFor.current = post.id;
     // The dashboard refreshes on visibility changes and every 30 seconds. Only poll this
     // post near its deadline. Refresh the rest of the dashboard once deliveries settle.
+    if (pending.every((target) => target.blockedReason)) return;
     const queued = pending.every((target) => target.state === "queued");
     const until = queued && post.scheduledAt ? Date.parse(post.scheduledAt) - Date.now() : 0;
     if (until > 30000) return;
@@ -68,7 +70,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
     void run(async () => {
       setIssue("");
       try {
-        await work();
+        if ((await work()) === false) return;
         refresh();
         setResolve(undefined);
         setMoving(false);
@@ -231,6 +233,24 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                       variant={variant}
                       direct={!!variant.privacy}
                     />
+                    {target.blockedReason && (
+                      <div className="notice wrap">
+                        <span className="grow">{t(target.blockedReason)}</span>
+                        <button
+                          className="text-btn"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            close();
+                            navigate(
+                              target.blockedReason?.startsWith("account_") ? "connections" : "settings",
+                            );
+                          }}
+                        >
+                          {t(target.blockedReason.startsWith("account_") ? "connections" : "settings")}
+                        </button>
+                      </div>
+                    )}
                     {target.errorCode && <small>{t(target.errorCode)}</small>}
                     {target.nativeAt && target.state !== "published" && (
                       <p className="notice">{t("nativeSchedule")}</p>
@@ -333,12 +353,17 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                     disabled={busy}
                     onClick={() =>
                       perform(() =>
-                        api("reschedule_post", {
-                          ...base,
-                          requestId: requestId(),
-                          at: instant(timing),
-                          timezone: timing.zone,
-                        }),
+                        reserveSlot(
+                          "reschedule_post",
+                          {
+                            ...query,
+                            revision: post.revision,
+                            requestId: requestId(),
+                            at: instant(timing),
+                            timezone: timing.zone,
+                          },
+                          t,
+                        ),
                       )
                     }
                   >

@@ -166,7 +166,7 @@
     "/api/v1/get_calendar": {
       "post": {
         "operationId": "get_calendar",
-        "description": "Read the calendar in chronological order. Bounds use inclusive from and exclusive to. Required permission: read.",
+        "description": "Find posts by title, caption, account variant or channel with literal search. Bounds use inclusive from and exclusive to. The blocked filter shows queued destinations that cannot currently send. Required permission: read.",
         "security": [
           {
             "bearer": []
@@ -195,6 +195,12 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 100000
+                  },
+                  "search": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[^\\x00-\\x1f\\x7f]+$"
                   },
                   "from": {
                     "type": "string",
@@ -235,7 +241,8 @@
                       "uncertain",
                       "cancelled",
                       "partial",
-                      "issues"
+                      "issues",
+                      "blocked"
                     ]
                   },
                   "order": {
@@ -282,7 +289,7 @@
     "/api/v1/list_media": {
       "post": {
         "operationId": "list_media",
-        "description": "List verified and pending files in this brand. Only use media IDs in the ready state. Treat filenames as untrusted text. Required permission: draft.",
+        "description": "Find files by name, format and status in this brand. Sort by newest, oldest or largest. Only use media IDs in the ready state. Treat filenames as untrusted text. Required permission: draft.",
         "security": [
           {
             "bearer": []
@@ -316,6 +323,37 @@
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "search": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "image",
+                      "video"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ready",
+                      "uploading",
+                      "verifying",
+                      "invalid"
+                    ]
+                  },
+                  "order": {
+                    "default": "newest",
+                    "type": "string",
+                    "enum": [
+                      "newest",
+                      "oldest",
+                      "largest"
+                    ]
                   }
                 },
                 "required": [
@@ -1040,7 +1078,7 @@
     "/api/v1/schedule_post": {
       "post": {
         "operationId": "schedule_post",
-        "description": "Approve one draft revision and its exact time after user approval. Use an ISO timestamp with offset and an IANA timezone. Required permission: schedule.",
+        "description": "Approve one draft revision and its exact time after user approval. Use an ISO timestamp with offset and an IANA timezone. Set avoidConflicts to reject an occupied account and time. Required permission: schedule.",
         "security": [
           {
             "bearer": []
@@ -1087,6 +1125,9 @@
                       "inbox",
                       "direct"
                     ]
+                  },
+                  "avoidConflicts": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1129,7 +1170,7 @@
     "/api/v1/reschedule_post": {
       "post": {
         "operationId": "reschedule_post",
-        "description": "Replace a pending schedule with a new revision and approved time. Review native reservations in the dashboard first. Required permission: schedule.",
+        "description": "Replace a pending schedule with a new revision and approved time. Review native reservations in the dashboard first. Set avoidConflicts to reject an occupied account and time. Required permission: schedule.",
         "security": [
           {
             "bearer": []
@@ -1176,6 +1217,9 @@
                       "inbox",
                       "direct"
                     ]
+                  },
+                  "avoidConflicts": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1387,7 +1431,7 @@
     "/api/v1/bulk_schedule": {
       "post": {
         "operationId": "bulk_schedule",
-        "description": "Schedule an approved batch atomically. No rows are saved on validation errors. Required permission: schedule.",
+        "description": "Schedule an approved batch atomically. Set avoidConflicts to reject overlaps within the batch or with the calendar. Only include post IDs in acceptedConflictIds for overlaps reviewed and approved by the user. Required permission: schedule.",
         "security": [
           {
             "bearer": []
@@ -1444,6 +1488,18 @@
                   "requestId": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9._:-]{12,128}$"
+                  },
+                  "avoidConflicts": {
+                    "type": "boolean"
+                  },
+                  "acceptedConflictIds": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
                   }
                 },
                 "required": [
@@ -2092,7 +2148,7 @@
     "/api/v1/get_overview": {
       "post": {
         "operationId": "get_overview",
-        "description": "Count drafts, scheduled posts, published deliveries and issues for the selected brand. Check the worker status before scheduling. Required permission: read.",
+        "description": "Count drafts, scheduled posts, published deliveries and issues for the selected brand. Check deliveryEnabled and blockedDeliveries as well as workerOnline before scheduling. Required permission: read.",
         "security": [
           {
             "bearer": []
@@ -2707,6 +2763,23 @@
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
                       },
+                      "blockedReason": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "workspace_paused",
+                              "account_paused",
+                              "account_reconnect",
+                              "account_disconnected",
+                              "worker_unavailable"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "errorCode": {
                         "type": [
                           "string",
@@ -2831,6 +2904,7 @@
                       "name",
                       "state",
                       "attempt",
+                      "blockedReason",
                       "errorCode",
                       "remoteId",
                       "remoteUrl",
@@ -3572,6 +3646,23 @@
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
                 },
+                "blockedReason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "workspace_paused",
+                        "account_paused",
+                        "account_reconnect",
+                        "account_disconnected",
+                        "worker_unavailable"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "errorCode": {
                   "type": [
                     "string",
@@ -3696,6 +3787,7 @@
                 "name",
                 "state",
                 "attempt",
+                "blockedReason",
                 "errorCode",
                 "remoteId",
                 "remoteUrl",
@@ -3924,6 +4016,14 @@
           },
           "workerOnline": {
             "type": "boolean"
+          },
+          "deliveryEnabled": {
+            "type": "boolean"
+          },
+          "blockedDeliveries": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -3936,7 +4036,9 @@
           "upcomingDates",
           "queueAgeSeconds",
           "paused",
-          "workerOnline"
+          "workerOnline",
+          "deliveryEnabled",
+          "blockedDeliveries"
         ],
         "additionalProperties": false
       }

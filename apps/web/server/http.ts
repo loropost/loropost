@@ -11,7 +11,8 @@ export function failure(error: unknown) {
     { error: result.code, fields: result.fields, nextAction: recoveryAction(result.code) },
     result.status,
   );
-  if (result.status === 429) response.headers.set("Retry-After", "60");
+  if (result.status === 429)
+    response.headers.set("Retry-After", String(result.retryAfterSeconds ?? 60));
   return response;
 }
 export function checkOrigin(request: Request, strict = false) {
@@ -51,7 +52,7 @@ export async function json(request: Request, max?: number) {
 }
 export async function access(request: NextRequest, channel: "web" | "mcp" | "api" = "api") {
   const bearer = request.headers.get("authorization");
-  const session = !bearer && channel !== "mcp";
+  const session = bearer === null && channel !== "mcp";
   checkOrigin(request, session && request.method !== "GET");
   ensure(channel !== "web" || session, "unauthorized", 401);
   const token = session

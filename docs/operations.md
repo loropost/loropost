@@ -23,6 +23,12 @@ The network panels are scoped to the current brand. They show current confirmed 
 
 Set `STORAGE_USD_PER_GB_MONTH` for an optional estimate of the monthly cost of holding the current verified originals, priced per decimal GB. The display also reports reserved capacity in binary units. Account for previews, transient files, snapshots, database volumes, compute and outgoing service traffic separately. Verify actual usage in the hosting dashboard.
 
+### Resolve blocked deliveries
+
+Open **Blocked deliveries** to show the affected posts. The count is per queued destination, so one post can account for several blocked deliveries. Open the post to check each account. Resume a paused workspace in **Settings** or review the account in **Connections**. If no eligible worker is available, check its heartbeat, delivery setting and support for the brand's mode and network. A worker serving another network leaves the job queued. The original delivery deadline still applies.
+
+An unready attachment stops a new send with `media_not_ready`. If provider progress cannot be read (`checkpoint_unavailable`) or a receipt is already assigned (`receipt_conflict`), inspect the network and existing receipts before taking action. For an uncertain result, preserve the provider evidence and reconcile the destination in the dashboard. Avoid scheduling a replacement until the remote outcome is known.
+
 ## Export or erase drafts
 
 An owner can download each brand from **Settings → Brand**. The private NDJSON stream includes the brand, local account IDs and networks, ready asset metadata, current authored content, schedule and delivery states. It excludes credentials, provider IDs, checkpoints, signed links, imported metrics and file bytes. Download original files from the library. Each nonempty line is a JSON object. Require the final `end` record and compare the reported totals before using the export. This is a paged view of current data. Edits during export can change later pages. Use a protected snapshot for recovery.
@@ -34,6 +40,8 @@ Only an owner can delete a local draft or a cancelled item. The server checks it
 Open **API & MCP** in the sidebar to [connect Claude or ChatGPT](mcp.md#connect-claude-or-chatgpt). On upgrades, apply migration `018_mcp_clients.sql` before serving the new dashboard. On Railway, deploy the worker with its migration step first. Assistant grants can renew for up to 30 days. Revocation ends access and renewal immediately.
 
 Use **API & MCP** to inspect the scope, account list, expiration and pending local approvals for each credential. Expired keys remain visible while they have active work. Revoking a key cancels its pending local approvals and the specific retries that key authorized. If separate keys approved the original schedule and a retry, either revocation blocks the retry. A successful delivery to another account is preserved. Look up any in-flight sends or native reservations with the provider before retrying or replacing them. Ending another browser session in **Settings → Sessions** invalidates that browser's future requests. Session sign-out preserves approvals the owner has already given. Change the password and review all grants if access is unexpected.
+
+Use **Settings → Sessions → Sign out other sessions** to keep only the current browser session for this owner in the workspace. Review **Access history** by access type and result. A rejected password or factor for the owner records a failed sign-in without the submitted address, password or code. A normal prompt for the second factor has no failure entry. On HTTP 429, wait for the remaining seconds in `Retry-After` before trying again. See OWASP guidance on [session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons) and [data to exclude from logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
 ## Secure the owner account
 

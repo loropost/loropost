@@ -6,7 +6,8 @@ Open **Calendar → Schedule in bulk → Import CSV** as the owner. [Download th
 2. Select fallback accounts for rows without explicit destinations. The dialog shows the current brand's account IDs. Open a verified file in **Media** to see its media ID. Use a vertical bar between IDs.
 3. Choose **Review file**. Inspect the content for each destination. A red error blocks the entire import. Warnings mark drafts that require edits or a separate consent step. Correct errors in the file and select it again.
 4. Choose **Create drafts**. Rows with a valid future date and no warnings are preselected for the next step. Dates are temporary suggestions in this dialog. Closing it leaves the drafts unscheduled.
-5. Check every time, select any other drafts, and choose **Review**. Check any conflicts and expand the content under each destination. Only **Confirm** schedules the batch. Stale revisions, invalid times, missing permissions or required creator consent block scheduling.
+5. Select any other drafts. To space them evenly, set the first time, choose **Time between posts** and select **Apply interval**. This replaces the selected times in selection order. Each row keeps its own time zone. The interval measures elapsed minutes, so local clocks can jump or repeat at daylight saving transitions.
+6. Choose **Review**. Check the content, local time and destinations of each row. Two posts conflict if they share an account and an instant, even with different time zone offsets. Change the times or explicitly accept the highlighted rows. **Confirm** checks again. A new conflict on another row, a stale revision, an invalid time, missing permissions or required creator consent blocks the entire batch.
 
 ## Columns
 

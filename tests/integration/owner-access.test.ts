@@ -60,3 +60,84 @@ test("only owner sessions can inspect paged credentials or close other browsers 
   assert.equal(events.hasMore, true);
   assert.equal(events.items.length, 1);
 });
+
+test("sign out other sessions covers every page and preserves the current browser and API access", async (t) => {
+  const f = await fixture(),
+    other = await fixture();
+  t.after(f.dispose);
+  t.after(other.dispose);
+  const { actor, brandId } = f;
+  const login = () =>
+    grant(pool(), actor, {
+      kind: "session",
+      label: "Web",
+      audience: "web",
+      scopes: ["read", "admin"],
+      seconds: 600,
+    });
+  const sessions = await Promise.all(Array.from({ length: 21 }, login));
+  const machine = await execute(actor, "create_access", {
+    brandId,
+    label: "Daily stats",
+    audience: "api",
+    scopes: ["read"],
+    days: 2,
+  });
+  const client = await authenticate(machine.token, "api");
+  const input = { requestId: randomUUID() };
+  await assert.rejects(execute(client, "end_other_sessions", input), /forbidden/);
+  const results = await Promise.all([
+    execute(actor, "end_other_sessions", input),
+    execute(actor, "end_other_sessions", input),
+  ]);
+  assert.deepEqual(results, [{ ended: 21 }, { ended: 21 }]);
+  const fresh = await login();
+  await execute(actor, "end_other_sessions", input);
+  for (const session of sessions)
+    await assert.rejects(authenticate(session.token, "web"), /unauthorized/);
+  assert.equal((await execute(actor, "list_sessions", {})).items.length, 2);
+  assert.equal((await authenticate(fresh.token, "web")).grantId, fresh.id);
+  assert.equal((await authenticate(other.token, "web")).grantId, other.actor.grantId);
+  assert.equal((await authenticate(machine.token, "api")).grantId, client.grantId);
+  const success = await execute(actor, "get_audit", { kind: "session", outcome: "success" });
+  assert.equal(
+    success.items.filter((event: { action: string }) => event.action === "end_other_sessions").length,
+    1,
+  );
+  const errors = await execute(actor, "get_audit", { kind: "token", outcome: "error" });
+  assert.deepEqual(
+    errors.items.map((event: { outcome: string }) => event.outcome),
+    ["forbidden"],
+  );
+});
+
+test("failed owner sign-ins are auditable without submitted values and limits report the remaining delay", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const { actor } = f;
+  const { limit, hashPassword, signIn, nonce, AppError } = await import("../../packages/core/security");
+  const { failure } = await import("../../apps/web/server/http");
+  await pool().query("UPDATE users SET password_hash=$1 WHERE id=$2", [
+    await hashPassword(nonce()),
+    actor.userId,
+  ]);
+  const password = nonce(),
+    factor = nonce();
+  for (const email of [actor.email, randomUUID() + "@example.invalid"])
+    await assert.rejects(signIn({ email, password, factor }, false), /invalid_credentials/);
+  const activity = await execute(actor, "get_audit", { kind: "session", outcome: "error" });
+  assert.equal(activity.items.length, 1);
+  assert.equal(activity.items[0].action, "sign_in_failed");
+  for (const value of [password, factor, actor.email, actor.fingerprint])
+    assert(!JSON.stringify(activity).includes(value));
+  const key = randomUUID();
+  await limit(key, 1, 300);
+  await assert.rejects(limit(key, 1, 300), (error: unknown) => {
+    assert(error instanceof AppError);
+    const response = failure(error);
+    assert.equal(response.status, 429);
+    const seconds = Number(response.headers.get("retry-after"));
+    assert(seconds > 290 && seconds <= 300);
+    return true;
+  });
+});

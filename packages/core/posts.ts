@@ -294,7 +294,8 @@ export async function duplicate(context: Context, id: string) {
   const post = await findPost(context.db, context.actor, context.brand.id, id);
   return saveDraft(context, post.content);
 }
-type ScheduleRow = Input<"bulk_schedule">["rows"][number] & Pick<Input<"publish_now">, "creatorMode">;
+type ScheduleRow = Input<"bulk_schedule">["rows"][number] &
+  Pick<Input<"schedule_post">, "creatorMode" | "avoidConflicts">;
 export function checkDate(row: Pick<ScheduleRow, "at">) {
   const time = new Date(row.at).getTime();
   ensure(
@@ -322,6 +323,21 @@ async function inspectSchedule(
   );
   return { ...post, nativeEligible: result.nativeEligible };
 }
+async function slotOccupied({ db, actor, brand }: Context, row: ScheduleRow, content: Content) {
+  return !!(await first(
+    db,
+    `SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id AND p.revision=t.revision
+      WHERE p.workspace_id=$1 AND p.brand_id=$2 AND p.status='scheduled' AND p.scheduled_at=$3
+        AND t.account_id=ANY($4) AND p.id<>$5 AND t.state NOT IN ('cancelled','failed') LIMIT 1`,
+    [
+      actor.workspaceId,
+      brand.id,
+      new Date(row.at),
+      content.targets.map((target) => target.accountId),
+      row.postId,
+    ],
+  ));
+}
 export async function schedule(
   context: Context,
   row: ScheduleRow,
@@ -330,6 +346,8 @@ export async function schedule(
 ) {
   const { db, actor, brand } = context;
   const post = await inspectSchedule(context, row, reschedule, immediate);
+  if (row.avoidConflicts)
+    ensure(!(await slotOccupied(context, row, post.content)), "slot_conflict", 409);
   let revision = row.revision;
   // Rescheduling reuses the exact stored content. The scheduling grant may never edit it.
   if (reschedule) revision = (await saveDraft(context, post.content, row)).revision;
@@ -364,7 +382,12 @@ export async function schedule(
     timezone: row.timezone,
   };
 }
-export async function batch(context: Context, rows: ScheduleRow[], commit: boolean) {
+export async function batch(
+  context: Context,
+  rows: ScheduleRow[],
+  commit: boolean,
+  options: Pick<Input<"bulk_schedule">, "avoidConflicts" | "acceptedConflictIds"> = {},
+) {
   const seen = new Set<string>(),
     slots = new Set<string>();
   const results = [];
@@ -379,16 +402,7 @@ export async function batch(context: Context, rows: ScheduleRow[], commit: boole
         slots.add(slot);
         return duplicate;
       });
-      const busy = await first(
-        context.db,
-        `SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id AND p.revision=t.revision WHERE p.workspace_id=$1 AND p.brand_id=$2 AND p.status='scheduled' AND p.scheduled_at=$3 AND t.account_id=ANY($4) LIMIT 1`,
-        [
-          context.actor.workspaceId,
-          context.brand.id,
-          row.at,
-          post.content.targets.map((target) => target.accountId),
-        ],
-      );
+      const busy = await slotOccupied(context, row, post.content);
       results.push({
         index,
         valid: true,
@@ -403,6 +417,19 @@ export async function batch(context: Context, rows: ScheduleRow[], commit: boole
   const valid = results.every((row) => row.valid);
   if (!commit) return { valid, rows: results };
   ensure(valid, "invalid_batch", 422, results);
+  if (options.avoidConflicts || options.acceptedConflictIds) {
+    const accepted = new Set(options.acceptedConflictIds);
+    ensure(
+      [...accepted].every((id) => seen.has(id)),
+      "invalid_batch",
+      422,
+    );
+    ensure(
+      !results.some((row) => row.conflict && !accepted.has(rows[row.index].postId)),
+      "slot_conflict",
+      409,
+    );
+  }
   const scheduled = [];
   for (const row of rows) scheduled.push(await schedule(context, row));
   return { scheduled };
@@ -422,7 +449,9 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
   ensure(post.revision === input.revision, "stale_revision", 409);
   const valid = await first(
     db,
-    "SELECT creator_mode FROM approvals WHERE post_id=$1 AND revision=$2 AND invalidated_at IS NULL",
+    `SELECT ok.creator_mode FROM approvals ok JOIN access_grants g ON g.id=ok.grant_id
+     WHERE ok.post_id=$1 AND ok.revision=$2 AND ok.invalidated_at IS NULL
+       AND (g.kind='session' OR g.revoked_at IS NULL)`,
     [post.id, post.revision],
   );
   ensure(valid, "approval_missing", 409);

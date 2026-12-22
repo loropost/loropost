@@ -412,3 +412,121 @@ test("TikTok creator consent only applies to one reviewed route, revision and ti
     /consent_required/,
   );
 });
+
+test("an unreadable or missing checkpoint isolates the destination and releases the rest of the queue", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const { actor, brandId, workspaceId, addAccount } = f;
+  const ids = await Promise.all([addAccount(), addAccount(), addAccount(), addAccount()]);
+  const { postId } = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "Safe progress", targets: ids.map((accountId) => ({ accountId })) },
+  });
+  await execute(actor, "publish_now", { brandId, postId, revision: 1, requestId: randomUUID() });
+  const damaged = "unavailable";
+  await pool().query(
+    `UPDATE post_targets SET state=CASE WHEN account_id=$2 THEN 'sending' ELSE 'processing' END,
+      run_at=now()-interval '10 seconds', checkpoint=CASE WHEN account_id<>$3 THEN $4 END, attempt=1
+      WHERE post_id=$1 AND account_id<>$5`,
+    [postId, ids[0], ids[1], damaged, ids[3]],
+  );
+  await pool().query(
+    `INSERT INTO delivery_attempts(id,target_id,operation)
+     SELECT gen_random_uuid(),id,'send' FROM post_targets WHERE post_id=$1 AND state='sending'`,
+    [postId],
+  );
+  assert.equal(await drain(1, { workspaceId, now: new Date(Date.now() + 1000) }), 4);
+  const detail: Post = await execute(actor, "get_post_results", { brandId, postId });
+  for (const id of ids.slice(0, 3)) {
+    const target = detail.targets.find((t) => t.accountId === id)!;
+    assert.equal(target.errorCode, "checkpoint_unavailable");
+    assert.equal(target.state, "uncertain");
+    assert.equal(target.attempt, 1);
+    if (id === ids[0]) assert.equal(target.attempts?.[0].outcome, "uncertain");
+  }
+  assert.equal(detail.targets.find((t) => t.accountId === ids[3])?.state, "published");
+  const kept = await first(
+    pool(),
+    "SELECT checkpoint FROM post_targets WHERE post_id=$1 AND account_id=$2",
+    [postId, ids[0]],
+  );
+  assert.equal(kept?.checkpoint, damaged);
+  await assert.rejects(
+    execute(actor, "retry_failed_targets", {
+      brandId,
+      postId,
+      revision: 1,
+      accountIds: [ids[0]],
+      requestId: randomUUID(),
+    }),
+    /not_retryable/,
+  );
+  assert.equal(await drain(1, { workspaceId, now: new Date(Date.now() + 500000) }), 0);
+});
+
+test("a conflicting receipt is held for review without overwriting the first delivery", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const { actor, brandId, workspaceId } = f,
+    accountId = await f.addAccount();
+  const { simulated } = await import("../../packages/providers/simulated");
+  const send = t.mock.method(simulated, "send", async () => ({
+    state: "published",
+    remoteId: "same-receipt",
+  }));
+  const posts: string[] = [];
+  for (const text of ["First", "Next"]) {
+    const { postId } = await execute(actor, "create_draft", {
+      brandId,
+      requestId: randomUUID(),
+      content: { text, targets: [{ accountId }] },
+    });
+    posts.push(postId);
+    await execute(actor, "publish_now", { brandId, postId, revision: 1, requestId: randomUUID() });
+    assert.equal(await drain(1, { workspaceId, now: new Date(Date.now() + 2000) }), 1);
+  }
+  const [firstPost, second] = await Promise.all(
+    posts.map((postId) => execute(actor, "get_post", { brandId, postId })),
+  );
+  assert.equal(firstPost.state, "published");
+  assert.equal(second.state, "uncertain");
+  assert.equal(second.targets[0].errorCode, "receipt_conflict");
+  assert.equal(second.targets[0].remoteId, null);
+  assert.equal(second.targets[0].attempts[0].outcome, "uncertain");
+  assert.equal(await drain(2, { workspaceId, now: new Date(Date.now() + 3600000) }), 0);
+  assert.equal(send.mock.calls.length, 2);
+});
+
+test("a missing attachment stops only the affected destination before it can send", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const { actor, brandId, workspaceId } = f,
+    accountId = await f.addAccount(),
+    other = await f.addAccount("success", "facebook");
+  const asset = await first(
+    pool(),
+    `INSERT INTO media_assets(workspace_id,brand_id,name,object_key,mime,size_bytes,status)
+     VALUES($1,$2,'test.jpg',$3,'image/jpeg',512,'ready') RETURNING id`,
+    [workspaceId, brandId, randomUUID()],
+  );
+  const { postId } = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: {
+      text: "Requires a photo",
+      mediaIds: [asset!.id],
+      targets: [{ accountId }, { accountId: other, text: "Text only", mediaIds: [] }],
+    },
+  });
+  await execute(actor, "publish_now", { brandId, postId, revision: 1, requestId: randomUUID() });
+  await pool().query("UPDATE media_assets SET status='invalid' WHERE id=$1", [asset!.id]);
+  assert.equal(await drain(1, { workspaceId, now: new Date(Date.now() + 2000) }), 2);
+  const post: Post = await execute(actor, "get_post", { brandId, postId });
+  assert.equal(post.targets.find((item) => item.accountId === other)?.state, "published");
+  const target = post.targets.find((item) => item.accountId === accountId)!;
+  assert.equal(target.errorCode, "media_not_ready");
+  assert.equal(target.state, "action_required");
+  assert.equal(target.attempt, 0);
+  assert.equal(target.remoteId, null);
+});

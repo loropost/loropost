@@ -90,6 +90,15 @@ const target = z.strictObject({
   name: text,
   state: text,
   attempt: integer,
+  blockedReason: z
+    .enum([
+      "workspace_paused",
+      "account_paused",
+      "account_reconnect",
+      "account_disconnected",
+      "worker_unavailable",
+    ])
+    .nullable(),
   errorCode: text.nullable(),
   remoteId: text.nullable(),
   remoteUrl: text.nullable(),
@@ -169,6 +178,8 @@ export const responses = {
     queueAgeSeconds: integer,
     paused: flag,
     workerOnline: flag,
+    deliveryEnabled: flag,
+    blockedDeliveries: integer,
   }),
   get_calendar: z.strictObject({ items: z.array(piece), hasMore: flag }),
   list_media: z.strictObject({ items: z.array(asset), hasMore: flag }),

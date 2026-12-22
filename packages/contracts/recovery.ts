@@ -23,12 +23,14 @@ export function recoveryAction(code: string): Action | undefined {
     case "body_too_large":
     case "invalid_input":
     case "invalid_time":
+    case "invalid_range":
     case "invalid_batch":
     case "invalid_destination":
     case "duplicate_destination":
     case "invalid_content":
     case "validation_failed":
       return "review_input";
+    case "slot_conflict":
     case "stale_revision":
     case "approval_missing":
     case "invalid_status":

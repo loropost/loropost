@@ -14,6 +14,7 @@ export class AppError extends Error {
     public code: string,
     public status = 400,
     public fields?: unknown,
+    public retryAfterSeconds?: number,
   ) {
     super(code);
   }
@@ -115,6 +116,8 @@ export async function verifyPassword(password: string, encoded?: string) {
 export const scopes = ["read", "analytics", "draft", "schedule", "publish"] as const;
 export type Scope = (typeof scopes)[number] | "admin";
 export type Actor = {
+  // A refresh rotates the credential while keeping the grant (and its approvals).
+  fingerprint: string;
   grantId: string;
   userId: string;
   workspaceId: string;
@@ -153,7 +156,7 @@ export async function lockGrant(db: Db, actor: Actor, brandId?: string) {
        AND m.role=$5 AND g.scopes=$6::text[]
        AND g.brand_id IS NOT DISTINCT FROM $7::uuid
        AND g.account_ids IS NOT DISTINCT FROM $8::uuid[]
-       AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+       AND g.fingerprint=$10 AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
      FOR SHARE OF g,m`,
     [
       actor.grantId,
@@ -165,6 +168,7 @@ export async function lockGrant(db: Db, actor: Actor, brandId?: string) {
       actor.brandId,
       actor.accountIds,
       brandId,
+      actor.fingerprint,
     ],
   );
   ensure(row, "unauthorized", 401);
@@ -198,10 +202,12 @@ export async function limit(key: string, max: number, seconds = 60, db: Db = poo
   const result = await first(
     db,
     `INSERT INTO rate_limits(bucket,hits,reset_at) VALUES($1,1,now()+$2*interval '1 second')
- ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<=now() THEN 1 ELSE rate_limits.hits+1 END,reset_at=CASE WHEN rate_limits.reset_at<=now() THEN excluded.reset_at ELSE rate_limits.reset_at END RETURNING hits`,
+ ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<=now() THEN 1 ELSE rate_limits.hits+1 END,reset_at=CASE WHEN rate_limits.reset_at<=now() THEN excluded.reset_at ELSE rate_limits.reset_at END
+ RETURNING hits, greatest(1,ceil(extract(epoch from reset_at-clock_timestamp())))::int AS seconds`,
     [digest(key), seconds],
   );
-  ensure(result && result.hits <= max, "rate_limited", 429);
+  if (!result || result.hits > max)
+    throw new AppError("rate_limited", 429, undefined, result?.seconds ?? seconds);
 }
 export async function grant(
   db: Db,
@@ -243,7 +249,7 @@ export async function authenticate(
   ensure(token && /^lp_[a-zA-Z0-9_-]{43}$/.test(token), "unauthorized", 401);
   const actor = await first<Actor>(
     pool(),
-    `SELECT a.id AS "grantId",a.workspace_id AS "workspaceId",a.user_id AS "userId",a.brand_id AS "brandId",a.account_ids AS "accountIds",a.kind,a.scopes,u.email,m.role FROM access_grants a JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=a.user_id WHERE a.fingerprint=$1 AND audience=$2 AND revoked_at IS NULL AND expires_at>now()`,
+    `SELECT a.fingerprint,a.id AS "grantId",a.workspace_id AS "workspaceId",a.user_id AS "userId",a.brand_id AS "brandId",a.account_ids AS "accountIds",a.kind,a.scopes,u.email,m.role FROM access_grants a JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=a.user_id WHERE a.fingerprint=$1 AND audience=$2 AND revoked_at IS NULL AND expires_at>now()`,
     [digest(token), audience],
   );
   ensure(actor && (actor.kind === "session") === (audience === "web"), "unauthorized", 401);
@@ -293,21 +299,37 @@ export async function signIn(input: unknown, setup: boolean) {
     "SELECT u.id,u.password_hash,m.workspace_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1 AND m.role='owner'",
     [email],
   );
-  ensure((await verifyPassword(password, row?.password_hash)) && row, "invalid_credentials", 401);
-  return transaction(async (db) => {
-    const current = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [row.id]);
-    ensure(current?.password_hash === row.password_hash, "invalid_credentials", 401);
-    const { consumeFactor } = await import("./factors");
-    const method = await consumeFactor(db, row.id, factor);
-    await recordAcceptance(db, row.id, acceptedPolicy);
-    const created = await session(db, row.workspace_id, row.id);
-    if (method)
+  try {
+    ensure((await verifyPassword(password, row?.password_hash)) && row, "invalid_credentials", 401);
+    return await transaction(async (db) => {
+      const current = await first(db, "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [
+        row.id,
+      ]);
+      ensure(current?.password_hash === row.password_hash, "invalid_credentials", 401);
+      const { consumeFactor } = await import("./factors");
+      const method = await consumeFactor(db, row.id, factor);
+      await recordAcceptance(db, row.id, acceptedPolicy);
+      const created = await session(db, row.workspace_id, row.id);
       await db.query(
         "INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome) VALUES ($1,$2,$3,$4,'success')",
-        [row.workspace_id, created.id, "sign_in_" + method, row.id],
+        [row.workspace_id, created.id, "sign_in_" + (method ?? "password"), row.id],
       );
-    return created;
-  });
+      return created;
+    });
+  } catch (error) {
+    // The failed attempt has no session. Use the same query for unknown addresses,
+    // persist no submitted data and never count the normal second-factor prompt.
+    if (error instanceof AppError && ["invalid_credentials", "invalid_factor"].includes(error.code))
+      await pool()
+        .query(
+          `INSERT INTO audit_events(workspace_id,action,subject_id,outcome)
+         SELECT workspace_id,'sign_in_failed',user_id,'denied' FROM memberships
+         WHERE workspace_id=$1 AND user_id=$2 AND role='owner'`,
+          [row?.workspace_id, row?.id],
+        )
+        .catch(() => {});
+    throw error;
+  }
 }
 export async function changePassword(actor: Actor, input: unknown) {
   requireScope(actor, "admin");

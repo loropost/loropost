@@ -1,8 +1,22 @@
 # Implementation and verification
 
-Development preview, checked 2026-12-21. The following checks use isolated data and include the two-host website and an interactive administrative password reset on disposable installations. Real social accounts were never used in these checks.
+Development preview. These checks use isolated data and simulated destinations. They make no changes to live social accounts.
 
-## Local verification
+## Local verification on 2026-12-22
+
+The optimized web build, TypeScript, formatting, offline configuration, Railway configuration and notices for 14 packages passed. Regenerating OpenAPI twice produced identical output. The production dependency audit reported no known vulnerabilities during this run.
+
+| Suite | Passed | Coverage added |
+| --- | ---: | --- |
+| Unit | 34 | Existing provider, time, security and SDK checks |
+| PostgreSQL and S3 integration | 51 | Concurrent reservations, batch rollback, account-specific media, isolated recovery, assistant grant revocation, session controls and filtered queries |
+| Chromium against the production build | 22 | Search, blocked deliveries, interval scheduling, overlap review, session revocation and access history on local fixtures |
+
+The local Codex CLI discovered nine read-only tools and retrieved only the authorized brand. The worker restart and targeted retry scenario also passed after the per-account media check changed. A missing photo held one destination before its first send while an approved text-only variant completed.
+
+Two local worker processes handled 500 simulated targets each. The run produced **1,000 confirmed targets, 1,000 receipts and zero duplicate sends**. Median delay to first attempt was 0.96 seconds, p95 was 1.51 seconds and the maximum was 1.56 seconds. A separate loopback HTTP run completed 160 requests at four-way concurrency with 2,000 historical posts and 8,000 targets. Throughput was 421 requests per second. These samples exclude real provider latency. Container image checks below belong to the earlier run.
+
+## Previous local verification on 2026-12-21
 
 | Check | Result |
 | --- | --- |
@@ -25,7 +39,7 @@ The MCP scenario uploads a short video, creates and schedules a draft, restarts 
 
 Setup tests exercise session and owner checks, redaction of provider credentials, stale worker heartbeats, consent and the exclusion of simulated grants. The integration suite also covers concurrent work, interrupted replies, target-level revocation, provider cooldowns, stale revisions, media immutability, encryption-key rotation, restoration with later erasures and scope isolation. An Instagram simulation checks a delayed container after two hours and stops before requesting publication. A separate Facebook simulation confirms a previously submitted post after the same delay. See the [release checks](acceptance.md).
 
-## Local load samples
+### Load samples from 2026-12-21
 
 Two independent Node processes ran four consumers each against PostgreSQL in Docker. A burst of 250 posts to four simulated destinations yielded 501 and 499 claims. The run produced **1,000 confirmed targets, 1,000 receipts and zero duplicate sends**. Median delay to first attempt was 1.21 seconds, p95 was 1.87 seconds and the maximum was 1.92 seconds. Provider throughput and processing delay are outside this test.
 

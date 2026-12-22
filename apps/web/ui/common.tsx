@@ -9,15 +9,19 @@ import {
   type ReactNode,
 } from "react";
 import { X, LoaderCircle, Globe2, Image as ImageIcon } from "lucide-react";
-import type { Brand, Account, Operation, Network, Post, Asset } from "@loro/contracts/index";
+import type { Brand, Account, Operation, Network, Post, Asset, Input } from "@loro/contracts/index";
 import { messages } from "./messages";
 export type Language = "en" | "es";
 export type Translator = (key: string) => string;
 export type Page =
   "home" | "calendar" | "library" | "analytics" | "connections" | "access" | "settings";
+export const calendarViews = ["scheduled", "delivered", "draft", "issues", "blocked"] as const;
+export type CalendarView = (typeof calendarViews)[number];
 export type Editor = { post?: Post; date?: string; asset?: Asset };
 export type Overview = {
   workerOnline: boolean;
+  deliveryEnabled: boolean;
+  blockedDeliveries: number;
   paused: boolean;
   scheduled: number;
   published: number;
@@ -44,6 +48,7 @@ export type StudioContext = {
   liveNetworks: Network[];
   demoEnabled: boolean;
   navigate: (page: Page) => void;
+  calendarView?: CalendarView;
   edit: (editor: Editor) => void;
   inspect: (id: string) => void;
   notify: (message: string, error?: boolean) => void;
@@ -70,18 +75,25 @@ export class ApiError extends Error {
   }
 }
 export async function send<T>(path: string, input: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-    signal,
-  });
-  const data = await response.json().catch(() => ({ error: "network_error" }));
-  if (!response.ok) {
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      redirect: "error",
+      mode: "same-origin",
+      signal,
+    });
     if (response.status === 401 && path.startsWith("/api/v1/")) window.location.reload();
-    throw new ApiError(data.error || "network_error", data.fields);
+    const data = await response.json();
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError("network_error");
+    if (!response.ok || "error" in data)
+      throw new ApiError(typeof data.error === "string" ? data.error : "network_error", data.fields);
+    return data;
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiError) throw error;
+    throw new ApiError("network_error");
   }
-  return data;
 }
 export function api<T = Record<string, unknown>>(
   operation: Operation,
@@ -89,6 +101,22 @@ export function api<T = Record<string, unknown>>(
   signal?: AbortSignal,
 ) {
   return send<T>("/api/v1/" + operation, input, signal);
+}
+// Only an explicit decision can override a collision. Unknown network outcomes
+// never trigger a second request.
+export async function reserveSlot(
+  operation: "schedule_post" | "reschedule_post",
+  input: Input<"schedule_post">,
+  t: Translator,
+) {
+  try {
+    await api(operation, { ...input, avoidConflicts: true });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "slot_conflict") throw error;
+    if (!window.confirm(t("confirmOverlap"))) return false;
+    await api(operation, { ...input, avoidConflicts: false });
+  }
+  return true;
 }
 export const requestId = () => crypto.randomUUID();
 export function useQuery<T>(operation: Operation, input: unknown, enabled = true) {

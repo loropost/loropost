@@ -17,6 +17,8 @@ Sign in to LoroPost as the owner. Verify the assistant, select one brand, and re
 
 The server checks the [Claude client document](https://claude.ai/oauth/mcp-oauth-client-metadata) and the [ChatGPT client document](https://chatgpt.com/oauth/client.json) against fixed public client IDs and callbacks. Allow outbound HTTPS to these hosts. No entry in `MCP_CLIENTS` is needed for either service. Authorization uses PKCE S256. Access tokens last up to one hour. The assistant can renew access for up to 30 days from authorization. Each renewal replaces the refresh token. Reusing an old refresh token ends that grant. After expiry, reconnect to authorize a new grant.
 
+Serialize refreshes for each assistant connection. Reuse of a consumed refresh token revokes that grant, records `mcp_refresh_reuse` in access history and cancels its pending local approvals and retries. Other grants remain active. Check any transfer already under way with the provider. See [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) for the rotation model.
+
 ### Enable the ChatGPT listing button
 
 The operator can enable a direct link after [publishing the plugin](https://developers.openai.com/plugins/deploy/submission). Its [remote server configuration](https://developers.openai.com/plugins/build/plugins) must use this installation's exact HTTPS `/mcp` URL and OAuth endpoints, with `client.mode` set to `cimd`. Verify the listing in a separate account that belongs to the intended audience. An ID from another installation would send users to that installation.
@@ -66,6 +68,12 @@ Example instruction for a drafting client
 - Reuse the same `requestId` for a retry of the same write with the same arguments. Use a new unpredictable ID for a different action. Include the current `revision` where required. Use ISO dates with explicit offsets and an IANA time zone. Validate a batch with `preview_bulk` before `bulk_schedule`.
 - Follow `get_post_results` for each delivery. A queued job is only a reservation. Retry a confirmed failure only for the failed account. For `uncertain`, first inspect the network and reconcile through the dashboard. Respect `action_required`. Real TikTok creator choices require human interaction.
 - Use separate API and MCP keys. The server validates audience, grant expiry, revocation, brand and optional account restrictions on every request. Grant expiry ends client access. Review scheduled work separately when retiring a client.
+
+### Search and reserve times
+
+`get_calendar` accepts a literal `search` string for shared copy, channel names and per-account variants. Use `state: "blocked"` to find posts with a queued destination that cannot currently run. Inspect `blockedReason` on each target. `list_media` accepts a filename substring in `search`, plus `format`, `status` and `order` (`newest`, `oldest` or `largest`). Filters apply before pagination.
+
+For `schedule_post`, `reschedule_post` and `bulk_schedule`, set `avoidConflicts: true` to reject reservations sharing an account and an instant. This check is enabled in the dashboard and opt-in for existing API and MCP clients. For a batch, include only explicitly approved overlapping post IDs in `acceptedConflictIds`. A `slot_conflict` leaves the entire batch unchanged. Run `preview_bulk` again, review the new conflicts with the user and use a new request ID if the arguments change.
 
 ## Interpret results and errors
 

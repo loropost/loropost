@@ -1,6 +1,7 @@
 "use client";
 import { Bulk } from "./bulk";
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useSearch, SearchBox } from "./search";
 import { Temporal } from "@js-temporal/polyfill";
 import { ChevronLeft, ChevronRight, CalendarDays, Plus } from "lucide-react";
 import { localTime } from "@loro/contracts/time";
@@ -17,14 +18,32 @@ import {
 import { PostList, type ListResponse } from "./home";
 import type { Post } from "@loro/contracts/index";
 export function Calendar() {
-  const { brand, accounts, edit, inspect, t, language, navigate } = useStudio();
+  const { brand, accounts, edit, inspect, t, language, navigate, calendarView } = useStudio();
   const today = Temporal.Now.plainDateISO(brand.timezone);
   const [cursor, setCursor] = useState(today),
-    [mode, setMode] = useState<"month" | "week" | "list">("month");
+    [mode, setMode] = useState<"month" | "week" | "list">(calendarView ? "list" : "month");
   const [account, setAccount] = useState(""),
     [network, setNetwork] = useState(""),
-    [state, setState] = useState("");
-  const [offset, setOffset] = useState(0);
+    [state, setState] = useState<string>(calendarView ?? ""),
+    [order, setOrder] = useState(
+      calendarView === "scheduled" || calendarView === "blocked" ? "time" : "recent",
+    );
+  const { text, setText, search, offset, setOffset } = useSearch([
+    account,
+    state,
+    network,
+    mode,
+    cursor,
+    order,
+  ]);
+  const filtered = Boolean(text || account || network || state);
+  function reset() {
+    setAccount("");
+    setNetwork("");
+    setState("");
+    setText("");
+    setOrder("recent");
+  }
   const monthStart = cursor.with({ day: 1 });
   const first = mode === "week" ? cursor : monthStart;
   const start = first.subtract({ days: first.dayOfWeek - 1 });
@@ -37,7 +56,8 @@ export function Calendar() {
     date.toZonedDateTime(brand.timezone).toInstant().toString();
   const args = {
     brandId: brand.id,
-    ...(inRange ? { from: dateString(start), to: dateString(end) } : { order: "recent" }),
+    ...(inRange ? { from: dateString(start), to: dateString(end) } : { order }),
+    search,
     ...(state ? { state } : {}),
     ...(account ? { accountId: account } : {}),
     ...(network ? { network } : {}),
@@ -45,9 +65,6 @@ export function Calendar() {
     offset,
   };
   const { data, error } = useQuery<ListResponse>("get_calendar", args);
-  useEffect(() => {
-    setOffset(0);
-  }, [account, state, network, mode, cursor]);
   const grouped = new Map<string, Post[]>();
   for (const post of data?.items ?? []) {
     if (!post.scheduledAt) continue;
@@ -74,64 +91,92 @@ export function Calendar() {
             </button>
           ))}
         </div>
-        <div className="filters">
-          <Bulk />
-          <select
-            aria-label={t("network")}
-            value={network}
-            onChange={(event) => {
-              setNetwork(event.target.value);
-              setAccount("");
-            }}
-          >
-            <option value="">{t("network")}</option>
-            {networks.map((item) => (
-              <option key={item} value={item}>
-                {networkLabels[item]}
+        <Bulk />
+      </div>
+      <div className="filters collection-filters">
+        <SearchBox label="searchPosts" text={text} setText={setText} />
+        <select
+          aria-label={t("network")}
+          value={network}
+          onChange={(event) => {
+            setNetwork(event.target.value);
+            setAccount("");
+          }}
+        >
+          <option value="">{t("network")}</option>
+          {networks.map((item) => (
+            <option key={item} value={item}>
+              {networkLabels[item]}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label={t("account")}
+          value={account}
+          onChange={(event) => setAccount(event.target.value)}
+        >
+          <option value="">{t("account")}</option>
+          {accounts
+            .filter((item) => !network || item.network === network)
+            .map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
               </option>
             ))}
-          </select>
+        </select>
+        <select
+          aria-label={t("status")}
+          value={state}
+          onChange={(event) => {
+            if (event.target.value === "draft") setMode("list");
+            setState(event.target.value);
+          }}
+        >
+          <option value="">{t("allStates")}</option>
+          {[
+            "issues",
+            "blocked",
+            "draft",
+            "scheduled",
+            "delivered",
+            "queued",
+            "published",
+            "sending",
+            "processing",
+            "partial",
+            "failed",
+            "action_required",
+            "uncertain",
+            "cancelled",
+          ].map((item) => (
+            <option key={item} value={item}>
+              {t(
+                item === "queued"
+                  ? "queuedOnly"
+                  : item === "published"
+                    ? "publishedTarget"
+                    : item === "delivered"
+                      ? "allDelivered"
+                      : item,
+              )}
+            </option>
+          ))}
+        </select>
+        {!inRange && (
           <select
-            aria-label={t("account")}
-            value={account}
-            onChange={(event) => setAccount(event.target.value)}
+            aria-label={t("sortBy")}
+            value={order}
+            onChange={(event) => setOrder(event.target.value)}
           >
-            <option value="">{t("account")}</option>
-            {accounts
-              .filter((item) => !network || item.network === network)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
+            <option value="recent">{t("recent")}</option>
+            <option value="time">{t("chronological")}</option>
           </select>
-          <select
-            aria-label={t("status")}
-            value={state}
-            onChange={(event) => {
-              if (event.target.value === "draft") setMode("list");
-              setState(event.target.value);
-            }}
-          >
-            <option value="">{t("status")}</option>
-            {[
-              "draft",
-              "queued",
-              "published",
-              "sending",
-              "processing",
-              "partial",
-              "failed",
-              "action_required",
-              "uncertain",
-              "cancelled",
-            ].map((item) => (
-              <option key={item} value={item}>
-                {t(item)}
-              </option>
-            ))}
-          </select>
-        </div>
+        )}
+        {filtered && (
+          <button type="button" className="text-btn" onClick={reset}>
+            {t("clearFilters")}
+          </button>
+        )}
       </div>
       <section className="card calendar">
         {inRange && (
@@ -159,6 +204,14 @@ export function Calendar() {
           <p className="error">{error}</p>
         ) : !data ? (
           <Spinner />
+        ) : filtered && !data.items.length ? (
+          <Empty icon={<CalendarDays />} title={t("noMatchingPosts")}>
+            {inRange && (
+              <button className="secondary" onClick={() => setMode("list")}>
+                {t("searchAllDates")}
+              </button>
+            )}
+          </Empty>
         ) : mode === "list" ? (
           data.items.length ? (
             <PostList posts={data.items} />
@@ -193,26 +246,41 @@ export function Calendar() {
                       <b>{date.day}</b>
                       <Plus size={14} />
                     </button>
-                    {items.map((post) => (
-                      <button
-                        key={post.id}
-                        className={"event " + post.state}
-                        onClick={() => inspect(post.id)}
-                        title={post.content.title || post.content.text}
-                      >
-                        <span>
-                          <NetworkIcon network={post.targets[0].network} size={15} />
-                          {dateLabel(post.scheduledAt!, language, brand.timezone, {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                        <b className="truncate">
-                          {post.content.title || post.content.text || t(post.state)}
-                        </b>
-                        <small>{t(post.state)}</small>
-                      </button>
-                    ))}
+                    {items.map((post) => {
+                      const display =
+                        post.state === "queued" && post.targets.some((target) => target.blockedReason)
+                          ? "blockedStatus"
+                          : post.state;
+                      return (
+                        <button
+                          key={post.id}
+                          className={"event " + display}
+                          onClick={() => inspect(post.id)}
+                          title={post.content.title || post.content.text}
+                        >
+                          <span>
+                            <NetworkIcon
+                              network={
+                                (
+                                  post.targets.find((target) =>
+                                    account ? target.accountId === account : target.network === network,
+                                  ) ?? post.targets[0]
+                                ).network
+                              }
+                              size={15}
+                            />
+                            {dateLabel(post.scheduledAt!, language, brand.timezone, {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                          <b className="truncate">
+                            {post.content.title || post.content.text || t(post.state)}
+                          </b>
+                          <small>{t(display)}</small>
+                        </button>
+                      );
+                    })}
                   </div>
                 );
               })}

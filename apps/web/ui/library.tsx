@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Upload, Images, Check, Plus, Trash2, Play, ExternalLink } from "lucide-react";
+import { useSearch, SearchBox } from "./search";
 import type { Asset } from "@loro/contracts/index";
 import {
   api,
@@ -173,11 +174,25 @@ export function MediaGrid({
   choose?: (asset: Asset) => void;
 }) {
   const { brand, t, refresh, edit } = useStudio();
-  const [offset, setOffset] = useState(0),
+  const [format, setFormat] = useState(""),
+    [status, setStatus] = useState(""),
+    [order, setOrder] = useState("newest"),
     [detail, setDetail] = useState<Asset>();
+  const { text, setText, search, offset, setOffset } = useSearch([format, status, order]);
+  const filtered = Boolean(text || format || status);
+  const reset = () => {
+    setText("");
+    setFormat("");
+    setStatus("");
+    setOrder("newest");
+  };
   const { data, error, refetch } = useQuery<MediaList>("list_media", {
     brandId: brand.id,
     limit: 24,
+    search,
+    format: format || undefined,
+    status: status || undefined,
+    order,
     offset,
   });
   useEffect(() => {
@@ -188,12 +203,58 @@ export function MediaGrid({
     return () => clearTimeout(timer);
   }, [refetch, data]);
   const { run, busy } = useAction();
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <Spinner />;
   return (
     <>
-      {!data.items.length ? (
-        <Empty icon={<Images />} title={t("emptyLibrary")} detail={t("uploadHelp")} />
+      <div className="filters collection-filters">
+        <SearchBox label="searchMedia" text={text} setText={setText} />
+        <select
+          aria-label={t("format")}
+          value={format}
+          onChange={(event) => setFormat(event.target.value)}
+        >
+          <option value="">{t("allFormats")}</option>
+          <option value="image">{t("image")}</option>
+          <option value="video">{t("video")}</option>
+        </select>
+        <select
+          aria-label={t("status")}
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+        >
+          <option value="">{t("allStates")}</option>
+          {["ready", "uploading", "verifying", "invalid"].map((item) => (
+            <option key={item} value={item}>
+              {t(item)}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label={t("sortBy")}
+          value={order}
+          onChange={(event) => setOrder(event.target.value)}
+        >
+          {["newest", "largest", "oldest"].map((item) => (
+            <option key={item} value={item}>
+              {t(item)}
+            </option>
+          ))}
+        </select>
+        {(filtered || order !== "newest") && (
+          <button type="button" className="text-btn" onClick={reset}>
+            {t("clearFilters")}
+          </button>
+        )}
+      </div>
+      {error ? (
+        <p className="error">{error}</p>
+      ) : !data ? (
+        <Spinner />
+      ) : !data.items.length ? (
+        <Empty
+          icon={<Images />}
+          title={t(filtered ? "noMatchingMedia" : "emptyLibrary")}
+          detail={filtered ? undefined : t("uploadHelp")}
+        />
       ) : (
         <div className={"media-grid" + (choose ? " small" : "")}>
           {data.items.map((asset) => {
@@ -237,7 +298,7 @@ export function MediaGrid({
           })}
         </div>
       )}
-      {(offset > 0 || data.hasMore) && (
+      {data && (offset > 0 || data.hasMore) && (
         <div className="actions">
           <button
             type="button"

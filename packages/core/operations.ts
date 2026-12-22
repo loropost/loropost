@@ -1,3 +1,4 @@
+import { revokeMachineGrant } from "./grants";
 import { disconnect, accessToken } from "../providers/tokens";
 import { creatorInfo } from "../providers/tiktok";
 import { directMode } from "../providers/accounts";
@@ -144,7 +145,7 @@ const handlers: Handlers = {
     return batch(context, input.rows, false);
   },
   async bulk_schedule(context, input) {
-    return batch(context, input.rows, true);
+    return batch(context, input.rows, true, input);
   },
   async cancel_schedule(context, input) {
     return cancel(context, input);
@@ -313,6 +314,15 @@ const handlers: Handlers = {
     ensure(row);
     return { id: row.id, revoked: true };
   },
+  async end_other_sessions({ db, actor }) {
+    const ended = await db.query(
+      `UPDATE access_grants SET revoked_at=clock_timestamp()
+       WHERE workspace_id=$1 AND user_id=$2 AND kind='session' AND id<>$3
+         AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
+      [actor.workspaceId, actor.userId, actor.grantId],
+    );
+    return { ended: ended.rowCount ?? 0 };
+  },
   async create_access({ db, actor, brand }, input) {
     if (input.accountIds) {
       const available = await accountList(db, actor, brand.id);
@@ -332,53 +342,19 @@ const handlers: Handlers = {
       seconds: input.days * 86400,
     });
   },
-  async revoke_access({ db, actor }, input) {
-    const row = await first(
-      db,
-      `UPDATE access_grants SET revoked_at=now() WHERE id=$1 AND workspace_id=$2 AND user_id=$3 AND kind<>'session' RETURNING id`,
-      [input.grantId, actor.workspaceId, actor.userId],
-    );
-    ensure(row);
-    // Lock posts before targets to match the editor and batch scheduler. Never
-    // rewrite provider work already in progress or awaiting reconciliation.
-    const posts = await db.query(
-      `SELECT p.id FROM approvals ok JOIN posts p ON p.id=ok.post_id AND p.revision=ok.revision
-      WHERE ok.invalidated_at IS NULL AND p.status='scheduled'
-      AND (ok.grant_id=$1 OR p.id IN (SELECT post_id FROM post_targets WHERE retry_grant_id=$1 AND state='queued'))
-      AND EXISTS(SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state='queued'
-      AND (ok.grant_id=$1 OR t.retry_grant_id=$1))
-      ORDER BY p.id FOR UPDATE OF p`,
-      [row.id],
-    );
-    if (posts.rows.length) {
-      const ids = posts.rows.map((post) => post.id);
-      await db.query(
-        `UPDATE post_targets t SET state='cancelled',error_code='approval_revoked',run_at=NULL,native_at=NULL
-        FROM approvals ok WHERE ok.post_id=ANY($1) AND (ok.grant_id=$2 OR t.retry_grant_id=$2) AND ok.invalidated_at IS NULL
-        AND ok.post_id=t.post_id AND ok.revision=t.revision AND t.state='queued' AND t.checkpoint IS NULL`,
-        [ids, row.id],
-      );
-      await db.query(
-        `UPDATE posts p SET updated_at=clock_timestamp(),status=CASE WHEN NOT EXISTS(
-        SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state<>'cancelled'
-      ) THEN 'cancelled' ELSE p.status END WHERE p.id=ANY($1)`,
-        [ids],
-      );
-      await db.query(
-        `UPDATE approvals SET invalidated_at=now() WHERE post_id=ANY($1) AND invalidated_at IS NULL
-          AND (grant_id=$2 OR EXISTS (SELECT 1 FROM posts p WHERE p.id=approvals.post_id AND p.status='cancelled'))`,
-        [ids, row.id],
-      );
-    }
-    return { id: row.id, revoked: true };
+  revoke_access({ db, actor }, input) {
+    return revokeMachineGrant(db, actor, input.grantId);
   },
   get_operations({ db, actor, brand }) {
     return monitor(db, actor, brand);
   },
   async get_audit({ db, actor }, input) {
     const rows = await db.query(
-      `SELECT e.id,e.action,e.subject_id AS "subjectId",e.outcome,e.created_at AS "createdAt",g.label FROM audit_events e LEFT JOIN access_grants g ON g.id=e.grant_id WHERE e.workspace_id=$1 ORDER BY e.created_at DESC,e.id DESC LIMIT $2 OFFSET $3`,
-      [actor.workspaceId, input.limit + 1, input.offset],
+      `SELECT e.id,e.action,e.subject_id AS "subjectId",e.outcome,e.created_at AS "createdAt",g.label FROM audit_events e LEFT JOIN access_grants g ON g.id=e.grant_id WHERE e.workspace_id=$1
+      AND ($4::text IS NULL OR ($4='success')=(e.outcome='success'))
+      AND ($5::text IS NULL OR g.kind=$5 OR ($5='session' AND e.action='sign_in_failed'))
+      ORDER BY e.created_at DESC,e.id DESC LIMIT $2 OFFSET $3`,
+      [actor.workspaceId, input.limit + 1, input.offset, input.outcome, input.kind],
     );
     return { items: rows.rows.slice(0, input.limit), hasMore: rows.rows.length > input.limit };
   },
@@ -396,6 +372,10 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       grantId?: string;
     };
     const result = await transaction(async (db) => {
+      // Serialize competing browser sign-outs before taking a shared lock on the caller.
+      // Password changes, logins and factor changes lock the same user first.
+      if (operation === "end_session" || operation === "end_other_sessions")
+        await db.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [actor.userId]);
       const brand = await lockGrant(db, actor, data.brandId);
       const key = data.requestId;
       if (key) {
@@ -414,6 +394,10 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
           return existing.result;
         }
       }
+      // Serialize the final availability check and reservation within this brand.
+      // Older scheduling clients also participate, even when they allow overlaps.
+      if (["schedule_post", "reschedule_post", "bulk_schedule"].includes(operation))
+        await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 59))", [brand!.id]);
       const response = await handlers[operation]({ db, actor, brand: brand! }, input);
       if (key)
         await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
@@ -430,7 +414,11 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
         await audit(
           db,
           actor,
-          operation,
+          (operation === "pause_account" || operation === "pause_workspace") &&
+            "paused" in input &&
+            !input.paused
+            ? operation.replace("pause_", "resume_")
+            : operation,
           data.postId || data.accountId || data.mediaId || data.grantId || data.brandId,
         );
       return response;

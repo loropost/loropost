@@ -6,6 +6,7 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Publishing and analytics
 
+- Calendar and media searches with filters, blocked delivery reasons per destination, evenly spaced batches and conflict review at confirmation.
 - English and Spanish dashboard for multiple brands with a calendar, private media library, per-account variants, saved previews, explicit review and CSV imports.
 - Durable PostgreSQL delivery queue with independent targets, revision approvals, request IDs, receipt reconciliation, operator pause, bounded retries and late delivery review.
 - Instagram Professional, Facebook Pages, YouTube and TikTok adapters with provider-specific checks. Optional native YouTube scheduling. TikTok defaults to creator inbox transfer.
@@ -25,6 +26,8 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Reliability and security
 
+- Filter access history, inspect failed sign-ins and sign out other browser sessions. Reuse of a rotated assistant refresh token revokes the affected grant and stops its pending local work.
+- Route jobs to eligible workers. Hold sends with unavailable attachments and isolate unreadable progress or conflicting receipts for review.
 - [Interactive server reset](docs/operations.md#reset-a-forgotten-owner-password) for the installation owner's forgotten password. Previous browser sessions close and two-step verification and approved deliveries remain in place.
 
 - Recheck the approved time before continuing an upload or publishing a prepared container. A late restart can still collect a receipt.
@@ -36,4 +39,4 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Upgrade notes
 
-Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `016_provider_guides.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.
+Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `018_mcp_clients.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.

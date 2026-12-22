@@ -71,8 +71,18 @@ export function Settings() {
           <section className="card padded flow">
             <h2>{t("operations")}</h2>
             <div className="row">
-              <i className={overview.workerOnline ? "online" : "offline"} />
-              {t(overview.workerOnline ? "online" : "offline")}
+              <i
+                className={
+                  !overview.workerOnline ? "offline" : overview.deliveryEnabled ? "online" : "paused"
+                }
+              />
+              {t(
+                !overview.workerOnline
+                  ? "offline"
+                  : overview.deliveryEnabled
+                    ? "online"
+                    : "deliveryOff",
+              )}
             </div>
             <div>
               {t("queueAge")} · {overview.queueAgeSeconds}s

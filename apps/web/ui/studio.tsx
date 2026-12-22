@@ -32,6 +32,8 @@ import {
   translator,
   LanguageSwitch,
   dateLabel,
+  calendarViews,
+  type CalendarView,
   type StudioContext,
   type Language,
   type Page,
@@ -123,6 +125,8 @@ function Dashboard({
   const t = translator(language);
   const [catalog, setCatalog] = useState<Catalog>(),
     [selected, setSelected] = useState("");
+  const [calendarView, setCalendarView] = useState<CalendarView>();
+  const [calendarVisit, setCalendarVisit] = useState(0);
   const [page, setPage] = useState<Page>("home"),
     [menu, setMenu] = useState(false),
     [selector, setSelector] = useState(false);
@@ -132,19 +136,27 @@ function Dashboard({
   const [version, setVersion] = useState(0),
     [toast, setToast] = useState<{ message: string; error?: boolean }>();
   const [data, setData] = useState<{ brandId: string; accounts: Account[]; overview: Overview }>();
-  const [problem, setProblem] = useState(""),
+  const [catalogError, setCatalogError] = useState(""),
+    [dataError, setDataError] = useState(""),
     [query, setQuery] = useState("");
+  const problem = catalogError || dataError;
   const brand = catalog?.items.find((brand) => brand.id === selected) ?? catalog?.items[0];
   const brandId = brand?.id;
   const refresh = useCallback(() => setVersion((previous) => previous + 1), []);
   const notify = useCallback((message: string, error = false) => setToast({ message, error }), []);
   const logout = () =>
-    void send("/api/session", { action: "logout" }).finally(() => window.location.reload());
+    void send("/api/session", { action: "logout" })
+      .then(() => window.location.reload())
+      .catch((error) => {
+        if (error.message === "unauthorized") window.location.reload();
+        else notify(t(error.message), true);
+      });
   useEffect(() => {
     setSelected(localStorage.getItem("brandId") ?? "");
     setQuery(new URLSearchParams(location.search).get("authorize") ?? "");
     const handle = () => {
-      const name = location.hash.slice(1);
+      const [name, view] = location.hash.slice(1).split("/");
+      setCalendarView(name === "calendar" ? calendarViews.find((key) => key === view) : undefined);
       setPage(Object.hasOwn(pages, name) ? (name as Page) : "home");
       setMenu(false);
       setSelector(false);
@@ -173,11 +185,11 @@ function Dashboard({
       .then((result) => {
         if (!controller.signal.aborted) {
           setCatalog(result);
-          setProblem("");
+          setCatalogError("");
         }
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setProblem(error.message);
+        if (!controller.signal.aborted) setCatalogError(error.message);
       });
     return () => controller.abort();
   }, [version]);
@@ -189,14 +201,18 @@ function Dashboard({
       api<Overview>("get_overview", { brandId }, controller.signal),
     ])
       .then(([accounts, overview]) => {
-        if (!controller.signal.aborted) setData({ brandId, accounts: accounts.items, overview });
+        if (!controller.signal.aborted) {
+          setData({ brandId, accounts: accounts.items, overview });
+          setDataError("");
+        }
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setProblem(error.message);
+        if (!controller.signal.aborted) setDataError(error.message);
       });
     return () => controller.abort();
   }, [version, brandId]);
   function navigate(name: Page) {
+    setCalendarView(undefined);
     location.hash = name;
     setPage(name);
     setMenu(false);
@@ -214,7 +230,7 @@ function Dashboard({
     navigate("home");
     refresh();
   }
-  if (problem && !data)
+  if (problem && (!data || data.brandId !== brandId))
     return (
       <main className="center">
         <p role="alert">{t(problem)}</p>
@@ -265,6 +281,7 @@ function Dashboard({
     liveNetworks: catalog.liveNetworks,
     demoEnabled: catalog.demoEnabled,
     navigate,
+    calendarView,
     edit: (editor) => {
       setPostId("");
       setEditor(editor);
@@ -282,6 +299,20 @@ function Dashboard({
   };
   const today = new Date();
   const View = pages[page];
+  const workerStatus = overview.paused
+    ? "paused"
+    : !overview.workerOnline
+      ? "offline"
+      : !overview.deliveryEnabled
+        ? "deliveryOff"
+        : "online";
+  const workerNotice = overview.paused
+    ? "allPaused"
+    : !overview.workerOnline
+      ? "offlineDetail"
+      : !overview.deliveryEnabled
+        ? "workerNoSend"
+        : null;
   return (
     <Context.Provider value={value}>
       <div className="shell">
@@ -358,10 +389,8 @@ function Dashboard({
           </nav>
           <div className="rail-foot">
             <button className="worker" onClick={() => navigate("settings")}>
-              <i
-                className={overview.paused ? "paused" : overview.workerOnline ? "online" : "offline"}
-              />
-              {t(overview.paused ? "paused" : overview.workerOnline ? "online" : "offline")}
+              <i className={workerStatus === "deliveryOff" ? "paused" : workerStatus} />
+              {t(workerStatus)}
             </button>
             <a href={source} target="_blank" rel="noreferrer">
               {t("source")}
@@ -441,14 +470,39 @@ function Dashboard({
                 </button>
               </div>
             )}
-            {problem && <div className="error">{t(problem)}</div>}
-            {(overview.paused || !overview.workerOnline) && (
-              <div className="notice">
-                <AlertCircle size={17} />
-                {t(overview.paused ? "allPaused" : "offlineDetail")}
+            {problem && (
+              <div className="error wrap" role="alert">
+                {t(problem)}
+                <button className="text-btn" onClick={refresh}>
+                  {t("retry")}
+                </button>
               </div>
             )}
-            <View />
+            {(workerNotice || overview.blockedDeliveries > 0) && (
+              <div className="notice wrap delivery-notice" role="status">
+                <AlertCircle size={17} />
+                <span>{t(workerNotice ?? "blockedHelp")}</span>
+                {overview.blockedDeliveries > 0 && (
+                  <a
+                    href="#calendar/blocked"
+                    className="text-btn"
+                    onClick={(event) => {
+                      if (
+                        calendarView === "blocked" &&
+                        !event.metaKey &&
+                        !event.ctrlKey &&
+                        !event.shiftKey
+                      )
+                        setCalendarVisit((visit) => visit + 1);
+                    }}
+                  >
+                    {t("blocked")} · {overview.blockedDeliveries.toLocaleString(language)}
+                    <ArrowUpRight size={15} />
+                  </a>
+                )}
+              </div>
+            )}
+            <View key={calendarView && calendarView + calendarVisit} />
           </div>
         </main>
         {creating && (

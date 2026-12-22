@@ -1,6 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { Monitor, ShieldCheck, KeyRound } from "lucide-react";
+import { Monitor, ShieldCheck, KeyRound, LogOut, CircleCheck, CircleAlert } from "lucide-react";
 import { useStudio, useAction, useQuery, api, requestId, dateLabel, Spinner } from "./common";
 
 export type Grant = {
@@ -18,13 +18,16 @@ export type Grant = {
 type Session = { id: string; current: boolean; createdAt: string; expiresAt: string };
 type Audit = { id: string; label: string; action: string; outcome: string; createdAt: string };
 const pageSize = 20;
-export function useOwnerList<T>(operation: "list_access" | "list_sessions" | "get_audit") {
+export function useOwnerList<T>(
+  operation: "list_access" | "list_sessions" | "get_audit",
+  filters: { kind?: string; outcome?: string } = {},
+) {
   const [offset, setOffset] = useState(0);
   const { data, error } = useQuery<{
     items: T[];
     hasMore: boolean;
     connected?: { brandId: string; client: string }[];
-  }>(operation, { offset, limit: pageSize });
+  }>(operation, { offset, limit: pageSize, ...filters });
   return { data, error, offset, setOffset };
 }
 type ListQuery<T> = ReturnType<typeof useOwnerList<T>>;
@@ -125,7 +128,30 @@ export function Sessions() {
   const query = useOwnerList<Session>("list_sessions");
   return (
     <>
-      <h2>{t("otherSessions")}</h2>
+      <div className="toolbar-row">
+        <h2>{t("otherSessions")}</h2>
+        {query.data?.items.some((item) => !item.current) && (
+          <button
+            type="button"
+            className="secondary danger"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                if (!confirm(t("endOthersConfirm"))) return;
+                const { ended } = await api<{ ended: number }>("end_other_sessions", {
+                  requestId: requestId(),
+                });
+                query.setOffset(0);
+                refresh();
+                notify(t("endedSessions") + " · " + ended.toLocaleString(language));
+              })
+            }
+          >
+            <LogOut size={15} />
+            {t("endOthers")}
+          </button>
+        )}
+      </div>
       <p>
         {t("sessionNote")}{" "}
         <a className="text-btn" href="#access">
@@ -158,6 +184,8 @@ export function Sessions() {
                   run(async () => {
                     if (!confirm(t("sessionEndConfirm"))) return;
                     await api("end_session", { grantId: item.id, requestId: requestId() });
+                    if (query.data?.items.length === 1 && query.offset)
+                      query.setOffset(query.offset - pageSize);
                     refresh();
                     notify(t("sessionEnded"));
                   })
@@ -174,24 +202,67 @@ export function Sessions() {
 }
 export function Activity() {
   const { brand, language, t } = useStudio();
-  const query = useOwnerList<Audit>("get_audit");
+  const [kind, setKind] = useState(""),
+    [outcome, setOutcome] = useState("");
+  const query = useOwnerList<Audit>("get_audit", {
+    kind: kind || undefined,
+    outcome: outcome || undefined,
+  });
   return (
     <section className="card">
-      <div className="section-head">
+      <div className="section-head wrap">
         <h2>{t("activity")}</h2>
+        <div className="filters">
+          <select
+            aria-label={t("auditSource")}
+            value={kind}
+            onChange={(event) => {
+              query.setOffset(0);
+              setKind(event.target.value);
+            }}
+          >
+            <option value="">{t("allAccess")}</option>
+            <option value="session">{t("otherSessions")}</option>
+            <option value="token">{t("manualKey")}</option>
+            <option value="oauth">OAuth</option>
+          </select>
+          <select
+            aria-label={t("auditResult")}
+            value={outcome}
+            onChange={(event) => {
+              query.setOffset(0);
+              setOutcome(event.target.value);
+            }}
+          >
+            <option value="">{t("allResults")}</option>
+            <option value="success">{t("auditSuccess")}</option>
+            <option value="error">{t("auditProblems")}</option>
+          </select>
+        </div>
       </div>
       <OwnerList<Audit>
         query={query}
         empty="noActivity"
         item={(item) => (
           <div className="owner-entry audit-entry" key={item.id}>
+            {item.outcome === "success" ? (
+              <CircleCheck size={18} className="audit-ok" aria-hidden />
+            ) : (
+              <CircleAlert size={18} className="danger" aria-hidden />
+            )}
             <div className="grow">
-              <b>{item.action}</b>
+              <b>{t(item.action)}</b>
               <small>
-                {item.label} · {item.outcome}
+                {item.label && <>{item.label} · </>}
+                {t(item.outcome === "success" ? "auditSuccess" : item.outcome)}
               </small>
             </div>
-            <small>{dateLabel(item.createdAt, language, brand.timezone)}</small>
+            <small>
+              {dateLabel(item.createdAt, language, brand.timezone, {
+                dateStyle: "medium",
+                timeStyle: "medium",
+              })}
+            </small>
           </div>
         )}
       />

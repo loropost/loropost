@@ -366,6 +366,7 @@
   color: var(--danger);
   background: var(--error-bg);
 }
+.state.blockedStatus,
 .state.partial,
 .state.action_required,
 .state.paused {
@@ -492,6 +493,7 @@
   color: var(--danger);
   background: var(--error-bg);
 }
+.event.blockedStatus,
 .event.partial {
   background: var(--caution-bg);
   color: var(--caution);
@@ -889,4 +891,72 @@ details .secret {
 .policy-links .check input {
   margin-top: 3px;
   flex-shrink: 0;
+}
+
+.filter-search {
+  position: relative;
+  flex: 1 1 238px;
+  color: var(--muted);
+}
+.filter-search > svg,
+.filter-search > button {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.filter-search > svg {
+  left: 13px;
+  pointer-events: none;
+}
+.filter-search > button {
+  right: 4px;
+}
+.collection-filters .filter-search input[type="search"] {
+  height: 40px;
+  padding: 8px 40px 8px 38px;
+  font-size: 13px;
+}
+.filter-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.collection-filters select {
+  max-width: 190px;
+  height: 40px;
+  text-overflow: ellipsis;
+}
+.delivery-notice > span {
+  flex: 1 1 200px;
+}
+.audit-ok {
+  color: var(--green);
+}
+@media (max-width: 720px) {
+  .collection-filters .filter-search {
+    flex-basis: 100%;
+  }
+  .collection-filters select {
+    max-width: 100%;
+    flex: 1 1 132px;
+  }
+}
+.batch-spacing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 15px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.batch-spacing > .grow {
+  flex: 1 1 255px;
+}
+.batch-spacing small {
+  display: block;
+  margin-top: 3px;
+}
+.batch-spacing select {
+  max-width: 142px;
+  font-size: 13px;
+  padding: 8px;
 }

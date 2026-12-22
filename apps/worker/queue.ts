@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { effectiveContent } from "../../packages/contracts/index";
 import { deliveryWindowMs } from "../../packages/core/runtime";
 import { pool, first, transaction } from "../../packages/db/index";
 import {
@@ -49,34 +50,61 @@ async function claim(options: Options) {
  JOIN workspaces w ON w.id=t.workspace_id JOIN brands b ON b.id=t.brand_id JOIN social_accounts a ON a.id=t.account_id
  WHERE t.state IN ('queued','processing','sending') AND t.run_at<=$1 AND (t.lease_until IS NULL OR t.lease_until<clock_timestamp())
  AND a.state='active' AND NOT w.paused AND ($2::uuid IS NULL OR t.workspace_id=$2)
+ AND CASE WHEN b.simulated THEN $3::boolean ELSE a.network=ANY($4::text[]) END
  ORDER BY t.run_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1`,
-      [now, options.workspaceId],
+      [now, options.workspaceId, demoEnabled(), options.live ? liveNetworks() : []],
     );
     if (!row) return;
     const operation =
       row.state === "sending" ? "reconcile" : row.state === "processing" ? "poll" : "send";
-    const enabled = row.simulated
-      ? demoEnabled()
-      : liveNetworks().includes(row.network) && !!options.live;
     const expired = (time: number, windowMs: number) =>
       !row.requestedAt ||
       time - row.requestedAt.getTime() > windowMs ||
       (row.nativeAt != null && time >= row.nativeAt.getTime());
     const late = operation === "send" && expired(now.getTime(), maxDelay);
-    if (!row.approved || !enabled || late) {
-      const reason = !row.approved ? "approval_revoked" : !enabled ? "provider_disabled" : "too_late";
+    const hold = async (reason: string) => {
+      // Preserve provider evidence and let the next destination advance. A broken
+      // checkpoint must never turn a poll into a fresh send.
+      const state = operation === "send" && row.encrypted === null ? "action_required" : "uncertain";
       await db.query(
-        "UPDATE post_targets SET state='action_required',error_code=$2,run_at=NULL,lease_until=NULL,lease_id=NULL WHERE id=$1",
-        [row.id, reason],
+        "UPDATE post_targets SET state=$3,error_code=$2,run_at=NULL,lease_until=NULL,lease_id=NULL WHERE id=$1",
+        [row.id, reason, state],
+      );
+      await db.query(
+        "UPDATE delivery_attempts SET finished_at=clock_timestamp(),outcome=$2,error_code=$3 WHERE target_id=$1 AND finished_at IS NULL",
+        [row.id, state, reason],
       );
       return null;
-    }
-    const media = (
-      await db.query(
-        `SELECT a.id,a.mime,a.object_key AS key,a.size_bytes::float8 AS size,a.duration_ms AS "durationMs" FROM post_media m JOIN media_assets a ON a.id=m.media_id WHERE m.post_id=$1 AND m.revision=$2 AND a.status='ready'`,
-        [row.postId, row.revision],
-      )
-    ).rows;
+    };
+    if (!row.approved) return hold("approval_revoked");
+    if (late) return hold("too_late");
+    let checkpoint: Checkpoint | undefined;
+    if (row.encrypted !== null) {
+      if (operation === "send") return hold("checkpoint_unavailable");
+      try {
+        checkpoint = unseal<Checkpoint>(row.encrypted, "delivery:" + row.id);
+      } catch {
+        return hold("checkpoint_unavailable");
+      }
+      if (typeof checkpoint?.step !== "string" || !checkpoint.step)
+        return hold("checkpoint_unavailable");
+    } else if (operation === "poll") return hold("checkpoint_unavailable");
+    // A missing file on one variant must not block other accounts or a receipt lookup.
+    const target = row.content.targets.find((item) => item.accountId === row.accountId);
+    if (!target && operation !== "reconcile") return hold("invalid_destination");
+    const required = new Set(target ? effectiveContent(row.content, target).mediaIds : []);
+    if (target?.coverId) required.add(target.coverId);
+    const media = required.size
+      ? (
+          await db.query(
+            `SELECT a.id,a.mime,a.object_key AS key,a.size_bytes::float8 AS size,a.duration_ms AS "durationMs"
+           FROM post_media m JOIN media_assets a ON a.id=m.media_id WHERE m.post_id=$1 AND m.revision=$2
+           AND a.status='ready' AND a.id=ANY($3::uuid[])`,
+            [row.postId, row.revision, [...required]],
+          )
+        ).rows
+      : [];
+    if (operation !== "reconcile" && media.length !== required.size) return hold("media_not_ready");
     const attempt = row.attempt + Number(operation === "send"),
       polls = row.polls + Number(operation !== "send");
     if (operation === "reconcile")
@@ -100,7 +128,7 @@ async function claim(options: Options) {
       operation,
       lease,
       media,
-      checkpoint: row.encrypted ? unseal<Checkpoint>(row.encrypted, "delivery:" + row.id) : undefined,
+      checkpoint,
       async save(checkpoint) {
         const saved = await pool().query(
           "UPDATE post_targets SET checkpoint=$3 WHERE id=$1 AND lease_id=$2 AND state='sending' AND lease_until>clock_timestamp()",
@@ -233,7 +261,20 @@ export async function deliverOne(options: Options = {}) {
           .reconcile(task)
           .catch(() => ({ state: "uncertain" as const, reason: "no_receipt" }));
     }
-    await finish(task, result, options.now ?? new Date());
+    const now = options.now ?? new Date();
+    try {
+      await finish(task, result, now);
+    } catch (error) {
+      // Never re-send or attach another target's receipt after the unique index rejects it.
+      const conflict = error as { code?: string; constraint?: string };
+      if (
+        result.state !== "published" ||
+        conflict?.code !== "23505" ||
+        conflict.constraint !== "one_remote_receipt"
+      )
+        throw error;
+      await finish(task, { state: "uncertain", reason: "receipt_conflict" }, now);
+    }
     return true;
   } finally {
     clearInterval(renew);

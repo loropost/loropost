@@ -40,7 +40,11 @@ El panel se abre en modo claro. Pulsa la luna junto al idioma para activar el **
 4. Abre la publicación desde el calendario. Si una entrega falla, reintenta solo ese destino. Ante un resultado incierto, comprueba primero si la red ya publicó la pieza.
 5. En **Analíticas**, elige todas las plataformas o una concreta y filtra por canal. En **Resumen** puedes comparar periodos y en **Publicaciones** puedes buscar, ordenar y abrir el historial de cada pieza. Consulta la [guía de métricas](docs/analytics.md) para interpretar los contadores.
 
-Para preparar varias piezas, abre **Calendario → Programar lote** y descarga la [plantilla CSV](apps/web/public/loropost.csv). Puedes importar hasta 50 borradores. Revisa los horarios y los posibles conflictos antes de confirmar. Consulta la [guía de importación](docs/import.md) para conocer las columnas admitidas.
+Para preparar varias piezas, abre **Calendario → Programar lote** y descarga la [plantilla CSV](apps/web/public/loropost.csv). Puedes importar hasta 50 borradores. Elige la hora del primero y pulsa **Aplicar intervalo** para distribuirlos en el orden de selección. Si dos publicaciones coinciden en la misma cuenta y a la misma hora, revisa el aviso antes de confirmar. Consulta la [guía de importación](docs/import.md) para conocer las columnas admitidas.
+
+El **Calendario** permite buscar por título, texto, variante o canal. Pulsa **Envíos bloqueados** para ver qué cuentas están afectadas y abre una publicación para consultar el motivo. En **Biblioteca** puedes buscar por nombre, filtrar por formato y estado, y ordenar por fecha o tamaño.
+
+En **Ajustes → Sesiones** puedes cerrar las demás sesiones del navegador y conservar la actual. En **Historial de acceso** puedes filtrar por origen y resultado, incluidos los intentos fallidos. Las claves de API y MCP se gestionan por separado.
 
 ## Conectar una IA
 

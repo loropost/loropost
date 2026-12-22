@@ -32,6 +32,7 @@ import {
 import { localTime, resolveLocal } from "@loro/contracts/time";
 import {
   type Editor,
+  reserveSlot,
   api,
   requestId,
   Group,
@@ -597,10 +598,16 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
         throw new Error("stale_revision");
       if (review.creatorMode && !consent) throw new Error("consent_required");
       const common = { brandId, requestId: decisionKey, ...saved, creatorMode: review?.creatorMode };
-      await api(
-        later ? "schedule_post" : "publish_now",
-        later ? { ...common, at: instant(timing), timezone: timing.zone } : common,
-      );
+      if (later) {
+        if (
+          !(await reserveSlot(
+            "schedule_post",
+            { ...common, at: instant(timing), timezone: timing.zone },
+            t,
+          ))
+        )
+          return;
+      } else await api("publish_now", common);
       notify(t(later ? "postScheduled" : "postQueued"));
       refresh();
       inspect(saved.postId);
