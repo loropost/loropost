@@ -178,3 +178,137 @@ test("YouTube checks age, receipt expiry and Pacific reporting days independentl
   );
   await assert.rejects(execute(actor, "export_analytics", { brandId, accountId }), /export_restricted/);
 });
+
+test("dashboard filters channels inside a brand, snapshots once per post and compares equal periods", async (t) => {
+  const ctx = await fixture(),
+    other = await fixture();
+  t.after(ctx.dispose);
+  t.after(other.dispose);
+  const { actor, brandId, workspaceId } = ctx;
+  const one = await ctx.addAccount(),
+    two = await ctx.addAccount(),
+    three = await ctx.addAccount("success", "tiktok");
+  const outside = await other.addAccount();
+  for (const id of [one, two, three]) {
+    await pool().query(
+      `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,source)
+      SELECT $1,$2,$3,remote,metric,current_date-age,value,'demo' FROM
+       (VALUES ('','followers',0,0),('','followers',6,12),('','followers',7,8),('','followers',13,10),('','followers',14,3),
+       ('same','likes',0,3),('same','likes',1,1),('same','views',1,24),('older','views',7,25)) v(remote,metric,age,value)`,
+      [workspaceId, brandId, id],
+    );
+  }
+  const query = { brandId, days: 7 };
+  const all = await execute(actor, "get_analytics_dashboard", query);
+  assert.equal(all.items.length, 12);
+  assert.equal(all.posts.length, 6);
+  const filtered = await execute(actor, "get_analytics_dashboard", { ...query, network: "instagram" });
+  assert.deepEqual(
+    new Set(filtered.posts.map((row: { accountId: string }) => row.accountId)),
+    new Set([one, two]),
+  );
+  const single = await execute(actor, "get_analytics_dashboard", {
+    ...query,
+    accountId: one,
+    network: "instagram",
+  });
+  assert.deepEqual(
+    single.items.map((row: { value: number; previous: boolean }) => [row.value, row.previous]),
+    [
+      [10, true],
+      [8, true],
+      [12, false],
+      [0, false],
+    ],
+  );
+  assert.deepEqual(
+    single.posts.map((row: { value: number }) => row.value),
+    [3, 24],
+  );
+  const earlier = await execute(actor, "get_analytics_dashboard", {
+    ...query,
+    offsetDays: 7,
+    accountId: one,
+  });
+  assert.equal(earlier.posts[0].remoteId, "older");
+  const history = await execute(actor, "get_analytics_dashboard", {
+    ...query,
+    accountId: two,
+    remoteId: "same",
+  });
+  assert.equal(history.items.length, 3);
+  assert.equal(history.posts.length, 0);
+  const exported = await execute(actor, "export_analytics_dashboard", { ...query, accountId: one });
+  assert.equal(exported.items.length, 2);
+  for (const input of [
+    { accountId: outside },
+    { accountId: two, network: "tiktok" },
+    { remoteId: "same" },
+    { days: 91 },
+    { offsetDays: -1 },
+  ]) {
+    await assert.rejects(execute(actor, "get_analytics_dashboard", { ...query, ...input }));
+  }
+  await assert.rejects(
+    execute({ ...actor, kind: "token" }, "get_analytics_dashboard", query),
+    /forbidden/,
+  );
+  await pool().query("UPDATE social_accounts SET state='disconnected' WHERE id=$1", [one]);
+  assert.equal((await execute(actor, "get_analytics_dashboard", query)).posts.length, 4);
+});
+
+test("dashboard uses completed Pacific dates and excludes live YouTube from mixed exports", async (t) => {
+  const ctx = await channel();
+  t.after(ctx.dispose);
+  const { actor, brandId, accountId } = ctx;
+  const other = await ctx.addAccount();
+  const day = Temporal.Now.plainDateISO("America/Los_Angeles");
+  await syncOne(async () => ({
+    samples: [
+      { metric: "views", value: 93 },
+      { metric: "views", remoteId: "video", value: 64 },
+      ...[0, 1, 7, 8].map((i) => ({
+        metric: "daily_views",
+        timezone: "America/Los_Angeles",
+        period: day.subtract({ days: i }).toString(),
+        value: i,
+      })),
+    ],
+  }));
+  const query = { brandId, days: 7 };
+  const report = await execute(actor, "get_analytics_dashboard", query);
+  assert.equal(report.pacificEnd, day.subtract({ days: 1 }).toString());
+  const exact = await execute(actor, "get_analytics_dashboard", {
+    brandId,
+    days: 1,
+    through: day.subtract({ days: 7 }).toString(),
+  });
+  assert.equal(exact.items.length, 1);
+  assert.equal(exact.items[0].value, 7);
+  await assert.rejects(
+    execute(actor, "get_analytics_dashboard", { ...query, through: "2099-12-24" }),
+    /invalid_input/,
+  );
+  assert.deepEqual(
+    report.items.map((row: { value: number }) => row.value),
+    [7, 1, 93],
+  );
+  assert.equal(report.posts.length, 1);
+  await assert.rejects(
+    execute(actor, "export_analytics_dashboard", { ...query, accountId }),
+    /export_restricted/,
+  );
+  await pool().query(
+    `INSERT INTO metric_samples(workspace_id,brand_id,account_id,metric,period,value,source) VALUES($1,$2,$3,'followers',current_date,2,'instagram')`,
+    [ctx.workspaceId, brandId, other],
+  );
+  const csv = await execute(actor, "export_analytics_dashboard", query);
+  assert.equal(csv.items.length, 1);
+  assert.equal(csv.items[0].accountId, other);
+  assert.equal(csv.posts.length, 0);
+  await pool().query(
+    "UPDATE metric_samples SET collected_at=now()-interval '30 days' WHERE account_id=$1",
+    [accountId],
+  );
+  assert.equal((await execute(actor, "get_analytics_dashboard", query)).items.length, 1);
+});

@@ -39,7 +39,7 @@ The dashboard starts in light mode. Use the moon or sun next to the language sel
 
 | Task | Guide |
 | --- | --- |
-| Understand delivery status, post rankings and reporting gaps | [Analytics](docs/analytics.md) |
+| Filter by platform and channel, compare periods and explore post performance | [Analytics](docs/analytics.md) |
 | Check media permissions and provider review requirements | [Social connectors](docs/providers.md) and [operator policies](docs/operator-policies.md) |
 | Plan a controlled migration from another scheduler | [Account pilot](docs/pilot.md) |
 | Run a local installation or prepare a deployment | [Operations](docs/operations.md), [upgrades](docs/upgrading.md) and [Railway](docs/railway.md) |

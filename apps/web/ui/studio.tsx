@@ -429,16 +429,18 @@ function Dashboard({
             </div>
           </header>
           <div className="container">
-            <div className="page-title">
-              <h1>{t(page)}</h1>
-              <button
-                className="primary"
-                onClick={() => (accounts.length ? setEditor({}) : navigate("connections"))}
-              >
-                <Plus size={18} />
-                {t("newPost")}
-              </button>
-            </div>
+            {page !== "analytics" && (
+              <div className="page-title">
+                <h1>{t(page)}</h1>
+                <button
+                  className="primary"
+                  onClick={() => (accounts.length ? setEditor({}) : navigate("connections"))}
+                >
+                  <Plus size={18} />
+                  {t("newPost")}
+                </button>
+              </div>
+            )}
             {problem && <div className="error">{t(problem)}</div>}
             {(overview.paused || !overview.workerOnline) && (
               <div className="notice">

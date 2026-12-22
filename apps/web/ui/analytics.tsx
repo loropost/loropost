@@ -1,363 +1,579 @@
 "use client";
 import { useState } from "react";
-import { BarChart3, Download, RefreshCw, ArrowRight } from "lucide-react";
 import {
+  ArrowLeft,
+  BarChart3,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Layers3,
+  LayoutGrid,
+  RefreshCw,
+  SquarePen,
+  X,
+} from "lucide-react";
+import type { Account, Network } from "@loro/contracts/index";
+import {
+  api,
+  ApiError,
+  dateLabel,
+  Empty,
+  Modal,
+  NetworkIcon,
+  networkLabels,
+  networks,
+  requestId,
+  Spinner,
   useAction,
   useQuery,
   useStudio,
-  api,
-  requestId,
-  NetworkIcon,
-  networkLabels,
-  Empty,
-  Spinner,
-  dateLabel,
 } from "./common";
-import type { Account } from "@loro/contracts/index";
-type Observation = {
-  metric: string;
-  period: string;
-  value: number;
-  unit: string;
-  source: string;
-  remoteId: string;
-  remoteTitle?: string;
-  timezone?: string;
-  collectedAt: string;
-};
-type Metrics = { availability: string; items: Observation[]; account: Account };
-const csvCell = (text: string) =>
-  '"' + (/^[\s=+@-]/.test(text) ? "'" : "") + text.replaceAll('"', '""') + '"';
-function Chart({ points }: { points: Observation[] }) {
+import {
+  csv,
+  day,
+  filterPosts,
+  initialFilter,
+  publications,
+  seriesFor,
+  shift,
+  type Dashboard,
+  type Period,
+  type PostFilter,
+  type Publication,
+} from "./analytics-data";
+import { MetricCard, Trend } from "./analytics-charts";
+import { Breakdown, PostFilters, PostList } from "./analytics-posts";
+import "./analytics.css";
+
+type Detail = { accountId: string; remoteId: string; title: string; metric: string };
+const today = () => new Date().toISOString().slice(0, 10);
+
+function Dates({ period, change }: { period: Period; change: (value: Period) => void }) {
   const { language, t } = useStudio();
-  if (!points.length) return <Empty icon={<BarChart3 />} title={t("noData")} />;
-  const min = Math.min(...points.map((p) => p.value)),
-    max = Math.max(...points.map((p) => p.value));
-  const low = Math.max(0, min - Math.max((max - min) / 4, 1)),
-    high = max + Math.max((max - min) / 4, 1);
-  const start = Date.parse(points[0].period),
-    end = Date.parse(points.at(-1)!.period);
-  const coords = points.map((point) => ({
-    x: start === end ? 335 : 42 + (600 * (Date.parse(point.period) - start)) / (end - start),
-    y: 193 - (170 * (point.value - low)) / (high - low),
-    point,
-  }));
-  const segments: (typeof coords)[] = [];
-  for (const coord of coords) {
-    const previous = segments.at(-1)?.at(-1);
-    if (!previous || Date.parse(coord.point.period) - Date.parse(previous.point.period) > 86400000)
-      segments.push([]);
-    segments.at(-1)!.push(coord);
+  const { days, through } = period;
+  const end = through ?? shift(today(), -period.offsetDays);
+  const offsetDays = (Date.parse(today()) - Date.parse(end)) / day;
+  const start = shift(end, 1 - days);
+  function move(offset: number) {
+    change(
+      through
+        ? { days, through: shift(today(), -offset), offsetDays: 0 }
+        : { days, offsetDays: offset },
+    );
   }
-  const last = points.at(-1)!;
-  const number = (value: number) =>
-    value.toLocaleString(language, { notation: "compact", maximumFractionDigits: 1 });
+  const [range, setRange] = useState<{ from: string; to: string }>();
+  const label = (d: string) =>
+    dateLabel(d, language, "UTC", {
+      day: "numeric",
+      month: "short",
+      year: d.slice(0, 4) !== today().slice(0, 4) ? "numeric" : undefined,
+    });
+  const length = range ? (Date.parse(range.to) - Date.parse(range.from)) / day + 1 : 0;
+  const valid =
+    !!range && length >= 1 && length <= 90 && range.to <= today() && range.to >= shift(today(), -3650);
   return (
-    <div className="chart">
-      <svg viewBox="0 0 670 220" role="img" aria-label={t(points[0].metric)}>
-        <defs>
-          <linearGradient id="chartFill" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop stopColor="var(--chart-area)" stopOpacity=".22" />
-            <stop offset="1" stopColor="var(--chart-area)" stopOpacity=".01" />
-          </linearGradient>
-        </defs>
-        {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
-          <g key={fraction}>
-            <line
-              x1="42"
-              x2="642"
-              y1={23 + fraction * 170}
-              y2={23 + fraction * 170}
-              stroke="var(--chart-grid)"
-              strokeDasharray="4 4"
-            />
-            <text x="0" y={27 + fraction * 170}>
-              {number(high - (high - low) * fraction)}
-            </text>
-          </g>
-        ))}
-        {segments.map((segment) => {
-          if (segment.length < 2) return null;
-          const path = segment.map(({ x, y }, i) => (i ? "L" : "M") + x + " " + y).join(" ");
-          return (
-            <g key={segment[0].point.period}>
-              <path
-                d={path + "L" + segment.at(-1)!.x + " 193H" + segment[0].x + "Z"}
-                fill="url(#chartFill)"
+    <div className="ins-dates">
+      <button
+        aria-label={t("previousPeriod")}
+        disabled={offsetDays + days > 3650}
+        onClick={() => move(offsetDays + days)}
+      >
+        <ChevronLeft size={16} />
+      </button>
+      <button
+        className="ins-date-button"
+        aria-label={t("customDates")}
+        onClick={() => setRange({ from: start, to: end })}
+      >
+        <CalendarDays size={16} />
+        {label(start)} – {label(end)}
+        <ChevronDown size={14} />
+      </button>
+      <button
+        aria-label={t("nextPeriod")}
+        disabled={!offsetDays}
+        onClick={() => move(Math.max(offsetDays - days, 0))}
+      >
+        <ChevronRight size={16} />
+      </button>
+      {range && (
+        <Modal title={t("customDates")} close={() => setRange(undefined)}>
+          <form
+            className="modal-body flow"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid) {
+                change({
+                  days: length,
+                  offsetDays: 0,
+                  through: range.to,
+                });
+                setRange(undefined);
+              }
+            }}
+          >
+            <label className="field">
+              {t("startDate")}
+              <input
+                type="date"
+                required
+                max={today()}
+                value={range.from}
+                onChange={(e) => setRange({ ...range, from: e.target.value })}
               />
-              <path
-                d={path}
-                fill="none"
-                stroke="var(--chart-line)"
-                strokeWidth="2.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            </label>
+            <label className="field">
+              {t("endDate")}
+              <input
+                type="date"
+                required
+                min={shift(today(), -3650)}
+                max={today()}
+                value={range.to}
+                onChange={(e) => setRange({ ...range, to: e.target.value })}
               />
-            </g>
-          );
-        })}
-        {coords.map(({ x, y, point }, index) => (
-          <g key={point.period}>
-            <circle r={points.length > 40 ? 2 : 4} fill="var(--chart-line)" cx={x} cy={y}>
-              <title>
-                {point.period} · {point.value.toLocaleString(language)}
-              </title>
-            </circle>
-            {(index === 0 ||
-              index === points.length - 1 ||
-              (index % Math.max(1, Math.ceil(points.length / 5)) === 0 &&
-                index < points.length - 2)) && (
-              <text x={x} y="216" textAnchor="middle">
-                {dateLabel(point.period, language, "UTC", { day: "numeric", month: "short" })}
-              </text>
-            )}
-          </g>
-        ))}
-      </svg>
-      <div className="toolbar-row">
-        <small>
-          {t("lastObservation")} · {last.period} · {last.timezone || "UTC"} · {t(last.unit)}
-        </small>
-        <small>
-          {t("capturedAt")} · {dateLabel(last.collectedAt, language, "UTC")} UTC
-        </small>
-      </div>
-      {points.length === 1 && <p>{t("singlePoint")}</p>}
-      {segments.length > 1 && <p className="notice">{t("metricsGap")}</p>}
-      {last.timezone === "America/Los_Angeles" && last.source === "youtube" && (
-        <p>{t("dailyPacific")}</p>
+            </label>
+            <p className={valid ? "" : "error"}>{t("rangeHelp")}</p>
+            <button className="primary" type="submit" disabled={!valid}>
+              {t("applyDates")}
+            </button>
+          </form>
+        </Modal>
       )}
-      <details>
-        <summary>
-          {t("observations")} ({points.length})
-        </summary>
-        <p>{t("snapshotsInfo")}</p>
-        {points.map((item) => (
-          <div key={item.period} className="toolbar-row">
-            <small>
-              {item.period} · {item.timezone || "UTC"}
-            </small>
-            <b>{item.value.toLocaleString(language)}</b>
-          </div>
-        ))}
-      </details>
     </div>
   );
 }
-export function Analytics() {
-  const { accounts, brand, language, t, notify, refresh, navigate } = useStudio();
-  const [selected, setSelected] = useState(""),
-    [days, setDays] = useState(30),
-    [format, setFormat] = useState("");
-  const [remoteId, setRemoteId] = useState(""),
-    [metric, setMetric] = useState(""),
-    [ranking, setRanking] = useState("views");
-  const account = accounts.find((a) => a.id === selected) ?? accounts[0];
-  const accountId = account?.id,
-    brandId = brand.id;
-  const query = { brandId, days, accountId, remoteId: remoteId || undefined };
-  const { data, error } = useQuery<Metrics>("get_analytics", query, !!accountId);
-  const top = useQuery<Metrics>(
-    "get_top_posts",
-    { brandId, accountId, days, metric: ranking, format: format || undefined },
-    !!accountId,
+
+function ChannelStatus({ accounts, truncated }: { accounts: Account[]; truncated: string[] }) {
+  const { t, language, brand } = useStudio();
+  return (
+    <div className="ins-status">
+      {accounts.map((a) => {
+        const warning =
+          a.state !== "active" ? a.state : a.syncError || (!a.lastSyncedAt ? "pending" : "");
+        return (
+          <div key={a.id}>
+            <NetworkIcon network={a.network} size={16} />
+            <span className="truncate" dir="auto">
+              {a.name}
+            </span>
+            {a.lastSyncedAt && (
+              <small>
+                {t("lastSync")} · {dateLabel(a.lastSyncedAt, language, brand.timezone)}
+              </small>
+            )}
+            {warning && <small className="ins-warning">{t(warning)}</small>}
+            {truncated.includes(a.id) && <small className="ins-warning">{t("reportLimit")}</small>}
+          </div>
+        );
+      })}
+    </div>
   );
-  const { busy, run } = useAction();
-  if (!account)
-    return (
-      <section className="card">
-        <Empty icon={<BarChart3 />} title={t("noAccounts")}>
-          <button className="secondary" onClick={() => navigate("connections")}>
-            {t("connect")}
-          </button>
-        </Empty>
-      </section>
-    );
-  const latest = new Map(data?.items.map((point) => [point.metric, point]));
-  const active = latest.has(metric) ? metric : latest.keys().next().value;
-  const points = data?.items.filter((point) => point.metric === active) ?? [];
+}
+
+function Report({
+  accounts,
+  dashboard,
+  days,
+  detail,
+  tab,
+  filter,
+  change,
+  select,
+  open,
+  showAll,
+}: {
+  accounts: Account[];
+  dashboard?: Dashboard;
+  days: number;
+  detail?: Detail;
+  tab: string;
+  filter: PostFilter;
+  change: (filter: PostFilter) => void;
+  select: (id: string) => void;
+  open: (post: Publication, metric: string) => void;
+  showAll: (sort?: string) => void;
+}) {
+  const { brand, t } = useStudio();
+  const [metric, setMetric] = useState(detail?.metric ?? "");
+  const [compare, setCompare] = useState(false);
+  if (!dashboard) return <Spinner />;
+  const multi = accounts.length > 1;
+  const restricted = !brand.simulated && accounts[0].network === "youtube";
+  const ids = new Set(accounts.map((a) => a.id));
+  const items = dashboard.items.filter((p) => ids.has(p.accountId));
+  const posts = publications(accounts, dashboard.posts);
+  const { keys, active, cards, lines } = seriesFor(accounts, items, metric, !!detail);
+  const single = accounts[0];
+  const endFor = (zone?: string) =>
+    zone === "America/Los_Angeles" && restricted ? dashboard.pacificEnd : dashboard.end;
+  const canCompare = !restricted && lines.some((s) => s.previous.length > 0);
+  const summary = !!detail || tab === "home";
+  const heading = detail ? "postMetrics" : multi ? "channelMetrics" : "accountMetrics";
+  return (
+    <section className="ins-report">
+      <div className="ins-context">
+        <div>
+          {!multi && <NetworkIcon network={single.network} size={22} />}
+          <h2>{t(heading)}</h2>
+          {!multi && (
+            <span className="truncate" dir="auto">
+              {single.name}
+            </span>
+          )}
+          {multi && <span className="ins-channel-count">{accounts.length}</span>}
+        </div>
+        {summary && canCompare && (
+          <label className="check">
+            <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+            {t("comparePrevious")}
+          </label>
+        )}
+      </div>
+      {detail && <h3 dir="auto">{detail.title || detail.remoteId}</h3>}
+      {summary && (
+        <>
+          {active && (
+            <div className="ins-stats">
+              {cards.map((s) => (
+                <MetricCard
+                  key={multi ? s.account.id : s.metric}
+                  series={s}
+                  days={days}
+                  channel={multi}
+                  active={active === s.metric}
+                  end={endFor(s.points[0]?.timezone)}
+                  compare={!restricted}
+                  choose={() => (multi ? select(s.account.id) : setMetric(s.metric))}
+                />
+              ))}
+            </div>
+          )}
+          <div className={"ins-visuals" + (detail ? " ins-full" : "")}>
+            {lines.length ? (
+              <Trend
+                key={active}
+                {...{ lines, cards, active, keys, days, restricted }}
+                pick={setMetric}
+                detail={!!detail}
+                end={endFor(lines[0].points[0].timezone)}
+                channel={multi}
+                compare={canCompare && compare}
+              />
+            ) : (
+              <div className="card ins-blank">
+                <Empty icon={<BarChart3 />} title={t("noData")} detail={t("noSeries")} />
+              </div>
+            )}
+            {!detail && (
+              <Breakdown
+                accounts={accounts}
+                posts={posts}
+                restricted={restricted}
+                select={select}
+                open={open}
+                pick={showAll}
+              />
+            )}
+          </div>
+        </>
+      )}
+      {!detail && (
+        <PostList
+          key={summary ? "summary" : JSON.stringify(filter)}
+          posts={posts}
+          filter={summary ? initialFilter : filter}
+          change={summary ? (f) => showAll(f.sort) : change}
+          open={open}
+          showAll={summary ? () => showAll() : undefined}
+          single={!multi}
+          restricted={restricted}
+        />
+      )}
+      <ChannelStatus accounts={accounts} truncated={dashboard.truncated} />
+    </section>
+  );
+}
+
+export function Analytics() {
+  const { accounts, brand, t, notify, refresh, navigate, edit } = useStudio();
+  const [network, setNetwork] = useState<Network>();
+  const [channel, setChannel] = useState("");
+  const [period, setPeriod] = useState<Period>({ days: 30, offsetDays: 0 });
+  const [tab, setTab] = useState("home");
+  const [filter, setFilter] = useState(initialFilter);
+  const [detail, setDetail] = useState<Detail>();
+  const [syncing, setSyncing] = useState(false);
+  const { run, busy } = useAction();
+  const options = accounts.filter((a) => !network || a.network === network);
+  const selected = options.find((a) => a.id === (detail?.accountId || channel));
+  const visible = selected ? [selected] : options;
+  const query = {
+    brandId: brand.id,
+    network,
+    accountId: selected?.id,
+    remoteId: detail?.remoteId,
+    ...period,
+  };
+  const { data, error, refetch } = useQuery<Dashboard>(
+    "get_analytics_dashboard",
+    query,
+    visible.length > 0,
+  );
+  const unrestricted = visible.filter((a) => brand.simulated || a.network !== "youtube");
+  const groups = [
+    unrestricted,
+    ...visible.filter((a) => !brand.simulated && a.network === "youtube").map((a) => [a]),
+  ].filter((list) => list.length);
+  const exportPosts = !detail && tab === "posts";
+  const hasExport =
+    !!data &&
+    unrestricted.length > 0 &&
+    (exportPosts
+      ? filterPosts(publications(unrestricted, data.posts), filter).length > 0
+      : data.items.some((p) => !p.previous && p.source !== "youtube"));
+  const exportLabel = unrestricted.length < visible.length ? t("csvWithoutYoutube") : t("export");
   function exportData() {
     void run(async () => {
-      const result = await api<Metrics>("export_analytics", query);
-      const fields = [
-        "period",
-        "timezone",
-        "source",
-        "remoteId",
-        "metric",
-        "value",
-        "unit",
-        "collectedAt",
-      ] as const;
-      const csv = [
-        fields.join(","),
-        ...result.items.map((row) => fields.map((field) => csvCell(String(row[field]))).join(",")),
-      ].join("\r\n");
+      const result = await api<Dashboard>("export_analytics_dashboard", query);
+      const samples = exportPosts
+        ? filterPosts(publications(unrestricted, result.posts), filter).flatMap((post) => [
+            ...post.metrics.values(),
+          ])
+        : result.items;
+      if (!samples.length) return notify(t("noData"), true);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-      a.download = "loropost-" + accountId + ".csv";
+      a.href = URL.createObjectURL(
+        new Blob([csv(samples, unrestricted)], { type: "text/csv;charset=utf-8" }),
+      );
+      a.download = "loropost-" + (exportPosts ? "posts" : "analytics") + "-" + result.end + ".csv";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     });
   }
+  const available = visible.filter((a) => a.state === "active");
+  function sync() {
+    void run(async () => {
+      setSyncing(true);
+      const failures: string[] = [];
+      try {
+        for (const a of available) {
+          try {
+            await api("sync_account", { brandId: brand.id, accountId: a.id, requestId: requestId() });
+          } catch (e) {
+            failures.push(a.name + " · " + t(e instanceof ApiError ? e.code : "network_error"));
+          }
+        }
+        const count = available.length - failures.length;
+        notify(
+          [count ? t("syncQueued") + " (" + count + ")" : "", ...failures].filter(Boolean).join(" · "),
+          failures.length > 0,
+        );
+        refresh();
+      } finally {
+        setSyncing(false);
+      }
+    });
+  }
+  function chooseChannel(id: string) {
+    setChannel(id);
+    setDetail(undefined);
+    setFilter(initialFilter);
+  }
+  function chooseNetwork(value?: Network) {
+    setNetwork(value);
+    chooseChannel("");
+  }
+  function jump() {
+    window.scrollTo(0, 0);
+  }
+  function showAll(sort?: string) {
+    setFilter({ ...initialFilter, sort: sort || "views" });
+    setTab("posts");
+    jump();
+  }
+  function open(post: Publication, metric: string) {
+    setDetail({ accountId: post.account.id, remoteId: post.remoteId, title: post.title, metric });
+    jump();
+  }
+  if (!accounts.length)
+    return (
+      <div className="insights">
+        <h1>{t("analytics")}</h1>
+        <section className="card">
+          <Empty icon={<BarChart3 />} title={t("noAccounts")}>
+            <button className="secondary" onClick={() => navigate("connections")}>
+              {t("connect")}
+            </button>
+          </Empty>
+        </section>
+      </div>
+    );
   return (
-    <div className="flow spacious">
-      <div className="toolbar-row">
-        <div className="row">
-          <NetworkIcon network={account.network} size={34} />
-          <select
-            aria-label={t("account")}
-            value={account.id}
-            onChange={(event) => {
-              setSelected(event.target.value);
-              setRemoteId("");
-              setMetric("");
-            }}
-          >
-            {accounts.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="row wrap">
-          <div className="segmented">
-            {[7, 30, 90].map((value) => (
-              <button key={value} aria-pressed={days === value} onClick={() => setDays(value)}>
-                {value} {t("days")}
+    <div className="insights">
+      <header className="ins-header">
+        <div className="ins-heading">
+          <h1>{t("analytics")}</h1>
+          <div className="ins-tabs">
+            {["home", "posts"].map((key) => (
+              <button
+                key={key}
+                aria-pressed={tab === key}
+                onClick={() => {
+                  setTab(key);
+                  setDetail(undefined);
+                }}
+              >
+                {t(key)}
               </button>
             ))}
           </div>
+        </div>
+        <div className="ins-actions">
+          <Dates period={period} change={setPeriod} />
           <button
-            className="icon-btn framed"
-            disabled={busy}
-            title={t("sync")}
-            aria-label={t("sync")}
-            onClick={() =>
-              run(async () => {
-                await api("sync_account", { brandId, accountId, requestId: requestId() });
-                notify(t("syncQueued"));
-                refresh();
-              })
-            }
+            className="icon-btn framed ins-write"
+            aria-label={t("newPost")}
+            title={t("newPost")}
+            onClick={() => edit({})}
           >
-            <RefreshCw size={17} />
+            <SquarePen size={17} />
           </button>
-          {(brand.simulated || account.network !== "youtube") && (
-            <button className="secondary" disabled={!points.length || busy} onClick={exportData}>
-              <Download size={15} />
-              {t("export")}
+          {!!unrestricted.length && (
+            <button
+              className="icon-btn framed ins-download"
+              aria-label={exportLabel}
+              title={exportLabel}
+              disabled={!hasExport || busy}
+              onClick={exportData}
+            >
+              <Download size={17} />
+            </button>
+          )}
+          <button
+            className="primary ins-sync"
+            aria-label={t("sync")}
+            title={t("sync")}
+            disabled={!available.length || busy}
+            onClick={sync}
+          >
+            <RefreshCw className={syncing ? "ins-spin" : ""} size={16} />
+            <span>{t("sync")}</span>
+          </button>
+        </div>
+      </header>
+      <div className="card ins-controls">
+        <div className="ins-networks" role="group" aria-label={t("platform")}>
+          <button aria-pressed={!network} onClick={() => chooseNetwork()}>
+            <LayoutGrid size={16} />
+            {t("allPlatforms")}
+          </button>
+          {networks
+            .filter((n) => accounts.some((a) => a.network === n))
+            .map((n) => (
+              <button
+                key={n}
+                aria-label={networkLabels[n]}
+                aria-pressed={network === n}
+                onClick={() => chooseNetwork(n)}
+              >
+                <NetworkIcon network={n} size={19} />
+                {networkLabels[n]}
+                {network === n && <Check size={14} />}
+              </button>
+            ))}
+        </div>
+        <div className="ins-scope">
+          <label className="ins-select ins-channel">
+            {selected ? <NetworkIcon network={selected.network} size={17} /> : <Layers3 size={16} />}
+            <select
+              aria-label={t("channel")}
+              value={selected?.id || ""}
+              onChange={(e) => chooseChannel(e.target.value)}
+            >
+              <option value="">{t("allChannels")}</option>
+              {options.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                  {a.handle && a.handle !== a.name ? " · " + a.handle : ""}
+                  {!network ? " · " + networkLabels[a.network] : ""}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={15} />
+          </label>
+          <div className="segmented ins-presets">
+            {[7, 30, 90].map((days) => (
+              <button
+                key={days}
+                aria-pressed={!period.through && !period.offsetDays && days === period.days}
+                onClick={() => setPeriod({ days, offsetDays: 0 })}
+              >
+                {days} {t("days")}
+              </button>
+            ))}
+          </div>
+          {(network ||
+            channel ||
+            period.through ||
+            period.offsetDays !== 0 ||
+            period.days !== 30 ||
+            filter.search ||
+            filter.format) && (
+            <button
+              className="text-btn ins-clear"
+              title={t("clearFilters")}
+              aria-label={t("clearFilters")}
+              onClick={() => {
+                chooseNetwork();
+                setPeriod({ days: 30, offsetDays: 0 });
+              }}
+            >
+              <X size={14} />
+              <span>{t("clearFilters")}</span>
             </button>
           )}
         </div>
       </div>
-      <section className="card padded flow">
-        <div className="toolbar-row">
-          <h2>{t(remoteId ? "postMetrics" : "accountMetrics")}</h2>
-          {remoteId && (
-            <button className="text-btn" onClick={() => setRemoteId("")}>
-              {t("back")}
+      {detail ? (
+        <button className="text-btn ins-back" onClick={() => setDetail(undefined)}>
+          <ArrowLeft size={16} />
+          {t("back")} · {t(tab)}
+        </button>
+      ) : (
+        tab === "posts" && <PostFilters filter={filter} change={setFilter} />
+      )}
+      {!visible.length ? (
+        <section className="card">
+          <Empty icon={<BarChart3 />} title={t("noData")}>
+            <button className="text-btn" onClick={() => chooseNetwork()}>
+              {t("clearFilters")}
             </button>
-          )}
+          </Empty>
+        </section>
+      ) : error ? (
+        <div className="error">
+          {error}
+          <button className="text-btn" onClick={refetch}>
+            {t("retry")}
+          </button>
         </div>
-        {remoteId && (
-          <strong dir="auto">
-            {data?.items.find((item) => item.remoteTitle)?.remoteTitle || remoteId}
-          </strong>
-        )}
-        <small>
-          {t("sourceLabel")} · {brand.simulated ? "Demo · " : ""}
-          {networkLabels[account.network]} · {t("lastSync")} ·{" "}
-          {data?.account.lastSyncedAt
-            ? dateLabel(data.account.lastSyncedAt, language, brand.timezone)
-            : t("pending")}
-        </small>
-        {error ? (
-          <p className="error">{error}</p>
-        ) : !data ? (
-          <Spinner />
-        ) : (
-          <>
-            {data.availability !== "available" && <div className="notice">{t(data.availability)}</div>}
-            <div className="metric-options">
-              {Array.from(latest.values()).map((item) => (
-                <button
-                  key={item.metric}
-                  aria-pressed={item.metric === active}
-                  onClick={() => setMetric(item.metric)}
-                >
-                  <small>{t(item.metric)}</small>
-                  <b>{item.value.toLocaleString(language)}</b>
-                </button>
-              ))}
-            </div>
-            <Chart points={points} />
-            <small>{t("perAccount")}</small>
-          </>
-        )}
-      </section>
-      <section className="card padded flow">
-        <div className="toolbar-row">
-          <h2>{t("topPosts")}</h2>
-          <div className="filters">
-            <select
-              value={format}
-              aria-label={t("format")}
-              onChange={(event) => setFormat(event.target.value)}
-            >
-              <option value="">{t("format")}</option>
-              {["video", "image", "text"].map((option) => (
-                <option key={option} value={option}>
-                  {t(option)}
-                </option>
-              ))}
-            </select>
-            <select
-              value={ranking}
-              aria-label={t("topPosts")}
-              onChange={(event) => setRanking(event.target.value)}
-            >
-              {["views", "likes", "comments", "reach", "shares", "saves", "reactions"].map((option) => (
-                <option key={option} value={option}>
-                  {t(option)}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <small>{t("scopedRanking")}</small>
-        {top.data &&
-          top.data.availability !== "available" &&
-          top.data.availability !== "unavailable" && (
-            <div className="notice">{t(top.data.availability)}</div>
-          )}
-        {top.error ? (
-          <p className="error">{top.error}</p>
-        ) : !top.data ? (
-          <Spinner />
-        ) : !top.data.items.length ? (
-          <p>{t("noData")}</p>
-        ) : (
-          top.data.items.map((row, index) => (
-            <button
-              className="ranking"
-              key={row.remoteId}
-              onClick={() => {
-                setRemoteId(row.remoteId);
-                setMetric(ranking);
-                window.scrollTo(0, 0);
-              }}
-            >
-              <small>{index + 1}</small>
-              <span className="truncate">{row.remoteTitle || row.remoteId}</span>
-              <small>{row.period}</small>
-              <b>{row.value.toLocaleString(language)}</b>
-              <ArrowRight size={16} />
-            </button>
-          ))
-        )}
-      </section>
+      ) : (
+        groups.map((group) => (
+          <Report
+            key={group.map((a) => a.id).join() + "/" + (detail?.remoteId || "")}
+            dashboard={data}
+            accounts={group}
+            {...{ detail, tab, filter, open, showAll }}
+            days={period.days}
+            change={setFilter}
+            select={chooseChannel}
+          />
+        ))
+      )}
     </div>
   );
 }

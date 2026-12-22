@@ -20,7 +20,7 @@ export const copy = {
     screens: [
       ["Overview", "The Palm Atlas demo with upcoming posts and delivery status for four channels"],
       ["Calendar", "A calendar of scheduled and published posts for a fictional travel brand"],
-      ["Analytics", "Account metrics with an example 30-day follower history"],
+      ["Analytics", "Platform and channel filters with 30 days of sample follower data"],
     ],
     details: [
       [
@@ -90,7 +90,7 @@ export const copy = {
         "Próximas publicaciones de Palm Atlas y estado de las entregas en cuatro redes simuladas",
       ],
       ["Calendario", "Publicaciones programadas y publicadas de una marca de viajes ficticia"],
-      ["Analítica", "Estadísticas de ejemplo de una cuenta y evolución de seguidores en 30 días"],
+      ["Analíticas", "Filtros de plataforma y canal con 30 días de datos de ejemplo sobre seguidores"],
     ],
     details: [
       [

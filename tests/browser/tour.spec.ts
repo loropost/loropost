@@ -74,9 +74,13 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     execFileSync(process.execPath, ["--import", "tsx", "scripts/demo.ts"], { env: app.env });
     expect((await app.db.query("SELECT count(*)::int AS brands FROM brands")).rows[0].brands).toBe(1);
     await page.getByRole("link", { name: "Analytics" }).click();
-    await expect(page.locator(".chart circle")).toHaveCount(30);
-    await expect(page.locator(".ranking")).toHaveCount(11);
+    await expect(page.locator(".ins-stat")).toHaveCount(4);
     await capture("insights");
+    await page.getByRole("button", { name: "Instagram", exact: true }).click();
+    await expect(page.locator(".chart circle")).toHaveCount(30);
+    await page.locator(".ins-tabs").getByRole("button", { name: "Posts" }).click();
+    await expect(page.locator(".ranking")).toHaveCount(11);
+    await page.locator(".ins-tabs").getByRole("button", { name: "Overview" }).click();
     await page.getByRole("button", { name: "90 days" }).click();
     await expect(page.locator(".chart circle")).toHaveCount(90);
     const event = page.waitForEvent("download");

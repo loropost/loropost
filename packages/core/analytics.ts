@@ -184,6 +184,9 @@ async function demoSamples(account: SyncAccount, posts: string[]): Promise<Obser
       ]),
   ];
 }
+const targetFormat = `CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_assets a ON pm.media_id=a.id WHERE pm.post_id=t.post_id AND pm.revision=t.revision AND a.mime='video/mp4') THEN 'video'
+ WHEN EXISTS(SELECT 1 FROM post_media pm WHERE pm.post_id=t.post_id AND pm.revision=t.revision) THEN 'image' ELSE 'text' END`;
+const lastDay = `CASE WHEN m.source='youtube' AND m.timezone='America/Los_Angeles' THEN (now() AT TIME ZONE 'America/Los_Angeles')::date-1 ELSE current_date END`;
 export async function analytics(
   db: Db,
   actor: Actor,
@@ -203,15 +206,13 @@ export async function analytics(
     ensure(account.simulated || account.network !== "youtube", "export_restricted", 403);
   const metric = "metric" in input ? input.metric : null;
   const values = [actor.workspaceId, brandId, accountId, days, input.remoteId ?? "", metric, format];
-  const lastDay = `CASE WHEN m.source='youtube' AND m.timezone='America/Los_Angeles' THEN (now() AT TIME ZONE 'America/Los_Angeles')::date-1 ELSE current_date END`;
   const where = ` FROM metric_samples m WHERE m.workspace_id=$1 AND m.brand_id=$2 AND m.account_id=$3
  AND m.period>=current_date-($4::int+1) AND m.period<=current_date
  AND m.period BETWEEN (${lastDay})-($4::int-1) AND (${lastDay})
  AND (m.source<>'youtube' OR m.collected_at>=now()-interval '29 days')
  AND ($6::text IS NULL OR m.metric=$6)
  AND ($7::text IS NULL OR m.format=$7 OR EXISTS(SELECT 1 FROM post_targets t WHERE t.account_id=m.account_id AND t.remote_id=m.remote_id AND
- CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_assets a ON pm.media_id=a.id WHERE pm.post_id=t.post_id AND pm.revision=t.revision AND a.mime='video/mp4') THEN 'video'
- WHEN EXISTS(SELECT 1 FROM post_media pm WHERE pm.post_id=t.post_id AND pm.revision=t.revision) THEN 'image' ELSE 'text' END=$7))`;
+ ${targetFormat}=$7))`;
   const fields = `m.remote_title AS "remoteTitle",m.format,m.timezone,m.metric,m.value::float8 AS value,m.period::text AS period,m.unit,m.source,m.remote_id AS "remoteId",m.collected_at AS "collectedAt"`;
   const top = mode === "get_top_posts";
   const query = top
@@ -222,4 +223,95 @@ export async function analytics(
     account.syncError ||
     (!account.lastSyncedAt ? "pending" : items.length ? "available" : "unavailable");
   return { account, availability, items, days };
+}
+
+// The owner dashboard reads the selected channels in batches. Keep series, post
+// identifiers and permissions scoped to the originating channel throughout.
+export async function dashboard(
+  db: Db,
+  actor: Actor,
+  input: Input<"get_analytics_dashboard">,
+  exporting: boolean,
+) {
+  const { brandId, accountId, network, remoteId, days, through } = input;
+  // An explicit calendar range uses its literal dates, including for daily reports.
+  // Relative periods follow the provider's last completed reporting day instead.
+  const offsetDays = through
+    ? (Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(through)) / 86400000
+    : input.offsetDays;
+  ensure(
+    offsetDays >= 0 && offsetDays <= 3650 && (!through || !input.offsetDays),
+    "invalid_input",
+    422,
+  );
+  ensure(!remoteId || accountId, "invalid_input", 422);
+  if (accountId) checkAccounts(actor, [accountId]);
+  const channels = (
+    await db.query<{ id: string; restricted: boolean }>(
+      `SELECT a.id, (a.network='youtube' AND NOT b.simulated) AS restricted
+     FROM social_accounts a JOIN brands b ON a.brand_id=b.id AND a.workspace_id=b.workspace_id
+     WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.state<>'disconnected'
+       AND ($3::uuid IS NULL OR a.id=$3) AND ($4::text IS NULL OR a.network=$4)
+       AND ($5::uuid[] IS NULL OR a.id=ANY($5)) FOR SHARE OF a`,
+      [actor.workspaceId, brandId, accountId, network, actor.accountIds],
+    )
+  ).rows;
+  if (accountId) ensure(channels.length);
+  const ids = channels
+    .filter((channel) => !exporting || !channel.restricted)
+    .map((channel) => channel.id);
+  if (exporting) ensure(ids.length, "export_restricted", 403);
+  const dates = await first(
+    db,
+    `SELECT (current_date-$1::int)::text AS "end",
+    coalesce($2::date, (now() AT TIME ZONE 'America/Los_Angeles')::date-1-$1::int)::text AS "pacificEnd"`,
+    [offsetDays, through],
+  );
+  const params = [actor.workspaceId, brandId, ids, days, offsetDays, exporting];
+  const scope = `m.workspace_id=$1 AND m.brand_id=$2 AND m.account_id=ANY($3::uuid[])
+    AND m.period<=current_date-$5::int
+    AND (m.source<>'youtube' OR (NOT $6::boolean AND m.collected_at>=now()-interval '29 days'))`;
+  const fields = `m.account_id AS "accountId",m.remote_id AS "remoteId",m.remote_title AS "remoteTitle",
+    m.format,m.timezone,m.metric,m.value::float8 AS value,m.period::text AS period,m.unit,m.source,m.collected_at AS "collectedAt"`;
+  const end = `coalesce($8::date,(${lastDay})-$5::int)`;
+  const items = (
+    await db.query(
+      `SELECT ${fields}, m.period <= ${end}-$4::int AS previous
+     FROM metric_samples m WHERE ${scope} AND m.remote_id=$7 AND m.period<=(${lastDay})
+       AND m.period>=current_date-$5::int-($4::int*2+1)
+       AND m.period BETWEEN ${end}-(CASE WHEN $6 OR m.source='youtube' THEN $4::int ELSE $4::int*2 END-1) AND ${end}
+     ORDER BY m.period,m.metric`,
+      [...params, remoteId ?? "", through],
+    )
+  ).rows;
+  if (remoteId) return { ...dates, items, posts: [], truncated: [] };
+  // Rank post identities before selecting the latest snapshot of each metric.
+  // Never sum successive readings of a lifetime counter or trim a post mid-row.
+  const limit = 200;
+  const rows = (
+    await db.query(
+      `WITH recent AS (
+      SELECT m.account_id,m.remote_id,
+        row_number() OVER (PARTITION BY m.account_id ORDER BY max(m.period) DESC,m.remote_id) AS position
+      FROM metric_samples m WHERE ${scope} AND m.remote_id<>'' AND m.period>current_date-$5::int-$4::int
+      GROUP BY m.account_id,m.remote_id
+    ), latest AS (
+    SELECT DISTINCT ON (m.account_id,m.remote_id,m.metric) ${fields}, recent.position::int AS position
+    FROM recent JOIN metric_samples m USING(account_id,remote_id)
+    WHERE ${scope} AND m.period>current_date-$5::int-$4::int AND recent.position <= $7
+    ORDER BY m.account_id,m.remote_id,m.metric,m.period DESC)
+    SELECT l.*, CASE WHEN l.format IS NOT NULL THEN l.format WHEN t.id IS NOT NULL THEN
+      ${targetFormat} END AS "resolvedFormat"
+    FROM latest l LEFT JOIN post_targets t ON l.format IS NULL AND t.workspace_id=$1 AND t.brand_id=$2
+      AND t.account_id=l."accountId" AND t.remote_id=l."remoteId"`,
+      [...params, limit + 1],
+    )
+  ).rows;
+  const truncated = [
+    ...new Set(rows.filter((row) => row.position > limit).map((row) => row.accountId)),
+  ];
+  const posts = rows.flatMap(({ position, resolvedFormat, ...row }) =>
+    position <= limit ? [{ ...row, format: resolvedFormat }] : [],
+  );
+  return { ...dates, items, posts, truncated };
 }

@@ -4,11 +4,17 @@
 
 **Overview** counts posts and destination deliveries independently. One post can have both a published delivery and a failed one. Open its details to see each attempt, confirmed receipt, observation date and retrieval time.
 
-**Analytics** shows one account at a time. Choose 7, 30 or 90 days. The account and post series use the value observed on each date. A gap means that no observation is available for that date. Zero is a value. Open the list below the chart for exact numbers and the time zone.
+**Analytics** opens on all connected channels in the active brand. Pick a platform to narrow the channel list, then select all its channels or an individual account. The same selection applies to both tabs. Sync queues a refresh for the active channels in that selection. Each live YouTube channel has its own report.
 
-The ranking uses the latest available value of the selected metric per post in the chosen period. A current lifetime view count may include activity before that period. It is never the sum of daily snapshots. Selecting one item opens its history. Format filters affect the ranking. The source can include posts created outside LoroPost.
+**Overview** shows the last observed value for each channel. Choose a channel to see all its available metrics. Choose 7, 30 or 90 days, move by a whole period with the arrows or select a date range of up to 90 days. Explicit ranges include both dates. Relative daily YouTube reports end on the latest completed Pacific day. Other counters use UTC.
 
-CSV export includes the period, time zone, source, remote ID, metric, value, unit and retrieval timestamp. Live YouTube metrics have no CSV export. Keep the data private and apply the provider's rules to any downstream use.
+Where available, the percentage change compares the last reading with the last one in the preceding period of equal length. A missing or zero baseline has no percentage. Turn on the comparison to see the earlier series in dashed lines. Use the chart legend to hide or restore a series. Move the pointer or use the arrow keys to inspect dates. The list below the chart includes exact readings and retrieval times. A gap indicates missing data. A measured zero stays visible.
+
+**Posts** shows up to 200 recently measured items per channel in the selected window, including posts created outside LoroPost. Search by title or channel, filter by format and sort by an available metric or observation date. Select a row to inspect the post history. Dates describe observations. A lifetime count may include activity before the selected period. Each post contributes only its latest available value for each metric.
+
+For an individual channel, the post summary shows coverage for each counter. Average views uses only posts with a view count. Engagement divides the sum of likes or reactions, comments and shares by the sum of views for posts with all those counters observed on the same day and at least one view. Live YouTube reports show provider readings only.
+
+**Export CSV** downloads account observations on Overview, the filtered post readings on Posts, or the selected post history when inspecting a post. The file includes channel identity, period, time zone, source, remote ID, metric, value, unit and retrieval timestamp. Mixed exports omit live YouTube channels. A YouTube-only live selection has no export. Keep the data private and apply the provider's rules to any downstream use.
 
 ## Collection
 

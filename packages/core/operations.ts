@@ -33,7 +33,7 @@ import {
 } from "./posts";
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { monitor } from "./monitor";
-import { analytics } from "./analytics";
+import { analytics, dashboard } from "./analytics";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
 type Handlers = { [K in Operation]: (context: Context, input: Input<K>) => Promise<unknown> };
@@ -166,6 +166,12 @@ const handlers: Handlers = {
   },
   async export_analytics({ db, actor }, input) {
     return analytics(db, actor, input, "export_analytics");
+  },
+  async get_analytics_dashboard({ db, actor }, input) {
+    return dashboard(db, actor, input, false);
+  },
+  async export_analytics_dashboard({ db, actor }, input) {
+    return dashboard(db, actor, input, true);
   },
   async get_sync_status({ db, actor, brand }) {
     return { items: await accountList(db, actor, brand.id) };
@@ -415,7 +421,12 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
           key,
           response,
         ]);
-      if (key || operation === "create_access" || operation === "export_analytics")
+      if (
+        key ||
+        operation === "create_access" ||
+        operation === "export_analytics" ||
+        operation === "export_analytics_dashboard"
+      )
         await audit(
           db,
           actor,

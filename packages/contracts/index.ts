@@ -59,6 +59,15 @@ const analytics = {
   remoteId: z.string().min(1).max(200).optional(),
   format: z.enum(["video", "image", "text"]).optional(),
 };
+const dashboard = z.strictObject({
+  ...brand,
+  network: network.optional(),
+  accountId: id.optional(),
+  remoteId: z.string().min(1).max(200).optional(),
+  days: z.int().min(1).max(90),
+  offsetDays: z.int().min(0).max(3650).default(0),
+  through: z.iso.date().optional(),
+});
 const batch = { ...brand, rows: z.array(batchRow).min(1).max(50) };
 const imported = {
   ...brand,
@@ -128,6 +137,8 @@ export const schemas = {
   get_timeseries: z.strictObject({ ...analytics, metric: z.string().min(1).max(64) }),
   get_top_posts: z.strictObject({ ...analytics, metric: z.string().min(1).max(64).default("views") }),
   get_sync_status: z.strictObject(brand),
+  get_analytics_dashboard: dashboard,
+  export_analytics_dashboard: dashboard,
   get_overview: z.strictObject(brand),
   create_brand: z.strictObject({
     ...key,
@@ -213,6 +224,8 @@ export const permissions = {
   get_timeseries: "analytics",
   get_top_posts: "analytics",
   get_sync_status: "analytics",
+  get_analytics_dashboard: "admin",
+  export_analytics_dashboard: "admin",
   get_overview: "read",
   export_analytics: "analytics",
   create_brand: "admin",

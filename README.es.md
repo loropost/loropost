@@ -38,7 +38,7 @@ El panel se abre en modo claro. Pulsa la luna junto al idioma para activar el **
 2. En **Personalizar por cuenta**, cambia una descripción. Pulsa **Revisar** para guardar la versión y comprueba los datos de cada destino.
 3. Elige **Programar** y verifica la fecha, la zona y la hora equivalente en UTC. También puedes elegir **Publicar de inmediato**. Las marcas simuladas se quedan en tu instalación.
 4. Abre la publicación desde el calendario. Si una entrega falla, reintenta solo ese destino. Ante un resultado incierto, comprueba primero si la red ya publicó la pieza.
-5. En **Analítica**, elige una cuenta y un periodo. Un hueco indica que faltan datos. Consulta la [guía de métricas](docs/analytics.md) para interpretar los contadores.
+5. En **Analíticas**, elige todas las plataformas o una concreta y filtra por canal. En **Resumen** puedes comparar periodos y en **Publicaciones** puedes buscar, ordenar y abrir el historial de cada pieza. Consulta la [guía de métricas](docs/analytics.md) para interpretar los contadores.
 
 Para preparar varias piezas, abre **Calendario → Programar lote** y descarga la [plantilla CSV](apps/web/public/loropost.csv). Puedes importar hasta 50 borradores. Revisa los horarios y los posibles conflictos antes de confirmar. Consulta la [guía de importación](docs/import.md) para conocer las columnas admitidas.
 
