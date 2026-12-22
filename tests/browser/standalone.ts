@@ -13,6 +13,7 @@ export async function standalone(
   withSite = false,
   options: {
     mode?: "self-hosted" | "cloud";
+    chatgptPluginId?: string;
     localYouTube?: boolean;
     localTikTok?: boolean;
     localFacebook?: boolean;
@@ -89,6 +90,7 @@ export async function standalone(
     DEMO_ENABLED: "true",
     ...providers,
     MCP_CLIENTS: JSON.stringify({ studio: ["http://127.0.0.1:4137/callback"] }),
+    CHATGPT_PLUGIN_ID: options.chatgptPluginId ?? "",
   };
   mkdirSync(".local", { mode: 0o700, recursive: true });
   let worker: ChildProcess | undefined, web: ChildProcess | undefined;
@@ -114,6 +116,7 @@ export async function standalone(
       PUBLIC_SITE_URL: env.PUBLIC_SITE_URL,
       APP_URL: root,
       MCP_CLIENTS: env.MCP_CLIENTS,
+      CHATGPT_PLUGIN_ID: env.CHATGPT_PLUGIN_ID,
       TOKEN_KEYS: env.TOKEN_KEYS,
       BOOTSTRAP_HASH: env.BOOTSTRAP_HASH,
       DEMO_ENABLED: "true",

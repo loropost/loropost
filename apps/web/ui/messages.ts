@@ -235,22 +235,47 @@ export const messages = {
     "Abre Claude con el nombre y la URL de LoroPost ya rellenados. Confirma el conector y elige OAuth.",
   ],
   chatgptConnect: [
-    "We’ll copy the URL and open Plugins. Select + → Add custom MCP server and paste the URL.",
-    "Copiaremos la URL y abriremos Plugins. Pulsa + → Añadir servidor MCP personalizado y pega la URL.",
+    "Open LoroPost in ChatGPT. Install the plugin if prompted and select Connect to choose your permissions.",
+    "Abre la ficha de LoroPost en ChatGPT. Si te pide instalar el complemento, instálalo y pulsa Conectar para elegir tus permisos.",
+  ],
+  chatgptManual: [
+    "Direct setup is unavailable for this server. To add it manually, copy its URL and follow the steps.",
+    "Este servidor aún no tiene instalación directa en ChatGPT. Puedes añadirlo manualmente con su URL.",
+  ],
+  chatgptSetup: ["Set up ChatGPT manually", "Configurar ChatGPT a mano"],
+  chatgptOpen: ["Open plugin directory", "Abrir catálogo de complementos"],
+  finishChatgpt: ["Finish connecting in ChatGPT", "Termina la conexión en ChatGPT"],
+  chatgptManage: [
+    "Open LoroPost in your ChatGPT plugins to manage the connection or sign in again.",
+    "Abre LoroPost en tus complementos de ChatGPT para gestionar la conexión o volver a iniciar sesión.",
+  ],
+  chatgptAuth: ["Authentication", "Autenticación"],
+  chatgptServer: ["Server URL", "URL del servidor"],
+  chatgptForm: [
+    "Sign in to ChatGPT on the web. In the plugin directory, select + → Add custom MCP server.",
+    "Inicia sesión en ChatGPT desde la web. En el catálogo, pulsa + → Añadir servidor MCP personalizado.",
+  ],
+  chatgptCreate: [
+    "Enter the details above and paste the URL. Leave the client ID and secret blank. Review the warning and select Create as a plugin.",
+    "Rellena el formulario con estos datos y pega la URL. Deja en blanco el ID y el secreto de cliente. Revisa el aviso y pulsa Crear como complemento.",
+  ],
+  chatgptAuthorize: [
+    "When ChatGPT requests access, choose the brand and permissions in LoroPost. Once installed, use @LoroPost in a new chat.",
+    "Cuando ChatGPT solicite acceso, elige la marca y los permisos en LoroPost. Tras instalar el complemento, usa @LoroPost en un chat nuevo.",
+  ],
+  chatgptMissing: ["Can’t find the form?", "¿No aparece el formulario?"],
+  chatgptHelp: [
+    "In plugin settings, select Browse directory. In the older interface, go to Settings → Apps → Create. If neither option is available, check your account and workspace permissions.",
+    "En los ajustes de Complementos, pulsa Explorar catálogo. En la interfaz anterior, ve a Configuración → Aplicaciones → Crear. Si no ves ninguna opción, revisa los permisos de tu cuenta y del espacio de trabajo.",
   ],
   assistantOpen: ["Connect to", "Conectar con"],
   assistantReconnect: ["Reconnect to", "Volver a conectar con"],
   assistantLinked: ["Connected", "Conectado"],
-  addressCopied: ["MCP URL copied", "URL de MCP copiada"],
   finishAssistant: ["Complete setup in Claude", "Termina la conexión en Claude"],
   copyAddressManually: ["Copy the URL below manually.", "Copia manualmente la URL de abajo."],
   claudeSteps: [
     "If you see an empty form, paste the MCP URL below. Select Claude’s OAuth client (CIMD) and approve the permissions in LoroPost.",
     "Si el formulario se abre vacío, usa la URL de MCP de abajo. Elige el cliente OAuth de Claude (CIMD) y confirma los permisos en LoroPost.",
-  ],
-  chatgptSteps: [
-    "Enter LoroPost as the name and select OAuth (CIMD). Review the notice, create the plugin and authorize it. Install it to use @LoroPost in a chat.",
-    "Pon LoroPost como nombre y elige OAuth (CIMD). Revisa el aviso, crea el plugin y autorízalo. Instálalo para usar @LoroPost en un chat.",
   ],
   remoteAssistant: [
     "Claude and ChatGPT need a public HTTPS address. Local clients can still use the keys below.",

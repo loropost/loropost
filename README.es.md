@@ -47,7 +47,9 @@ Para preparar varias piezas, abre **Calendario → Programar lote** y descarga l
 Abre **API y MCP** en el menú lateral. Si tu instalación tiene una dirección HTTPS pública, puedes conectar un asistente sin crear una clave.
 
 - **Claude** abre el formulario con el nombre y la URL de LoroPost. Añade el conector y pulsa **Conectar**.
-- **ChatGPT** abre Plugins y LoroPost copia la URL. Pulsa **+**, añade un servidor MCP personalizado, escribe **LoroPost**, pega la URL y elige **OAuth (CIMD)**. Revisa el aviso, crea el plugin e instálalo.
+- **Conectar con ChatGPT** abre la ficha del complemento de esta instalación. Pulsa **Instalar** si aparece y después **Conectar**. El complemento ya incluye el servidor y la configuración de OAuth.
+
+Si tu instalación aún no tiene ficha, **Configurar ChatGPT a mano** muestra los datos y copia la URL. Abre el catálogo de complementos, pulsa **+ → Añadir servidor MCP personalizado**, escribe **LoroPost**, pega la URL y elige **OAuth (CIMD)**. Revisa el aviso, crea el complemento e instálalo. Para habilitar el acceso directo, el operador debe configurar `CHATGPT_PLUGIN_ID` en Web con el identificador de su ficha publicada para ese servidor.
 
 En ambos casos, confirma la marca y los permisos en LoroPost. Solo la lectura viene seleccionada cuando se solicita. Puedes revocar el acceso desde **API y MCP**. Si el navegador bloquea el portapapeles o el formulario está vacío, copia la URL de MCP desde esa misma pantalla. Consulta la [guía de conexión](docs/mcp.md#connect-claude-or-chatgpt).
 

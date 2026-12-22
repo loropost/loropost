@@ -53,6 +53,12 @@ export function mcpClients() {
   }
 }
 
+// Only the public identifier is configurable. The dashboard owns the destination host.
+export function chatgptPluginId() {
+  const id = process.env.CHATGPT_PLUGIN_ID;
+  return id && /^plugin_[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id) ? id : undefined;
+}
+
 export function configurationIssues(service: Service = "all") {
   const issues = new Set<string>();
   const check = (name: string, test: () => unknown) => {
@@ -148,6 +154,7 @@ export function configurationIssues(service: Service = "all") {
     }
     optional("BOOTSTRAP_HASH", (value) => /^[a-f0-9]{64}$/.test(value));
     check("MCP_CLIENTS", mcpClients);
+    optional("CHATGPT_PLUGIN_ID", chatgptPluginId);
     optional(
       "STORAGE_USD_PER_GB_MONTH",
       (value) => /^\d+(\.\d+)?$/.test(value) && Number.isFinite(Number(value)),

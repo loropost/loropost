@@ -1,12 +1,29 @@
 "use client";
 import { useState } from "react";
-import { ArrowUpRight, Check, Copy, KeyRound, Terminal, Waypoints } from "lucide-react";
-import { assistantIds, assistants, setupLink, type Assistant } from "../assistants";
+import { ArrowUpRight, Check, ChevronRight, Copy, KeyRound, Terminal, Waypoints } from "lucide-react";
+import { assistantIds, assistants, chatgptPlugins, setupLink, type Assistant } from "../assistants";
 import { useStudio, useAction, api, Modal, Group } from "./common";
 import { AccessList, useOwnerList, type Grant } from "./owner-access";
 import "./access.css";
 
-function Address({ label, url }: { label: string; url: string }) {
+async function copyAddress(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function Address({
+  label,
+  url,
+  onCopy,
+}: {
+  label: string;
+  url: string;
+  onCopy?: (copied: boolean) => void;
+}) {
   const { t, notify } = useStudio();
   return (
     <div className="access-address">
@@ -23,17 +40,76 @@ function Address({ label, url }: { label: string; url: string }) {
         aria-label={t("copy") + " · " + label}
         title={t("copy")}
         onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(url);
-            notify(t("copied"));
-          } catch {
-            notify(t("copyAddressManually"), true);
-          }
+          const copied = await copyAddress(url);
+          if (onCopy) onCopy(copied);
+          else notify(t(copied ? "copied" : "copyAddressManually"), !copied);
         }}
       >
         <Copy size={16} />
       </button>
     </div>
+  );
+}
+
+function ManualChatGPTSetup({ endpoint }: { endpoint: string }) {
+  const { t } = useStudio();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState<boolean>();
+  return (
+    <>
+      <button
+        className="secondary"
+        aria-haspopup="dialog"
+        onClick={async () => {
+          setOpen(true);
+          setCopied(undefined);
+          setCopied(await copyAddress(endpoint));
+        }}
+      >
+        {t("chatgptSetup")}
+        <ChevronRight size={17} />
+      </button>
+      {open && (
+        <Modal title={t("chatgptSetup")} close={() => setOpen(false)}>
+          <div className="modal-body flow chatgpt-setup">
+            <div className="access-addresses">
+              <div className="toolbar-row">
+                <span>{t("name")}</span>
+                <b>LoroPost</b>
+              </div>
+              <div className="toolbar-row">
+                <span>{t("chatgptAuth")}</span>
+                <b>OAuth (CIMD)</b>
+              </div>
+              <div className="toolbar-row" role="status">
+                <span>{t("chatgptServer")}</span>
+                {copied === true && (
+                  <b>
+                    <Check size={15} />
+                    {t("copied")}
+                  </b>
+                )}
+                {copied === false && <small className="warning">{t("copyAddressManually")}</small>}
+              </div>
+              <Address label="MCP" url={endpoint} onCopy={setCopied} />
+            </div>
+            <ol>
+              <li>{t("chatgptForm")}</li>
+              <li>{t("chatgptCreate")}</li>
+              <li>{t("chatgptAuthorize")}</li>
+            </ol>
+            <details>
+              <summary>{t("chatgptMissing")}</summary>
+              <p>{t("chatgptHelp")}</p>
+            </details>
+            <a className="primary" href={chatgptPlugins} target="_blank" rel="noopener noreferrer">
+              {t("chatgptOpen")}
+              <ArrowUpRight size={17} />
+            </a>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -48,20 +124,19 @@ function AssistantCard({
   connected: boolean;
   remote: boolean;
 }) {
-  const { t } = useStudio();
-  const [start, setStart] = useState<"opening" | "copied" | "manual">();
+  const { t, chatgptPluginId } = useStudio();
+  const [started, setStarted] = useState(false);
   const name = assistants[client].name;
   const gpt = client === "chatgpt";
-  async function begin() {
-    setStart("opening");
-    if (!gpt) return;
-    try {
-      await navigator.clipboard.writeText(endpoint);
-      setStart("copied");
-    } catch {
-      setStart("manual");
-    }
-  }
+  const link = setupLink(client, endpoint, chatgptPluginId);
+  const description = !gpt
+    ? "claudeConnect"
+    : link
+      ? "chatgptConnect"
+      : connected
+        ? "chatgptManage"
+        : "chatgptManual";
+  const action = t(connected ? "assistantReconnect" : "assistantOpen") + " " + name;
   return (
     <article className={"card assistant-card " + client} aria-label={name}>
       <div className="assistant-identity">
@@ -76,36 +151,34 @@ function AssistantCard({
           </span>
         )}
       </div>
-      <p>{t(gpt ? "chatgptConnect" : "claudeConnect")}</p>
-      {remote ? (
+      <p>{t(description)}</p>
+      {!remote ? (
+        <button className="secondary" disabled>
+          {action}
+        </button>
+      ) : link ? (
         <a
           className="primary"
-          href={setupLink(client, endpoint)}
+          href={link}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={begin}
+          onClick={() => setStarted(true)}
         >
-          {t(connected ? "assistantReconnect" : "assistantOpen")} {name}
+          {action}
+          <ArrowUpRight size={17} />
+        </a>
+      ) : connected ? (
+        <a className="secondary" href={chatgptPlugins} target="_blank" rel="noopener noreferrer">
+          {t("chatgptOpen")}
           <ArrowUpRight size={17} />
         </a>
       ) : (
-        <button className="secondary" disabled>
-          {t("assistantOpen")} {name}
-        </button>
+        <ManualChatGPTSetup endpoint={endpoint} />
       )}
-      {start && !connected && (
+      {started && !connected && (
         <div className="assistant-steps" role="status">
-          <b>
-            {t(
-              start === "copied"
-                ? "addressCopied"
-                : start === "manual"
-                  ? "copyAddressManually"
-                  : "finishAssistant",
-            )}
-          </b>
-          <p>{t(gpt ? "chatgptSteps" : "claudeSteps")}</p>
-          {start === "manual" && <code>{endpoint}</code>}
+          <b>{t(gpt ? "finishChatgpt" : "finishAssistant")}</b>
+          <p>{t(gpt ? "chatgptAuthorize" : "claudeSteps")}</p>
         </div>
       )}
     </article>

@@ -18,12 +18,20 @@ for (const client of assistantIds) {
       const { actor, brandId } = f;
       const { clientId, redirect, name } = assistants[client];
       const resource = origin() + "/mcp";
-      const install = new URL(setupLink(client, resource));
       if (client === "claude") {
+        const link = setupLink(client, resource);
+        assert.ok(link);
+        const install = new URL(link);
         assert.equal(install.origin + install.pathname, "https://claude.ai/customize/connectors");
         assert.equal(install.searchParams.get("connectorName"), "LoroPost");
         assert.equal(install.searchParams.get("connectorUrl"), resource);
-      } else assert.equal(install.href, "https://chatgpt.com/plugins");
+      } else {
+        assert.equal(setupLink(client, resource), undefined);
+        assert.equal(
+          setupLink(client, resource, "plugin_example"),
+          "https://chatgpt.com/plugins/plugin_example",
+        );
+      }
       const verifier = nonce(),
         state = nonce();
       const params = new URLSearchParams({

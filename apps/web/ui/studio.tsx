@@ -84,12 +84,13 @@ const icons = {
 type Catalog = { items: Brand[]; demoEnabled: boolean; liveNetworks: Network[] };
 type Props = {
   providerGuides: boolean;
+  chatgptPluginId?: string;
   initialLanguage: Language;
   email?: string;
   setup: boolean;
   source: string;
 };
-export function Studio({ initialLanguage, email, setup, source, providerGuides }: Props) {
+export function Studio({ initialLanguage, email, setup, ...dashboard }: Props) {
   const [language, setLocale] = useState(initialLanguage);
   const t = translator(language);
   function change(next: Language) {
@@ -102,24 +103,18 @@ export function Studio({ initialLanguage, email, setup, source, providerGuides }
       (location.protocol === "https:" ? "; Secure" : "");
   }
   if (!email) return <SignIn t={t} setup={setup} language={language} change={change} />;
-  return (
-    <Dashboard
-      providerGuides={providerGuides}
-      email={email}
-      language={language}
-      change={change}
-      source={source}
-    />
-  );
+  return <Dashboard {...dashboard} email={email} language={language} change={change} />;
 }
 function Dashboard({
   providerGuides,
+  chatgptPluginId,
   email,
   language,
   change,
   source,
 }: {
   providerGuides: boolean;
+  chatgptPluginId?: string;
   email: string;
   language: Language;
   change: (locale: Language) => void;
@@ -266,6 +261,7 @@ function Dashboard({
     allAccounts,
     overview,
     providerGuides,
+    chatgptPluginId,
     liveNetworks: catalog.liveNetworks,
     demoEnabled: catalog.demoEnabled,
     navigate,

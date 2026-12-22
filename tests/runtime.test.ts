@@ -2,7 +2,12 @@ import { test, type TestContext } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { nonce } from "../packages/core/security";
-import { configurationIssues, deliveryWindowMs, mcpClients } from "../packages/core/runtime";
+import {
+  chatgptPluginId,
+  configurationIssues,
+  deliveryWindowMs,
+  mcpClients,
+} from "../packages/core/runtime";
 
 function isolated(t: TestContext) {
   const saved = process.env;
@@ -122,6 +127,27 @@ test("doctor only identifies known settings, including malformed URL and key mat
   assert.equal(result.stdout, "");
   assert.equal(result.stderr.trim(), "Invalid or missing settings: " + expected.join(", "));
   assert(!result.stderr.includes(privateValue));
+});
+
+test("the optional ChatGPT listing accepts only a plugin ID on Web", (t) => {
+  const env = isolated(t);
+  assert.equal(chatgptPluginId(), undefined);
+  env.CHATGPT_PLUGIN_ID = "plugin_asdk_app_example";
+  assert.equal(chatgptPluginId(), "plugin_asdk_app_example");
+  assert.deepEqual(configurationIssues("web"), []);
+  for (const id of [
+    "https://chatgpt.com/plugins",
+    "plugin_",
+    "plugin_x?key=1",
+    "plugin_x/..",
+    "plugin_x#settings",
+    "plugin_x%2fy",
+  ]) {
+    env.CHATGPT_PLUGIN_ID = id;
+    assert.equal(chatgptPluginId(), undefined);
+    assert.deepEqual(configurationIssues("web"), ["CHATGPT_PLUGIN_ID"]);
+    assert.deepEqual(configurationIssues("worker"), []);
+  }
 });
 
 test("MCP rejects unsafe callback registrations consistently", (t) => {

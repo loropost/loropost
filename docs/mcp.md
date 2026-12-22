@@ -4,16 +4,24 @@ LoroPost serves [MCP Streamable HTTP](https://modelcontextprotocol.io/specificat
 
 ## Connect Claude or ChatGPT
 
-Open **API & MCP** in the sidebar of a publicly reachable HTTPS installation. The setup links share only the public MCP address. Opening a link does not give the assistant access. Your provider account or workspace must allow custom connectors.
+Open **API & MCP** in the sidebar of a publicly reachable HTTPS installation. Opening a link does not give the assistant access. Provider and workspace permissions apply.
 
 - **[Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)**. Select **Connect to Claude**. Check the prefilled name and server address, add the connector, then select **Connect**. Use Claude’s OAuth client (CIMD) if prompted.
-- **[ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt)**. Select **Connect to ChatGPT**. LoroPost copies the server URL and opens [Plugins](https://chatgpt.com/plugins). Use **+** to add a custom MCP server. Enter **LoroPost**, paste the URL, choose **OAuth (CIMD)** and review the warning. Create and authorize the plugin, then install it for use in a chat.
+- **[ChatGPT](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)**. Select **Connect to ChatGPT** to go straight to the plugin listing for this installation. The plugin specifies the server and OAuth settings. Select **Install** if prompted and **Connect** to start authorization.
+
+If the installation has no listing, **Set up ChatGPT manually** copies the server URL and shows the settings. Sign in to ChatGPT on the web. In the [plugin directory](https://chatgpt.com/plugins), select **+ → Add custom MCP server**. Enter **LoroPost**, paste the URL and select **OAuth (CIMD)**. Leave the client ID and secret blank. Review the warning, create the plugin and install it. If you see connected accounts instead, select **Browse directory**. Check [custom server permissions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) if the option is missing.
 
 If a browser blocks copying or a sign-in clears the fields, copy the **MCP** address from **API & MCP** and use **LoroPost** as the name. The address should end in `/mcp`. Neither service needs a personal API key.
 
 Sign in to LoroPost as the owner. Verify the assistant, select one brand, and review the requested permissions before allowing access. Only `read` is preselected when requested. A grant covers all accounts in that brand. For individual accounts, use a restricted MCP key with a client that supports bearer tokens. Return to **API & MCP** to check the connection or revoke a grant. For a first check, ask the assistant to list the accounts for that brand.
 
 The server checks the [Claude client document](https://claude.ai/oauth/mcp-oauth-client-metadata) and the [ChatGPT client document](https://chatgpt.com/oauth/client.json) against fixed public client IDs and callbacks. Allow outbound HTTPS to these hosts. No entry in `MCP_CLIENTS` is needed for either service. Authorization uses PKCE S256. Access tokens last up to one hour. The assistant can renew access for up to 30 days from authorization. Each renewal replaces the refresh token. Reusing an old refresh token ends that grant. After expiry, reconnect to authorize a new grant.
+
+### Enable the ChatGPT listing button
+
+The operator can enable a direct link after [publishing the plugin](https://developers.openai.com/plugins/deploy/submission). Its [remote server configuration](https://developers.openai.com/plugins/build/plugins) must use this installation's exact HTTPS `/mcp` URL and OAuth endpoints, with `client.mode` set to `cimd`. Verify the listing in a separate account that belongs to the intended audience. An ID from another installation would send users to that installation.
+
+Copy the `plugin_…` identifier from the published `https://chatgpt.com/plugins/plugin_…` link into **Web** as `CHATGPT_PLUGIN_ID` and restart Web. Supply just the ID. The dashboard builds a link on `chatgpt.com` without appending server details, credentials or tracking parameters. This setting only selects the listing. ChatGPT starts OAuth and LoroPost shows **Connected** once the token exchange creates an active grant for the current brand. Leave the setting empty on installations without a listing.
 
 ## Connect Codex
 

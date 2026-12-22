@@ -17,8 +17,11 @@ export const assistantIds = Object.keys(assistants) as Assistant[];
 export function assistantFor(clientId: string) {
   return assistantIds.find((key) => assistants[key].clientId === clientId);
 }
-export function setupLink(key: Assistant, endpoint: string) {
-  if (key === "chatgpt") return "https://chatgpt.com/plugins";
+export const chatgptPlugins = "https://chatgpt.com/plugins";
+export function setupLink(key: Assistant, endpoint: string, pluginId?: string) {
+  // Only an actual plugin listing identifies a server in ChatGPT. Its catalog and
+  // settings pages cannot start OAuth for an arbitrary MCP URL.
+  if (key === "chatgpt") return pluginId ? chatgptPlugins + "/" + pluginId : undefined;
   const url = new URL("https://claude.ai/customize/connectors");
   url.search = new URLSearchParams({
     modal: "add-custom-connector",

@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { first, pool } from "@loro/db/index";
 import { canConfigureProviders } from "@loro/core/deployment";
+import { chatgptPluginId } from "@loro/core/runtime";
 import { authenticate } from "@loro/core/security";
 import { cookieName } from "../server/http";
 import { Studio } from "../ui/studio";
@@ -24,6 +25,7 @@ export default async function Page() {
       <Studio
         initialLanguage={locale.startsWith("es") ? "es" : "en"}
         email={actor?.email}
+        chatgptPluginId={actor ? chatgptPluginId() : undefined}
         providerGuides={!!actor && (await canConfigureProviders(pool(), actor))}
         setup={setup}
         source={publicLink(source) || "https://github.com/loropost/loropost"}

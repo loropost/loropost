@@ -40,6 +40,7 @@ export type StudioContext = {
   allAccounts: Account[];
   overview: Overview;
   providerGuides: boolean;
+  chatgptPluginId?: string;
   liveNetworks: Network[];
   demoEnabled: boolean;
   navigate: (page: Page) => void;
