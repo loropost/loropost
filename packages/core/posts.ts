@@ -60,7 +60,7 @@ async function loadResources({ db, actor, brand }: Context, content: Content) {
   ensure(new Set(ids).size === ids.length, "duplicate_destination", 422);
   const accounts = (
     await db.query<Destination>(
-      `SELECT a.id,a.network,a.name,a.state,g.scopes,g.scopes_verified AS verified,g.renew_by AS "renewBy" FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
+      `SELECT a.id,a.network,a.name,a.state,a.remote_id AS "remoteId",g.scopes,g.scopes_verified AS verified,g.renew_by AS "renewBy" FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
       [actor.workspaceId, brand.id, ids],
     )
   ).rows;
@@ -142,6 +142,8 @@ export async function validate(context: Context, content: Content, at?: Date) {
         const longest = commentLimits[account.network];
         if (!longest) flag("comment_unsupported");
         else if (firstComment.length > longest) flag("comment_too_long");
+        // YouTube turns comments off on videos made for kids.
+        else if (account.network === "youtube" && target.madeForKids) flag("comment_for_kids");
         else if (commentPermission === "missing") flag("comment_permission");
       }
       // A shared cover should not stop a Page that can still publish without it.
@@ -336,7 +338,7 @@ export async function deleteDraft(context: Context, input: Input<"delete_draft">
     !(await first(db, "SELECT 1 FROM recurrences WHERE post_id=$1 AND state<>'ended' LIMIT 1", [
       post.id,
     ])),
-    "in_use",
+    "repeats_active",
     409,
   );
   await db.query("INSERT INTO erased_posts(id,workspace_id) VALUES ($1,$2)", [

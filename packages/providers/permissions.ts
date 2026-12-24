@@ -5,6 +5,8 @@ export type PermissionSource = {
   scopes: string[] | null;
   verified: boolean | null;
   state: string;
+  // LinkedIn asks for a different permission for a profile and for a Page.
+  remoteId?: string;
 };
 const youtube = (scope: string) => "https://www.googleapis.com/auth/" + scope;
 export function accountPermissions(account: PermissionSource, simulated: boolean) {
@@ -23,7 +25,9 @@ export function accountPermissions(account: PermissionSource, simulated: boolean
       has(youtube("youtube.upload")) &&
       (has(youtube("youtube.readonly")) || has(youtube("youtube.force-ssl"))),
     tiktok: has(process.env.TIKTOK_MODE === "direct" ? "video.publish" : "video.upload"),
-    linkedin: has("w_member_social") || has("w_organization_social"),
+    linkedin: has(
+      account.remoteId?.startsWith("organization-") ? "w_organization_social" : "w_member_social",
+    ),
   }[network];
   const metrics = {
     instagram: has("instagram_business_manage_insights") || has("instagram_manage_insights"),

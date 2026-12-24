@@ -11,7 +11,13 @@ import {
   seal,
 } from "../../packages/core/security";
 import { simulated } from "../../packages/providers/simulated";
-import type { Checkpoint, Receipt, Publisher } from "../../packages/providers/contract";
+import {
+  liveReceipt,
+  withWarning,
+  type Checkpoint,
+  type Receipt,
+  type Publisher,
+} from "../../packages/providers/contract";
 import type { Delivery } from "../../packages/providers/delivery";
 export type Options = {
   now?: Date;
@@ -23,8 +29,11 @@ type ClaimRow = Omit<Delivery, "save" | "check" | "checkpoint"> & {
   encrypted: string | null;
   approved: boolean;
   requestedAt: Date;
+  publishedAt: Date | null;
   state: string;
 };
+// A first comment that could not be sent by then would look out of place.
+const commentWindowMs = 6 * 3600000;
 // Session logout preserves owner approvals. A revoked machine grant must stop its retries.
 const retryAuthorized = `(t.retry_grant_id IS NULL OR EXISTS(
   SELECT 1 FROM access_grants retry WHERE retry.id=t.retry_grant_id AND retry.workspace_id=t.workspace_id
@@ -39,7 +48,7 @@ async function claim(options: Options) {
     const row = await first<ClaimRow>(
       db,
       `SELECT t.id,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",t.post_id AS "postId",t.account_id AS "accountId",
- t.revision,t.attempt,t.polls,t.native_at AS "nativeAt",t.state,t.run_at AS "runAt",t.checkpoint AS encrypted,p.scheduled_at AS "scheduledAt",
+ t.revision,t.attempt,t.polls,t.native_at AS "nativeAt",t.state,t.run_at AS "runAt",t.checkpoint AS encrypted,t.published_at AS "publishedAt",p.scheduled_at AS "scheduledAt",
  COALESCE(t.retry_requested_at,t.native_at-interval '15 minutes',p.scheduled_at) AS "requestedAt",
  (SELECT ok.creator_mode FROM approvals ok WHERE ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL) AS "creatorMode",
  a.network,a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,a.behavior,r.content,
@@ -76,19 +85,38 @@ async function claim(options: Options) {
       );
       return null;
     };
-    if (!row.approved) return hold("approval_revoked");
-    if (late) return hold("too_late");
     let checkpoint: Checkpoint | undefined;
-    if (row.encrypted !== null) {
-      if (operation === "send") return hold("checkpoint_unavailable");
+    if (row.encrypted !== null && operation !== "send")
       try {
         checkpoint = unseal<Checkpoint>(row.encrypted, "delivery:" + row.id);
       } catch {
-        return hold("checkpoint_unavailable");
+        // Reported below as an unavailable checkpoint.
       }
-      if (typeof checkpoint?.step !== "string" || !checkpoint.step)
-        return hold("checkpoint_unavailable");
-    } else if (operation === "poll") return hold("checkpoint_unavailable");
+    const receipt = liveReceipt(checkpoint);
+    if (
+      receipt &&
+      (!row.approved || now.getTime() - (row.publishedAt ?? now).getTime() > commentWindowMs)
+    ) {
+      // The post is public. Losing its approval or its moment only cancels the first comment.
+      const { warning } = withWarning(
+        receipt,
+        checkpoint!.step === "commenting" ? "comment_unconfirmed" : "comment_failed",
+      );
+      await db.query(
+        `UPDATE post_targets SET state='published',error_code=$2,remote_id=$3,remote_url=$4,published_at=COALESCE(published_at,$5),
+          checkpoint=NULL,run_at=NULL,lease_until=NULL,lease_id=NULL WHERE id=$1`,
+        [row.id, warning, receipt.remoteId, receipt.url ?? null, now],
+      );
+      await db.query(
+        "UPDATE delivery_attempts SET finished_at=clock_timestamp(),outcome='published',error_code=$2 WHERE target_id=$1 AND finished_at IS NULL",
+        [row.id, warning],
+      );
+      return null;
+    }
+    if (!row.approved) return hold("approval_revoked");
+    if (late) return hold("too_late");
+    const known = typeof checkpoint?.step === "string" && !!checkpoint.step;
+    if (row.encrypted === null ? operation === "poll" : !known) return hold("checkpoint_unavailable");
     // A missing file on one variant must not block other accounts or a receipt lookup.
     const target = row.content.targets.find((item) => item.accountId === row.accountId);
     if (!target && operation !== "reconcile") return hold("invalid_destination");
@@ -105,7 +133,8 @@ async function claim(options: Options) {
           )
         ).rows
       : [];
-    if (operation !== "reconcile" && media.length !== required.size) return hold("media_not_ready");
+    if (operation !== "reconcile" && !receipt && media.length !== required.size)
+      return hold("media_not_ready");
     const attempt = row.attempt + Number(operation === "send"),
       polls = row.polls + Number(operation !== "send");
     if (operation === "reconcile")
@@ -131,9 +160,20 @@ async function claim(options: Options) {
       media,
       checkpoint,
       async save(checkpoint) {
+        // Keep the public receipt as soon as it exists, outside the encrypted progress.
+        const receipt = liveReceipt(checkpoint);
         const saved = await pool().query(
-          "UPDATE post_targets SET checkpoint=$3 WHERE id=$1 AND lease_id=$2 AND state='sending' AND lease_until>clock_timestamp()",
-          [row.id, lease, seal(checkpoint, "delivery:" + row.id)],
+          `UPDATE post_targets SET checkpoint=$3,remote_id=$4,remote_url=$5,
+            published_at=CASE WHEN $4::text IS NOT NULL THEN COALESCE(published_at,$6::timestamptz) END
+           WHERE id=$1 AND lease_id=$2 AND state='sending' AND lease_until>clock_timestamp()`,
+          [
+            row.id,
+            lease,
+            seal(checkpoint, "delivery:" + row.id),
+            receipt?.remoteId ?? null,
+            receipt?.url ?? null,
+            options.now ?? new Date(),
+          ],
         );
         ensure(saved.rowCount, "lease_lost", 409);
         task.checkpoint = checkpoint;
@@ -184,6 +224,12 @@ async function finish(task: Delivery, receipt: Receipt, now: Date) {
   if (receipt.state === "processing" && task.polls >= 240)
     receipt = { state: "uncertain", reason: "poll_timeout" };
   const result = receipt;
+  const posted =
+    result.state === "published"
+      ? result
+      : result.state === "processing"
+        ? liveReceipt(result.checkpoint)
+        : undefined;
   const state =
     result.state === "retry" ? "queued" : result.state === "reconnect" ? "failed" : result.state;
   const reason =
@@ -200,7 +246,9 @@ async function finish(task: Delivery, receipt: Receipt, now: Date) {
         : null;
   await transaction(async (db) => {
     const updated = await db.query(
-      `UPDATE post_targets SET state=$3,error_code=$4,run_at=$5,checkpoint=$6,remote_id=$7,remote_url=$8,published_at=$9,lease_until=NULL,lease_id=NULL WHERE id=$1 AND lease_id=$2 AND state='sending'`,
+      `UPDATE post_targets SET state=$3,error_code=$4,run_at=$5,checkpoint=$6,remote_id=$7,remote_url=$8,
+        published_at=CASE WHEN $7::text IS NOT NULL THEN COALESCE(published_at,$9::timestamptz) END,lease_until=NULL,lease_id=NULL
+       WHERE id=$1 AND lease_id=$2 AND state='sending'`,
       [
         task.id,
         task.lease,
@@ -208,9 +256,9 @@ async function finish(task: Delivery, receipt: Receipt, now: Date) {
         reason,
         due,
         checkpoint,
-        result.state === "published" ? result.remoteId : null,
-        result.state === "published" ? result.url : null,
-        result.state === "published" ? now : null,
+        posted?.remoteId ?? null,
+        posted?.url ?? null,
+        now,
       ],
     );
     if (!updated.rowCount) return;
@@ -270,7 +318,7 @@ export async function deliverOne(options: Options = {}) {
       // Never re-send or attach another target's receipt after the unique index rejects it.
       const conflict = error as { code?: string; constraint?: string };
       if (
-        result.state !== "published" ||
+        !["published", "processing"].includes(result.state) ||
         conflict?.code !== "23505" ||
         conflict.constraint !== "one_remote_receipt"
       )

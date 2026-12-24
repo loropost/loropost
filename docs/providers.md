@@ -45,7 +45,7 @@ The server retrieves eligible thumbnails without forwarding provider credentials
 
 ## First comments and covers
 
-A post can carry one shared `firstComment` and one shared `coverId`. Each account can replace the comment or skip it. LoroPost sends the comment right after it confirms the publication. After an explicit refusal it tries again, up to four attempts in total. If the reply is lost, the target stays published with `comment_unconfirmed` and the comment is never sent again. Check it on the network.
+A post can carry one shared `firstComment` and one shared `coverId`. Each account can replace the comment or skip it. LoroPost sends the comment right after it confirms the publication. After an explicit refusal it tries again, up to four attempts in total. If the reply is lost, the target stays published with `comment_unconfirmed` and the comment is never sent again. Check it on the network. The public link is saved as soon as the post is live. If its approval is revoked, its account is disconnected or six hours pass, only the comment is dropped and the target is published with `comment_failed`. YouTube turns comments off on videos made for kids, so that combination is rejected before scheduling.
 
 | Network | Comment limit | Permission to add before setting `ENGAGEMENT_PROVIDERS` |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ The [optional public pages](operator-policies.md) describe comment access for th
 
 ### Covers
 
-YouTube applies custom covers once it finishes processing the video and requires a [verified channel](https://support.google.com/youtube/answer/171664). Facebook accepts a cover for Reels after publication. If the image is refused, three times in the case of YouTube, the target stays published with `thumbnail_failed`. TikTok and Instagram can also use a frame of the video through `coverTimeMs`.
+YouTube applies custom covers once it finishes processing the video and requires a [verified channel](https://support.google.com/youtube/answer/171664). Facebook accepts a cover for Reels after publication. If the image is refused, three times in the case of YouTube, the target stays published with `thumbnail_failed`. When the first comment fails as well, both are reported as `extras_failed`. TikTok and Instagram can also use a frame of the video through `coverTimeMs`.
 
 ## Access that expires
 

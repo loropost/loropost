@@ -317,7 +317,7 @@ export type Requests = {
   cancel_schedule: Revision & Key;
   get_post: Piece;
   get_post_results: Piece;
-  retry_failed_targets: Revision & Key & { accountIds: string[]; creatorMode?: CreatorMode };
+  retry_failed_targets: Revision & Key & { accountIds: string[] };
   get_analytics: Report;
   get_timeseries: Report & { metric: string };
   get_top_posts: Report & { metric?: string };

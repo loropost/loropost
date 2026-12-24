@@ -47,10 +47,16 @@ type Alert = {
 function Alerts() {
   const { brand, t, language, inspect, navigate, refresh } = useStudio();
   const { busy, run } = useAction();
-  const { data } = useQuery<{ items: Alert[]; hasMore: boolean }>("list_alerts", {
+  const { data, error } = useQuery<{ items: Alert[]; hasMore: boolean }>("list_alerts", {
     brandId: brand.id,
     limit: 5,
   });
+  if (error)
+    return (
+      <p className="error" role="alert">
+        {t("alerts")} · {error}
+      </p>
+    );
   if (!data?.items.length) return null;
   return (
     <section className="card" aria-labelledby="alerts-heading">
@@ -64,7 +70,12 @@ function Alerts() {
           disabled={busy}
           onClick={() =>
             run(async () => {
-              await api("dismiss_alerts", { brandId: brand.id, requestId: requestId() });
+              // Only what is on screen. Others may be waiting behind these.
+              await api("dismiss_alerts", {
+                brandId: brand.id,
+                requestId: requestId(),
+                alertIds: data.items.map((alert) => alert.id),
+              });
               refresh();
             })
           }

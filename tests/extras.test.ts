@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { S3Client } from "@aws-sdk/client-s3";
 import { mock, storedFile, task, token } from "./provider-mocks";
 import { instagram, facebook, providerFailure } from "../packages/providers/meta";
 import { publishYoutube } from "../packages/providers/youtube";
@@ -32,7 +33,7 @@ test("a lost connection only repeats a send that has not reached a publishing st
     assert.notEqual(providerFailure(lost, task("instagram", { step })).state, "retry");
 });
 
-test("YouTube sets the cover only after processing, retries it and still reports the publication", async () => {
+test("YouTube sets the cover only after processing, retries it and still reports the publication", async (t) => {
   const delivery = task("youtube", { step: "video", remoteId: "video" });
   delivery.content.coverId = "cover";
   delivery.media.push(image("cover"));
@@ -72,6 +73,13 @@ test("YouTube sets the cover only after processing, retries it and still reports
   const receipt = await publishYoutube(delivery, token);
   assert(receipt.state === "published");
   assert.equal(receipt.warning, "thumbnail_failed");
+  // A storage fault while reading the cover does not cast doubt on an uploaded video.
+  delivery.checkpoint = { step: "video", remoteId: "video" };
+  t.mock.method(S3Client.prototype, "send", async () => {
+    throw new Error("storage offline");
+  });
+  mock([status("processed")]);
+  assert.equal((await publishYoutube(delivery, token)).state, "processing");
 });
 
 test("YouTube sends tags, category, language and the subscriber choice with the upload", async () => {
@@ -182,6 +190,14 @@ test("a first comment is sent once and never turns a live post into a failure", 
     warning: "comment_permission",
   });
 
+  // Graph reports a temporary fault without saying whether the comment was created.
+  mock([refused(400, { error: { code: 2 } })]);
+  const covered = { ...receipt, warning: "thumbnail_failed" };
+  assert.deepEqual(await firstComment(prepare("facebook"), covered, false, login), {
+    ...receipt,
+    warning: "extras_failed",
+  });
+
   // Explicit refusals are safe to repeat, up to a limit.
   let checkpoint: Checkpoint | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -209,6 +225,7 @@ test("LinkedIn text escapes reserved characters and keeps hashtags", () => {
     commentary("Hola (mundo) #Ayudas2027 y #2 a_b https://x.com/p#top"),
     "Hola \\(mundo\\) {hashtag|\\#|Ayudas2027} y \\#2 a\\_b https://x.com/p\\#top",
   );
+  assert.equal(commentary("#हिन्दी #cafe\u0301"), "{hashtag|\\#|हिन्दी} {hashtag|\\#|café}");
 });
 
 test("LinkedIn uploads every video part, waits for processing and posts once", async () => {
@@ -284,6 +301,8 @@ test("LinkedIn separates explicit refusals from lost replies and never repeats a
   assert.equal((await linkedin(text(), token)).state, "action_required");
   mock([refused(500)]);
   assert.equal((await linkedin(text(), token)).state, "uncertain");
+  mock([refused(401)]);
+  assert.deepEqual(await linkedin(text(), token), { state: "failed", reason: "reconnect" });
   const lost = text();
   mock([new Error("reset")]);
   await assert.rejects(linkedin(lost, token), /network_error/);
@@ -307,6 +326,14 @@ test("LinkedIn separates explicit refusals from lost replies and never repeats a
   storedFile(900);
   mock([{ value: { uploadUrl: "https://example.invalid/dms-uploads/x", image: "urn:li:image:C4" } }]);
   await assert.rejects(linkedin(photo, token));
+  // Unlike videos, images are refused without the token.
+  const calls = mock([
+    { value: { uploadUrl: "https://www.linkedin.com/dms-uploads/x", image: "urn:li:image:C4" } },
+    new Response(null, { status: 201 }),
+    new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:10" } }),
+  ]);
+  assert.equal((await linkedin(photo, token)).state, "published");
+  assert.equal(new Headers(calls[1].options.headers).get("authorization"), "Bearer " + token);
 });
 
 test("LinkedIn sign-in lists the profile and administered Pages with their renewal date", async () => {
@@ -342,6 +369,18 @@ test("LinkedIn sign-in lists the profile and administered Pages with their renew
     { localizedName: "LoroTests", vanityName: "lorotests" },
   ]);
   const accounts = await redeemLinkedIn(fields, granted);
+  // A Page that cannot be read does not hide the rest.
+  mock([
+    { access_token: token, expires_in: 5184000, scope: granted.join(" ") },
+    { id: "abc", localizedFirstName: "Ada", localizedLastName: "Prueba" },
+    { elements: [administered, { ...administered, organization: "urn:li:organization:8" }] },
+    { localizedName: "LoroTests" },
+    refused(404),
+  ]);
+  assert.deepEqual(
+    (await redeemLinkedIn(fields, granted)).map(({ id }) => id),
+    ["organization-2414183", "person-abc"],
+  );
   delete process.env.LINKEDIN_PAGES;
   assert.deepEqual(
     accounts.map(({ id, name }) => [id, name]),

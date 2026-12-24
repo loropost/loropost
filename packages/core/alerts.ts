@@ -171,9 +171,10 @@ export function summary(alert: Alert, language: "en" | "es") {
     .join(" — ");
 }
 function message(alert: Alert, format: string, language: "en" | "es") {
-  const text = summary(alert, language).slice(0, 1900);
-  if (format === "slack") return { text };
-  // Post copy must never ping people in the channel.
+  const text = summary(alert, language).slice(0, 1900).toWellFormed();
+  // Post copy must never ping people in the channel. Slack reads <!channel> as a mention.
+  if (format === "slack")
+    return { text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") };
   if (format === "discord") return { content: text, allowed_mentions: { parse: [] } };
   return {
     id: alert.id,

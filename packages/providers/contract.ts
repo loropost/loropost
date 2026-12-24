@@ -18,6 +18,18 @@ export type Checkpoint = {
   tries?: number;
   warning?: string;
 };
+export type Published = Extract<Receipt, { state: "published" }>;
+// Once a post is live, its checkpoint only tracks the first comment.
+export function liveReceipt(checkpoint?: Checkpoint): Published | undefined {
+  if (!checkpoint?.remoteId || !["comment_pending", "commenting"].includes(checkpoint.step)) return;
+  const { remoteId, url, warning } = checkpoint;
+  return { state: "published", remoteId, url, ...(warning && { warning }) };
+}
+// A cover and a comment can both fail. One must not hide the other.
+export const withWarning = (receipt: Published, warning: string): Published => ({
+  ...receipt,
+  warning: receipt.warning ? "extras_failed" : warning,
+});
 export interface Publisher<T> {
   // Delivery IDs are stable across attempts. Returning "published" requires a provider receipt.
   send(delivery: T): Promise<Receipt>;

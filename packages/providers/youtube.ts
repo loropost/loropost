@@ -175,9 +175,9 @@ async function setThumbnail(videoId: string, cover: DeliveryMedia, token: string
     );
     await response.body?.cancel();
     return response.ok;
-  } catch (error) {
-    if (error instanceof ProviderError) return false;
-    throw error;
+  } catch {
+    // The video is already uploaded. A storage or network fault can only cost its cover.
+    return false;
   }
 }
 export async function publishYoutube(task: Delivery, token: string, recover = false): Promise<Receipt> {

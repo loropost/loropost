@@ -50,10 +50,13 @@ export async function revokeMachineGrant(
     );
   }
   // Repeating posts and feeds act on this approval, so they stop with it.
-  for (const table of ["recurrences", "rss_feeds"])
-    await db.query(
-      `UPDATE ${table} SET state='paused',last_error='approval_revoked' WHERE grant_id=$1 AND state='active'`,
-      [row.id],
-    );
+  await db.query(
+    "UPDATE recurrences SET state='paused',next_at=NULL,last_error='approval_revoked' WHERE grant_id=$1 AND state='active'",
+    [row.id],
+  );
+  await db.query(
+    "UPDATE rss_feeds SET state='paused',last_error='approval_revoked' WHERE grant_id=$1 AND state='active'",
+    [row.id],
+  );
   return { id: row.id, revoked: true };
 }

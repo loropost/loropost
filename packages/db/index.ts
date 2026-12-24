@@ -22,6 +22,11 @@ export function pool() {
 }
 export async function transaction<T>(work: (db: PoolClient) => Promise<T>) {
   const db = await pool().connect();
+  // The pool only listens to idle connections. Without this, a connection that the server closes
+  // between two queries stops the whole process. The next query reports the failure.
+  let closed = false;
+  const lost = () => void (closed = true);
+  db.on("error", lost);
   try {
     await db.query("BEGIN");
     const result = await work(db);
@@ -31,7 +36,8 @@ export async function transaction<T>(work: (db: PoolClient) => Promise<T>) {
     await db.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
-    db.release();
+    db.off("error", lost);
+    db.release(closed);
   }
 }
 export async function first<T extends QueryResultRow = pg.QueryResultRow>(

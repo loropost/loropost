@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Receipt } from "./contract";
+import { withWarning, type Published, type Receipt } from "./contract";
 import type { Delivery } from "./delivery";
 import {
   bearer,
@@ -15,7 +15,6 @@ import {
 import { variantFor } from "./assets";
 import { linkedinHeaders, linkedinUrl, linkedinOwner, postUrn } from "./linkedin";
 
-type Published = Extract<Receipt, { state: "published" }>;
 const created = z.object({ id: identifier });
 
 async function sendComment(task: Delivery, token: string, remoteId: string, message: string) {
@@ -83,7 +82,7 @@ export async function firstComment(
     warning: receipt.warning,
     tries,
   };
-  const without = (warning: string): Receipt => ({ ...receipt, warning });
+  const without = (warning: string): Receipt => withWarning(receipt, warning);
   if (recover)
     return task.polls >= 230
       ? without("comment_failed")

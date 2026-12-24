@@ -157,7 +157,9 @@ function failure(
   }
   if (response.status === 403 || [10, 200].includes(Number(code)))
     return new ProviderError("permission_denied");
-  if (response.status >= 500 || response.status === 408) return new ProviderError("network_error");
+  // Graph uses codes 1 and 2 for temporary faults and does not say whether the call took effect.
+  if (response.status >= 500 || response.status === 408 || code === 1 || code === 2)
+    return new ProviderError("network_error");
   return new ProviderError("provider_rejected");
 }
 export async function request<T extends z.ZodType>(

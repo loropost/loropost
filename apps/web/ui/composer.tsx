@@ -29,6 +29,7 @@ import {
   type Variant,
   type Network,
   effectiveContent,
+  validOption,
 } from "@loro/contracts/index";
 import { localTime, resolveLocal } from "@loro/contracts/time";
 import {
@@ -46,7 +47,7 @@ import {
   networkLabels,
   dateLabel,
 } from "./common";
-import { useQueues } from "./planning";
+import { type Queue, useQueues } from "./planning";
 import { FileUpload, MediaGrid } from "./library";
 import { AccountBadge, Destinations } from "./composer-destinations";
 import "./composer.css";
@@ -259,6 +260,7 @@ function YouTubeOptions({
               update({ tags: list.length ? [...new Set(list)] : undefined });
             }}
           />
+          {!validOption("tags", target.tags) && <small className="error">{t("invalidTags")}</small>}
         </Group>
         <Group label={t("category")}>
           <select
@@ -280,6 +282,9 @@ function YouTubeOptions({
             placeholder="es, en, it, es-MX"
             onChange={(event) => update({ language: event.target.value.trim() || undefined })}
           />
+          {!validOption("language", target.language) && (
+            <small className="error">{t("invalidLanguage")}</small>
+          )}
         </Group>
         <label className="check field">
           <input
@@ -598,9 +603,11 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     post ? { postId: post.id, revision: post.revision } : undefined,
   );
   const [review, setReview] = useState<Review>();
-  const [queueId, setQueueId] = useState("");
-  const queues = useQueues(!!review).data?.items ?? [];
-  const queue = queues.find((item) => item.id === queueId);
+  const [chosenQueue, setChosenQueue] = useState<Queue>();
+  const listed = useQueues(!!review).data?.items ?? [];
+  // The choice stays when the list cannot be read. It must never turn into an exact time.
+  const queue = listed.find((item) => item.id === chosenQueue?.id) ?? chosenQueue;
+  const queues = queue && !listed.includes(queue) ? [...listed, queue] : listed;
   const [picker, setPicker] = useState<{ accountId?: string; cover?: boolean }>();
   const [editing, setEditing] = useState<string>();
   const variant = content.targets.find((target) => target.accountId === editing);
@@ -689,6 +696,10 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     action(async () => {
       if (uploading) throw new Error("waitingMedia");
       if (!content.targets.length) throw new Error("chooseAccount");
+      for (const target of content.targets) {
+        if (!validOption("tags", target.tags)) throw new Error("invalidTags");
+        if (!validOption("language", target.language)) throw new Error("invalidLanguage");
+      }
       // Preserve the key across transport errors. A material edit starts a new operation.
       const signature = JSON.stringify([brandId, saved, content]);
       if (pendingSave.current?.signature !== signature)
@@ -880,10 +891,10 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                   {queues.length > 0 && (
                     <Group label={t("scheduleWith")}>
                       <select
-                        value={later ? queueId : ""}
+                        value={(later && queue?.id) || ""}
                         disabled={!later}
                         onChange={(event) => {
-                          setQueueId(event.target.value);
+                          setChosenQueue(queues.find((item) => item.id === event.target.value));
                           setConsent(false);
                           setDecisionKey(requestId());
                         }}

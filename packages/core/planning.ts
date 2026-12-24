@@ -119,7 +119,7 @@ export async function saveQueue({ db, actor, brand }: Context, input: Input<"sav
 export async function deleteQueue({ db, actor, brand }: Context, input: Input<"delete_queue">) {
   // Posts already scheduled from this queue keep their approved time.
   await db.query(
-    "UPDATE posts SET queue_slot=NULL WHERE queue_id=$3 AND workspace_id=$1 AND brand_id=$2",
+    "UPDATE posts SET queue_slot=NULL WHERE queue_id=$3 AND queue_slot IS NOT NULL AND workspace_id=$1 AND brand_id=$2",
     [actor.workspaceId, brand.id, input.queueId],
   );
   const row = await first(
@@ -204,7 +204,7 @@ export async function saveRecurrence(context: Context, input: Input<"save_recurr
   const { valid, issues, creatorMode, warnings } = await validate(context, post.content);
   ensure(valid, "validation_failed", 422, issues);
   // Direct TikTok publication needs fresh creator choices for every single post.
-  ensure(creatorMode !== "direct", "action_required", 422);
+  ensure(creatorMode !== "direct", "repeat_unavailable", 422);
   ensure(creatorMode === input.creatorMode, "consent_required", 422, { creatorMode });
   const today = Temporal.Now.plainDateISO(input.timezone).toString();
   const anchor = input.startOn ?? today;

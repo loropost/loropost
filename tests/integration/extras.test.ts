@@ -2,11 +2,12 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixture";
-import { closeDb, first, pool } from "../../packages/db/index";
+import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { authenticate, grant, nonce, seal } from "../../packages/core/security";
 import { callback, selectConnection, startConnection } from "../../packages/providers/accounts";
 import { live } from "../../packages/providers/live";
+import { disconnect } from "../../packages/providers/tokens";
 import { deliverOne } from "../../apps/worker/queue";
 import type { Network, Post } from "../../packages/contracts/index";
 after(closeDb);
@@ -172,6 +173,101 @@ test("an interrupted comment is reported after a restart without being sent agai
   assert.equal(post.targets[0].remoteId, "live");
   assert.equal(post.targets[0].errorCode, "comment_unconfirmed");
   assert.equal(requests, 0);
+});
+
+test("a public post keeps its receipt when its pending comment is abandoned", async (t) => {
+  const context = await fixture();
+  const environment = { ...process.env },
+    originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    process.env = environment;
+    await context.dispose();
+  });
+  const { actor, brandId, workspaceId } = context;
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  process.env.LIVE_PROVIDERS = "facebook";
+  let refusals = 0,
+    published = 0;
+  globalThis.fetch = async (input) => {
+    const { pathname } = new URL(String(input));
+    if (pathname.endsWith("/comments")) {
+      refusals++;
+      return Response.json({ error: { code: 100 } }, { status: 400 });
+    }
+    if (pathname.endsWith("/feed")) return Response.json({ id: "live_" + ++published });
+    const id = pathname.split("/").at(-1);
+    return Response.json({
+      id,
+      is_published: true,
+      permalink_url: "https://www.facebook.com/" + id,
+    });
+  };
+  const waiting = async () => {
+    const accountId = await connected(context, "facebook", [
+      "pages_manage_posts",
+      "pages_read_engagement",
+      "pages_manage_engagement",
+    ]);
+    await pool().query("UPDATE social_accounts SET remote_id=$2 WHERE id=$1", [accountId, nonce()]);
+    const issued = await transaction((db) =>
+      grant(
+        db,
+        { workspaceId, userId: actor.userId },
+        {
+          kind: "token",
+          label: "Assistant",
+          audience: "api",
+          scopes: ["read", "draft", "schedule", "publish"],
+          seconds: 3600,
+          brandId,
+        },
+      ),
+    );
+    const assistant = await authenticate(issued.token, "api");
+    const { postId } = await execute(assistant, "create_draft", {
+      brandId,
+      requestId: randomUUID(),
+      content: { text: "Post", firstComment: "Enlace", targets: [{ accountId }] },
+    });
+    await execute(assistant, "publish_now", { brandId, postId, revision: 1, requestId: randomUUID() });
+    const read = async () =>
+      ((await execute(actor, "get_post_results", { brandId, postId })) as Post).targets[0];
+    for (let step = 1; step < 5 && !(await read()).remoteId; step++)
+      await deliverOne({ live, workspaceId, now: new Date(Date.now() + step * 60000) });
+    const target = await read();
+    assert.deepEqual([target.state, target.errorCode], ["processing", null]);
+    assert(target.remoteId && target.remoteUrl && target.publishedAt);
+    return { accountId, assistant, read, target };
+  };
+  const later = (hours: number) =>
+    deliverOne({ live, workspaceId, now: new Date(Date.now() + hours * 3600000) });
+
+  const revoked = await waiting();
+  await pool().query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [
+    revoked.assistant.grantId,
+  ]);
+  const sent = refusals;
+  await later(0.2);
+  const kept = await revoked.read();
+  assert.deepEqual([kept.state, kept.errorCode], ["published", "comment_failed"]);
+  assert.deepEqual(
+    [kept.remoteId, kept.publishedAt],
+    [revoked.target.remoteId, revoked.target.publishedAt],
+  );
+
+  const forgotten = await waiting();
+  await later(7);
+  assert.deepEqual((await forgotten.read()).state, "published");
+  assert.equal(refusals, sent + 1, "neither abandoned comment was sent again");
+
+  const removed = await waiting();
+  await transaction((db) => disconnect(db, removed.accountId, true));
+  const erased = await removed.read();
+  assert.deepEqual(
+    [erased.state, erased.errorCode, erased.remoteId],
+    ["published", "comment_failed", null],
+  );
 });
 
 test("LinkedIn connects a profile, shows its deadline and warns when a schedule falls after it", async (t) => {

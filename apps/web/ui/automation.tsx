@@ -532,6 +532,9 @@ function FeedForm({ feed, queues, close }: { feed?: Feed; queues: Queue[]; close
         <Group label={t("feedDestination")}>
           <select value={queueId} onChange={(event) => setQueueId(event.target.value)}>
             <option value="">{t("toDrafts")}</option>
+            {queueId && !queues.some((queue) => queue.id === queueId) && (
+              <option value={queueId}>{t("toQueue")}</option>
+            )}
             {queues.map((queue) => (
               <option key={queue.id} value={queue.id}>
                 {t("toQueue")} · {queue.name}
@@ -738,6 +741,10 @@ function HookForm({ close }: { close: () => void }) {
                 format: values.get("format"),
                 language,
                 events,
+              }).catch((error) => {
+                // It may exist when its answer was lost, so the list must show it.
+                refresh();
+                throw error;
               });
               refresh();
               if (created.secret) setSecret(created.secret);

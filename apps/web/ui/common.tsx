@@ -229,6 +229,8 @@ export function Modal({
       className={[wide && "wide", className].filter(Boolean).join(" ")}
       ref={ref}
       onCancel={(e) => {
+        // Nested dialogs and file pickers also raise this event. Only this dialog's own closes it.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         close();
       }}

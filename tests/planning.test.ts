@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { slots } from "../packages/core/cadence";
 import { fill, parseFeed } from "../packages/core/feeds";
-import { externalUrl, publicAddress } from "../packages/core/outgoing";
+import { decodeBody, externalUrl, publicAddress } from "../packages/core/outgoing";
 import { signature, summary } from "../packages/core/alerts";
 import { answerComment, hideComment, readComments } from "../packages/providers/inbox";
 import { mock, token } from "./provider-mocks";
@@ -99,6 +99,24 @@ test("a repeated entry counts once and hostile feeds cannot hold the worker", ()
     const spent = performance.now() - start;
     assert(spent < 3000, `${piece} took ${Math.round(spent)} ms`);
   }
+});
+
+test("feed text keeps accents, whole characters and every known entry", () => {
+  const latin = Buffer.from('<?xml version="1.0" encoding="ISO-8859-1"?><t>Sueño</t>', "latin1");
+  assert.match(decodeBody(latin), /Sueño/);
+  assert.match(decodeBody(Buffer.from("Sueño", "latin1"), "text/xml; charset=iso-8859-1"), /Sueño/);
+  assert.equal(decodeBody(Buffer.from("Sueño"), "text/xml; charset=nonsense"), "Sueño");
+  const [entry] = parseFeed(
+    `<rss><item><title>a&#xD800;b &#128512;</title><description>${"x".repeat(599)}😀fin</description></item></rss>`,
+  );
+  assert.equal(entry.title, "a b 😀");
+  assert.equal(fill("{summary}", entry), "x".repeat(599) + "…");
+  assert(fill("😀".repeat(5000) + "a😀", entry).isWellFormed());
+  const long = Array.from(
+    { length: 150 },
+    (_, index) => `<item><guid>${index}</guid><title>t</title></item>`,
+  );
+  assert.equal(parseFeed(`<rss>${long.join("")}</rss>`).length, 150);
 });
 
 test("outgoing requests only reach public HTTPS hosts", () => {

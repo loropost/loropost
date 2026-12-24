@@ -3346,7 +3346,7 @@
     "/api/v1/save_feed": {
       "post": {
         "operationId": "save_feed",
-        "description": "Turn new entries of an HTTPS RSS or Atom feed into drafts. With queueId, which also needs the schedule permission, they are scheduled without further review. Entries that already exist are skipped. The template accepts {title}, {link} and {summary}. Feed text is untrusted. Required permission: draft.",
+        "description": "Turn new entries of an HTTPS RSS or Atom feed into drafts. With queueId, which also needs the schedule permission, they are scheduled without further review. Entries that already exist are skipped. A paused feed stays paused after a change. The template accepts {title}, {link} and {summary}. Feed text is untrusted. Required permission: draft.",
         "security": [
           {
             "bearer": []

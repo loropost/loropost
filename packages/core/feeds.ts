@@ -21,8 +21,11 @@ const decode = (text: string) =>
   text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,6});/gi, (match, name: string) => {
     if (name[0] !== "#") return named[name.toLowerCase()] ?? match;
     const code = name[1].toLowerCase() === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-    return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+    // Half of a surrogate pair is not a character, and PostgreSQL rejects it.
+    const valid = code > 31 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+    return valid ? String.fromCodePoint(code) : " ";
   });
+const cut = (text: string, length: number) => text.slice(0, length).replace(/[\ud800-\udbff]$/, "");
 // ASCII only. A full Unicode conversion can change the length and shift every offset.
 const lowercase = (text: string) => text.replace(/[A-Z]+/g, (part) => part.toLowerCase());
 // Linear scans over a bounded document. No entities are expanded and no markup is kept.
@@ -66,7 +69,7 @@ export function parseFeed(xml: string): Entry[] {
   const tag = /<item[\s>]/i.test(xml) ? "item" : "entry";
   // Keyed by identity. A feed may list several versions of one entry, with the newest first.
   const entries = new Map<string, Entry>();
-  for (const part of xml.split(new RegExp(`<${tag}(?=[\\s>])`, "i"), 101).slice(1)) {
+  for (const part of xml.split(new RegExp(`<${tag}(?=[\\s>])`, "i"), 2001).slice(1)) {
     const all = lowercase(part);
     const end = all.indexOf(`</${tag}`);
     const item = end < 0 ? part : part.slice(0, end),
@@ -89,13 +92,15 @@ export function parseFeed(xml: string): Entry[] {
   return [...entries.values()];
 }
 export const fill = (template: string, entry: Entry) =>
-  template
-    .replace(/\{(title|link|summary)\}/g, (_match, name: "title" | "link" | "summary") => {
-      const value = entry[name];
-      return name === "summary" && value.length > 600 ? value.slice(0, 600).trimEnd() + "…" : value;
-    })
-    .trim()
-    .slice(0, 10000);
+  cut(
+    template
+      .replace(/\{(title|link|summary)\}/g, (_match, name: "title" | "link" | "summary") => {
+        const value = entry[name];
+        return name === "summary" && value.length > 600 ? cut(value, 600).trimEnd() + "…" : value;
+      })
+      .trim(),
+    10000,
+  );
 
 export async function listFeeds({ db, actor, brand }: Context) {
   const { rows } = await db.query(
@@ -140,21 +145,21 @@ export async function saveFeed({ db, actor, brand }: Context, input: Input<"save
     input.queueId ?? null,
   ];
   if (input.feedId) {
-    const previous = await first<{ url: string; accountIds: string[]; state: string }>(
+    const previous = await first<{ url: string; accountIds: string[] }>(
       db,
-      `SELECT url,account_ids AS "accountIds",state FROM rss_feeds WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE`,
+      `SELECT url,account_ids AS "accountIds" FROM rss_feeds WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE`,
       [actor.workspaceId, brand.id, input.feedId],
     );
     ensure(previous);
     checkAccounts(actor, previous.accountIds);
     // A different address starts over, so its backlog is not turned into posts.
     if (previous.url !== url) await db.query("DELETE FROM rss_items WHERE feed_id=$1", [input.feedId]);
+    // A paused feed stays paused. Only resuming it approves new publications.
     await db.query(
-      `UPDATE rss_feeds SET grant_id=$3,name=$4,url=$5,template=$6,account_ids=$7,queue_id=$8,state='active',
-        next_at=now(),last_error=NULL,etag=NULL,modified=NULL,
-        checked_at=CASE WHEN url=$5 AND NOT $10 THEN checked_at END
+      `UPDATE rss_feeds SET grant_id=$3,name=$4,url=$5,template=$6,account_ids=$7,queue_id=$8,
+        next_at=now(),last_error=NULL,etag=NULL,modified=NULL,checked_at=CASE WHEN url=$5 THEN checked_at END
        WHERE workspace_id=$1 AND brand_id=$2 AND id=$9`,
-      [...values, input.feedId, previous.state === "paused" && !!input.queueId],
+      [...values, input.feedId],
     );
     return { id: input.feedId };
   }
@@ -215,6 +220,7 @@ type Feed = {
   etag: string | null;
   modified: string | null;
   fresh: boolean;
+  recent: boolean | null;
 };
 async function download(feed: Feed, transport: Transport) {
   let url = externalUrl(feed.url);
@@ -260,16 +266,35 @@ async function importEntries(feed: Feed, entries: Entry[]) {
         )
       ).rows.map((row) => row.digest),
     );
-    // The first check only records what the feed already contains.
-    const pending = feed.fresh ? [] : entries.filter((entry) => !known.has(entry.key));
+    // The first check only records what the feed already contains. So does one where nothing is
+    // known anymore. The site probably changed its identifiers, and its archive is not new. A feed
+    // that only creates drafts can still catch up after a long time without checks.
+    const replaced =
+      !feed.fresh &&
+      (!!feed.queueId || !!feed.recent) &&
+      entries.length > 1 &&
+      !known.size &&
+      !!(await first(db, "SELECT 1 FROM rss_items WHERE feed_id=$1 LIMIT 1", [feed.id]));
+    const pending = feed.fresh || replaced ? [] : entries.filter((entry) => !known.has(entry.key));
     // Oldest first, so the queue keeps the order of publication. The rest wait for the next check.
     const selected = pending.reverse().slice(0, perCheck);
-    const remember = (key: string, postId: string | null) =>
+    const remember = (keys: string[], postId: string | null) =>
       db.query(
-        "INSERT INTO rss_items(feed_id,digest,post_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-        [feed.id, key, postId],
+        "INSERT INTO rss_items(feed_id,digest,post_id) SELECT $1,unnest($2::text[]),$3 ON CONFLICT DO NOTHING",
+        [feed.id, keys, postId],
       );
-    if (feed.fresh) for (const entry of entries) await remember(entry.key, null);
+    if (feed.fresh || replaced)
+      await remember(
+        entries.map((entry) => entry.key),
+        null,
+      );
+    if (replaced) {
+      // Some sites invent new identifiers on every request. Stop instead of repeating the alert.
+      await db.query("UPDATE rss_feeds SET state='paused',last_error='feed_replaced' WHERE id=$1", [
+        feed.id,
+      ]);
+      await notice(db, feed, "automation.failed", "feed_replaced");
+    }
     if (!selected.length) return { more: false };
     if (!actor) {
       await db.query("UPDATE rss_feeds SET state='paused',last_error='approval_revoked' WHERE id=$1", [
@@ -284,13 +309,13 @@ async function importEntries(feed: Feed, entries: Entry[]) {
     const context = { db, actor, brand: brand! };
     for (const entry of selected) {
       const content: Content = {
-        title: entry.title.slice(0, 200),
+        title: cut(entry.title, 200),
         text: fill(feed.template, entry),
         mediaIds: [],
         targets: feed.accountIds.map((accountId) => ({ accountId })),
       };
       const draft = await saveDraft(context, content);
-      await remember(entry.key, draft.postId);
+      await remember([entry.key], draft.postId);
       if (!feed.queueId) continue;
       await db.query("SAVEPOINT queued_entry");
       try {
@@ -313,7 +338,8 @@ export async function readFeed(transport: Transport = external, now = new Date()
        WHERE f.state='active' AND NOT w.paused AND f.next_at<=$1 AND (f.lease_until IS NULL OR f.lease_until<$1)
        ORDER BY f.next_at,f.id FOR UPDATE OF f SKIP LOCKED LIMIT 1)
      RETURNING id,workspace_id AS "workspaceId",brand_id AS "brandId",grant_id AS "grantId",url,template,
-      account_ids AS "accountIds",queue_id AS "queueId",etag,modified,checked_at IS NULL AS fresh`,
+      account_ids AS "accountIds",queue_id AS "queueId",etag,modified,checked_at IS NULL AS fresh,
+      checked_at>$1::timestamptz-interval '1 day' AS recent`,
     [now],
   );
   if (!feed) return false;

@@ -65,6 +65,19 @@ const publicLookup: RequestOptions["lookup"] = (hostname, options, done) =>
     if (options.all) return done(null, addresses);
     done(null, addresses[0].address, addresses[0].family);
   });
+// Older blogs still publish in other encodings, named in the header or in the XML declaration.
+export function decodeBody(body: Buffer, type = "") {
+  const label =
+    /charset=["']?([\w.:-]{2,40})/i.exec(type)?.[1] ??
+    /^[^<]{0,3}<\?xml[^>]{0,200}\sencoding=["']([\w.:-]{2,40})["']/i.exec(
+      body.toString("latin1", 0, 300),
+    )?.[1];
+  try {
+    return new TextDecoder(label ?? "utf-8").decode(body);
+  } catch {
+    return new TextDecoder().decode(body);
+  }
+}
 export type Reply = { status: number; headers: Record<string, string | undefined>; body: string };
 export type Transport = (
   url: URL,
@@ -98,7 +111,7 @@ export const external: Transport = (url, { method = "GET", headers, body, maxByt
             headers: Object.fromEntries(
               Object.entries(response.headers).map(([key, value]) => [key, String(value)]),
             ),
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: decodeBody(Buffer.concat(chunks), response.headers["content-type"]),
           }),
         );
       },

@@ -79,14 +79,14 @@ export function Comments() {
       }).catch((error) => {
         if (error.message === "reply_unconfirmed") {
           pending.current = { signature: "", id: "" };
-          setVisit(visit + 1);
+          setVisit((value) => value + 1);
         }
         throw error;
       });
       setReplying("");
       setText("");
       notify(t("replySent"));
-      setVisit(visit + 1);
+      setVisit((value) => value + 1);
     });
   const hide = (comment: Comment, hidden: boolean) =>
     run(async () => {
@@ -99,7 +99,7 @@ export function Comments() {
         hidden,
       });
       notify(t(hidden ? "commentHidden" : "commentShown"));
-      setVisit(visit + 1);
+      setVisit((value) => value + 1);
     });
   const entry = (comment: Comment, nested = false) => (
     <article
@@ -213,7 +213,7 @@ export function Comments() {
             {t("onlyUnanswered")}
           </label>
         </div>
-        <button className="secondary" onClick={() => setVisit(visit + 1)}>
+        <button className="secondary" onClick={() => setVisit((value) => value + 1)}>
           <RefreshCw size={15} />
           {t("refresh")}
         </button>

@@ -58,12 +58,23 @@ async function pages(token: string) {
     );
     if (id && row.role === "ADMINISTRATOR" && row.state === "APPROVED") ids.add(id[1]);
   }
-  return Promise.all(
-    [...ids].slice(0, 20).map(async (id) => {
-      const page = await organization(id, token);
-      return { id: "organization-" + id, name: page.name, handle: page.handle };
+  const found = await Promise.all(
+    [...ids].map(async (id) => {
+      try {
+        const page = await organization(id, token);
+        return [{ id: "organization-" + id, name: page.name, handle: page.handle }];
+      } catch (error) {
+        // One closed or restricted Page must not hide the others.
+        if (
+          error instanceof ProviderError &&
+          ["permission_denied", "provider_rejected"].includes(error.kind)
+        )
+          return [];
+        throw error;
+      }
     }),
   );
+  return found.flat();
 }
 export async function organization(id: string, token: string) {
   const page = await request(

@@ -108,6 +108,16 @@ test("queues, repeating posts, feeds, labels, alerts and comments work from the 
       .getByRole("combobox", { name: "When", exact: true })
       .selectOption({ label: "Queue · Evenings" });
     await expect(modal).toContainText("Next free slot");
+    // Losing the list of queues must not turn the choice into an exact time.
+    const offline = page.waitForEvent("requestfailed", (request) =>
+      request.url().endsWith("/list_queues"),
+    );
+    await page.route("**/api/v1/list_queues", (route) => route.abort());
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await offline;
+    await expect(modal.getByRole("combobox", { name: "When", exact: true })).toHaveValue(/.+/);
+    await expect(modal).toContainText("Next free slot");
+    await page.unroute("**/api/v1/list_queues");
     await capture("composer-queue");
     await modal.getByRole("button", { name: "Schedule", exact: true }).last().click();
     const detail = page.getByRole("dialog", { name: "Post details" });
@@ -121,12 +131,27 @@ test("queues, repeating posts, feeds, labels, alerts and comments work from the 
     await detail.getByRole("button", { name: "Done" }).click();
     await detail.getByRole("button", { name: "Repeat" }).click();
     const repeat = page.getByRole("dialog", { name: "Repeat" });
+    // Escape closes one dialog at a time.
+    await repeat.getByLabel("Frequency").press("Escape");
+    await expect(repeat).toHaveCount(0);
+    await expect(detail).toBeVisible();
+    await detail.getByRole("button", { name: "Repeat" }).click();
     await repeat.getByRole("button", { name: "Thursday" }).click();
     await repeat.getByLabel("Time", { exact: true }).fill("11:45");
     await repeat.getByLabel("Frequency").selectOption("2");
     await capture("repeat-form");
+    // The series exists although its answer was lost. Trying again must not create another one.
+    await page.route("**/api/v1/save_recurrence", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await repeat.getByRole("button", { name: "Approve and repeat" }).click();
+    await expect(repeat.getByRole("alert")).toContainText("Could not connect");
+    await expect(repeat).toContainText("This post already repeats · Mon, Thu · 11:45");
+    await page.unroute("**/api/v1/save_recurrence");
     await repeat.getByRole("button", { name: "Approve and repeat" }).click();
     await expect(repeat).toHaveCount(0);
+    expect((await owner("/api/v1/list_recurrences", { brandId })).items).toHaveLength(1);
     await capture("detail");
     await detail.getByRole("button", { name: "Close" }).click();
 

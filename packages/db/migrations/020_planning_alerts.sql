@@ -62,6 +62,8 @@ CREATE TABLE rss_items (
  PRIMARY KEY(feed_id,digest)
 );
 
+CREATE INDEX feed_posts ON rss_items(post_id) WHERE post_id IS NOT NULL;
+
 CREATE TABLE alerts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id uuid NOT NULL, brand_id uuid NOT NULL,
  event text NOT NULL, account_id uuid REFERENCES social_accounts ON DELETE CASCADE,
@@ -71,7 +73,9 @@ CREATE TABLE alerts (
  FOREIGN KEY(workspace_id,brand_id) REFERENCES brands(workspace_id,id) ON DELETE CASCADE
 );
 CREATE INDEX recent_alerts ON alerts(brand_id,created_at DESC,id);
+-- The remaining indexes serve cascading deletions.
 CREATE INDEX alerts_by_post ON alerts(post_id);
+CREATE INDEX alerts_by_target ON alerts(target_id);
 CREATE TABLE webhooks (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id uuid NOT NULL, brand_id uuid NOT NULL,
  name text NOT NULL, format text NOT NULL CHECK(format IN ('json','slack','discord')),
@@ -88,6 +92,8 @@ CREATE TABLE webhook_deliveries (
  attempts integer NOT NULL DEFAULT 0, next_at timestamptz DEFAULT clock_timestamp(),
  sent_at timestamptz, PRIMARY KEY(webhook_id,alert_id)
 );
+CREATE UNIQUE INDEX webhook_names ON webhooks(brand_id,lower(name));
+CREATE INDEX deliveries_by_alert ON webhook_deliveries(alert_id);
 CREATE INDEX due_webhooks ON webhook_deliveries(next_at) WHERE next_at IS NOT NULL;
 
 -- Every path that settles a delivery goes through these rows, so no caller can forget an alert.

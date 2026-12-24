@@ -138,7 +138,15 @@ export async function syncOne(collect?: Collect) {
       await db.query(
         `UPDATE social_accounts SET last_synced_at=now(),sync_error=$2,next_sync_at=least(next_sync_at,now()+interval '6 hours'),
         sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1`,
-        [account.id, warning || (samples.length ? null : "unavailable")],
+        // LinkedIn never measures personal profiles, so an empty result is not a fault there.
+        [
+          account.id,
+          warning ||
+            (samples.length ||
+            (account.network === "linkedin" && account.remoteId.startsWith("person-"))
+              ? null
+              : "unavailable"),
+        ],
       );
     });
   } catch (error) {

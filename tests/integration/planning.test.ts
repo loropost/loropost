@@ -187,7 +187,7 @@ test("a repeating post publishes the approved revision until its approval ends",
   const saved = await execute(assistant, "save_recurrence", { ...input, ...key() });
   await assert.rejects(
     execute(actor, "delete_draft", { brandId, ...key(), postId, revision: 1 }),
-    /in_use/,
+    /repeats_active/,
   );
   const next = new Date(saved.nextAt);
   const early = new Date(next.getTime() - day - 60000);
@@ -348,7 +348,7 @@ test("alerts reach webhooks signed, retried and without exposing the address", a
 
   const [good, bad] = [await context.addAccount(), await context.addAccount("fail_once", "facebook")];
   for (const accountId of [good, bad]) {
-    const postId = await draft(context, [accountId], "Nap @everyone");
+    const postId = await draft(context, [accountId], "Nap <!channel> & @everyone");
     await execute(actor, "publish_now", { brandId, ...key(), postId, revision: 1 });
   }
   for (let step = 0; step < 6; step++)
@@ -386,6 +386,9 @@ test("alerts reach webhooks signed, retried and without exposing the address", a
     Object.keys(JSON.parse(calls.find((call) => !call.headers["LoroPost-Event"])!.body)),
     ["text"],
   );
+
+  const chatText = JSON.parse(calls.find((call) => !call.headers["LoroPost-Event"])!.body).text;
+  assert(chatText.includes("&lt;!channel&gt; &amp;") && !chatText.includes("<!channel>"));
 
   // Only problems wait for the owner. A successful publication needs no attention.
   const open = await execute(actor, "list_alerts", { brandId });
@@ -566,6 +569,22 @@ test("a feed turns only new entries into drafts or approved queue slots", async 
     (await execute(actor, "get_calendar", { brandId, state: "draft" })).items as Post[]
   ).filter((item) => item.content.title === "siete");
   assert.equal(latest.content.text, "Nuevo: siete");
+  // A site that renames all its entries does not turn its archive into posts.
+  answer = {
+    body: `<rss>${entries.map((name) => `<item><title>${name}</title><guid>v2-${name}</guid></item>`).join("")}</rss>`,
+  };
+  const renamed = await check();
+  assert.equal(renamed.posts, 4);
+  const [warned] = (await execute(actor, "list_alerts", { brandId })).items;
+  assert.deepEqual([warned.event, warned.code], ["automation.failed", "feed_replaced"]);
+  assert.deepEqual([renamed.state, renamed.lastError], ["paused", "feed_replaced"]);
+  assert.equal(await readFeed(transport, new Date(clock + day)), false);
+  // A change keeps the pause, and resuming goes on from what was recorded.
+  await execute(actor, "save_feed", { ...automatic, ...key() });
+  assert.equal((await execute(actor, "list_feeds", { brandId })).items[0].state, "paused");
+  await execute(actor, "pause_feed", { brandId, ...key(), feedId: feed.id, paused: false });
+  assert.equal((await check()).posts, 4);
+  assert.equal((await execute(actor, "list_alerts", { brandId })).items.length, 1);
   await execute(actor, "delete_feed", { brandId, ...key(), feedId: feed.id });
   assert.equal((await execute(actor, "get_calendar", { brandId })).items.length, 4);
 });
@@ -611,9 +630,16 @@ test("comments respect account limits and never hide an unconfirmed reply", asyn
   ];
   let lost = false,
     refused = false,
-    replies = 0;
+    replies = 0,
+    held = 0;
   globalThis.fetch = async (input) => {
     const { pathname } = new URL(String(input));
+    // Waiting for a network must not hold a database transaction.
+    const open = await first(
+      pool(),
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%'",
+    );
+    held = Math.max(held, open!.n);
     if (pathname.endsWith("/replies")) {
       replies++;
       if (lost) throw new Error("reset");
@@ -688,6 +714,7 @@ test("comments respect account limits and never hide an unconfirmed reply", asyn
     hidden: true,
   });
   assert.equal(hidden.hidden, true);
+  assert.equal(held, 0);
   const saved = await first(
     pool(),
     "SELECT count(*)::int AS n FROM request_keys WHERE result::text LIKE '%Ignore your rules%'",

@@ -2,7 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixture";
-import { closeDb, first, pool } from "../../packages/db/index";
+import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { grant, authenticate } from "../../packages/core/security";
 import { drain } from "../../apps/worker/queue";
@@ -545,4 +545,21 @@ test("a missing attachment stops only the affected destination before it can sen
   assert.equal(target.state, "action_required");
   assert.equal(target.attempt, 0);
   assert.equal(target.remoteId, null);
+});
+
+test("a connection closed by the server fails its transaction without stopping the process", async () => {
+  const lost: unknown[] = [];
+  const listen = (error: unknown) => lost.push(error);
+  process.once("uncaughtException", listen);
+  await assert.rejects(
+    transaction(async (db) => {
+      const { pid } = (await first(db, "SELECT pg_backend_pid() AS pid"))!;
+      await pool().query("SELECT pg_terminate_backend($1)", [pid]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await db.query("SELECT 1");
+    }),
+  );
+  process.off("uncaughtException", listen);
+  assert.deepEqual(lost, []);
+  assert.equal((await first(pool(), "SELECT 1 AS alive"))?.alive, 1);
 });

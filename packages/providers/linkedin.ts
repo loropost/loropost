@@ -34,10 +34,14 @@ const waiting = (checkpoint: Checkpoint, waitSeconds: number): Receipt => ({
 
 // Posts use LinkedIn's "little" format, where these characters start an element.
 const escape = (value: string) => value.replace(/[\\|{}@[\]()<>#*_~]/g, "\\$&");
-export function commentary(text: string) {
+export function commentary(source: string) {
+  const text = source.normalize("NFC");
   let result = "",
     last = 0;
-  for (const match of text.matchAll(/(?<![\p{L}\p{N}_&/#])#([\p{L}\p{N}_]*[\p{L}_][\p{L}\p{N}_]*)/gu)) {
+  // Combining marks belong to the word in many scripts.
+  for (const match of text.matchAll(
+    /(?<![\p{L}\p{M}\p{N}_&/#])#([\p{L}\p{M}\p{N}_]*[\p{L}_][\p{L}\p{M}\p{N}_]*)/gu,
+  )) {
     result += escape(text.slice(last, match.index)) + "{hashtag|\\#|" + escape(match[1]) + "}";
     last = match.index + match[0].length;
   }
@@ -54,7 +58,12 @@ function uploadTarget(value: string) {
   ensure(url.pathname.startsWith("/dms-uploads/"), "invalid_provider_url", 400);
   return url;
 }
-async function put(url: string, body: RequestInit, length: number, still = false) {
+async function put(
+  url: string,
+  body: RequestInit,
+  length: number,
+  headers: Record<string, string> = {},
+) {
   const response = await remote(
     uploadTarget(url),
     {
@@ -63,14 +72,14 @@ async function put(url: string, body: RequestInit, length: number, still = false
       headers: {
         "Content-Type": "application/octet-stream",
         "Content-Length": String(length),
-        ...(still && { "media-type-family": "STILLIMAGE" }),
+        ...headers,
       },
     },
     120000,
     ["www.linkedin.com"],
   );
   await response.body?.cancel();
-  // These URLs carry their own signature. A refusal says nothing about the account's access.
+  // The token has just been accepted. A refusal here says nothing about the account's access.
   if (!response.ok)
     throw new ProviderError(response.status >= 500 ? "network_error" : "provider_rejected");
   return response.headers.get("etag");
@@ -82,7 +91,13 @@ async function uploadImage(task: Delivery, item: DeliveryMedia, token: string) {
     query(linkedinUrl("images"), { action: "initializeUpload" }),
     action({ initializeUploadRequest: { owner: linkedinOwner(task.remoteId) } }, token),
   );
-  await put(value.uploadUrl, { body: new Blob([await readAll(item.key, item.size)]) }, item.size);
+  // Images need the token here. Videos must be uploaded without it.
+  await put(
+    value.uploadUrl,
+    { body: new Blob([await readAll(item.key, item.size)]) },
+    item.size,
+    bearer(token),
+  );
   return value.image;
 }
 const session = z.object({
@@ -135,7 +150,7 @@ async function uploadVideo(task: Delivery, item: DeliveryMedia, token: string, c
     covered = await (async () => {
       if (!value.thumbnailUploadUrl) return false;
       const body = new Blob([await readAll(cover.key, cover.size)]);
-      await put(value.thumbnailUploadUrl, { body }, cover.size, true);
+      await put(value.thumbnailUploadUrl, { body }, cover.size, { "media-type-family": "STILLIMAGE" });
       return true;
     })().catch(() => false);
   await task.check();
@@ -211,6 +226,8 @@ async function createPost(
       return { state: "failed", reason: "provider_rejected" };
     if (error instanceof ProviderError && error.kind === "permission_denied")
       return { state: "action_required", reason: "permission_denied" };
+    if (error instanceof ProviderError && error.kind === "reconnect")
+      return { state: "failed", reason: "reconnect" };
     if (error instanceof ProviderError && error.kind === "rate_limited")
       return waiting({ step: "linkedin_ready", ids, cover }, error.delay);
     return missing;

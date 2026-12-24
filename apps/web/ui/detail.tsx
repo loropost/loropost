@@ -42,7 +42,8 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
   const [resolve, setResolve] = useState<Target>(),
     [remoteId, setRemoteId] = useState("");
   const [issue, setIssue] = useState(""),
-    [repeating, setRepeating] = useState(false);
+    // The version on screen when the form opened. Later changes must not be approved unseen.
+    [repeating, setRepeating] = useState<Post>();
   useEffect(() => {
     if (!post) return;
     const pending = post.targets.filter(({ state }) =>
@@ -424,7 +425,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                   {t("duplicate")}
                 </button>
                 {!post.targets.some((target) => target.blockedReason) && (
-                  <button className="secondary" onClick={() => setRepeating(true)}>
+                  <button className="secondary" onClick={() => setRepeating(post)}>
                     <Repeat size={15} />
                     {t("repeatPost")}
                   </button>
@@ -496,7 +497,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
             {issue}
           </p>
         )}
-        {repeating && post && <RepeatForm post={post} close={() => setRepeating(false)} />}
+        {repeating && <RepeatForm post={repeating} close={() => setRepeating(undefined)} />}
       </div>
     </Modal>
   );

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, Plus, Tag, X } from "lucide-react";
 import { labelColors, type Label, type Post } from "@loro/contracts/index";
 import {
@@ -166,20 +166,25 @@ export function LabelForm({ label, close }: { label?: LabelRow; close: () => voi
 }
 export function PostLabels({ post }: { post: Post }) {
   const { brand, t, refresh } = useStudio();
-  const { data } = useLabels();
+  const { data, error } = useLabels();
   const { busy, run } = useAction();
   const [editing, setEditing] = useState(false),
-    [creating, setCreating] = useState(false);
-  const used = new Set(post.labels.map((label) => label.id));
+    [creating, setCreating] = useState(false),
+    // The last saved choice, until the refreshed post arrives. Each change replaces the whole list.
+    [chosen, setChosen] = useState<string[]>();
+  const used = new Set(chosen ?? post.labels.map((label) => label.id));
   const toggle = (id: string) =>
     run(async () => {
-      const labelIds = used.has(id) ? [...used].filter((item) => item !== id) : [...used, id];
+      const labelIds = data!.items
+        .map((label) => label.id)
+        .filter((item) => used.has(item) !== (item === id));
       await api("set_post_labels", {
         brandId: brand.id,
         postId: post.id,
         requestId: requestId(),
         labelIds,
       });
+      setChosen(labelIds);
       refresh();
     });
   return (
@@ -199,13 +204,21 @@ export function PostLabels({ post }: { post: Post }) {
             {used.has(label.id) && <Check size={14} />}
           </button>
         ))}
+      {editing && error && <small className="error">{error}</small>}
       {editing && (
         <button type="button" className="text-btn" onClick={() => setCreating(true)}>
           <Plus size={14} />
           {t("newLabel")}
         </button>
       )}
-      <button type="button" className="text-btn" onClick={() => setEditing(!editing)}>
+      <button
+        type="button"
+        className="text-btn"
+        onClick={() => {
+          setEditing(!editing);
+          setChosen(undefined);
+        }}
+      >
         <Tag size={14} />
         {t(editing ? "done" : "labels")}
       </button>
@@ -238,6 +251,9 @@ export function RepeatForm({ post, close }: { post: Post; close: () => void }) {
     [zone, setZone] = useState(post.timezone || brand.timezone),
     [consent, setConsent] = useState(false),
     [issue, setIssue] = useState("");
+  const pending = useRef({ signature: "", id: "" });
+  const { data: series } = useQuery<{ items: Recurrence[] }>("list_recurrences", { brandId: brand.id });
+  const running = series?.items.filter((item) => item.postId === post.id && item.state === "active");
   const inbox = !brand.simulated && post.targets.some((target) => target.network === "tiktok");
   return (
     <Modal title={t("repeatPost")} close={close}>
@@ -251,9 +267,8 @@ export function RepeatForm({ post, close }: { post: Post; close: () => void }) {
             setIssue("");
             try {
               if (!days.length) throw new Error("chooseDays");
-              const saved = await api<{ nextAt: string }>("save_recurrence", {
+              const rule = {
                 brandId: brand.id,
-                requestId: requestId(),
                 postId: post.id,
                 revision: post.revision,
                 timezone: zone,
@@ -262,17 +277,31 @@ export function RepeatForm({ post, close }: { post: Post; close: () => void }) {
                 everyWeeks: Number(values.get("everyWeeks")),
                 until: values.get("until") || undefined,
                 creatorMode: inbox ? "inbox" : undefined,
+              };
+              // Sending the same rule again after a lost answer must not start a second series.
+              const signature = JSON.stringify(rule);
+              if (pending.current.signature !== signature)
+                pending.current = { signature, id: requestId() };
+              const saved = await api<{ nextAt: string }>("save_recurrence", {
+                ...rule,
+                requestId: pending.current.id,
               });
               notify(t("repeatSaved") + " " + dateLabel(saved.nextAt, language, zone));
               refresh();
               close();
             } catch (error) {
               setIssue(t((error as Error).message));
+              refresh();
             }
           });
         }}
       >
         <p>{t("repeatHelp")}</p>
+        {running?.map((item) => (
+          <p className="notice" key={item.id}>
+            {t("alreadyRepeats")} · {daysLabel(item.days, language, t)} · {item.time} · {item.timezone}
+          </p>
+        ))}
         <DayPicker value={days} change={setDays} />
         <div className="form-pair">
           <Group label={t("time")}>

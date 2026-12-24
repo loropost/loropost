@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { pool, transaction, first, type Db } from "../db/index";
 import { schemas, permissions, type Operation, type Input, type Brand } from "../contracts/index";
 import {
+  AppError,
   type Actor,
   requireScope,
   lockGrant,
@@ -44,7 +45,7 @@ import {
   testWebhook,
   updateWebhook,
 } from "./alerts";
-import { listComments, replyToComment, setCommentHidden } from "./comments";
+import { Deferred, listComments, replyToComment, setCommentHidden } from "./comments";
 import { deleteFeed, listFeeds, pauseFeed, saveFeed } from "./feeds";
 import {
   deleteLabel,
@@ -88,7 +89,7 @@ const handlers: Handlers = {
   },
   async get_capabilities({ db, actor, brand }, input) {
     const accounts = await db.query<PermissionSource & { id: string }>(
-      `SELECT a.id,a.network,a.state,g.scopes,g.scopes_verified AS verified
+      `SELECT a.id,a.network,a.state,a.remote_id AS "remoteId",g.scopes,g.scopes_verified AS verified
        FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL
        WHERE a.workspace_id=$1 AND a.brand_id=$2 AND ($3::uuid[] IS NULL OR a.id=ANY($3)) AND ($4::uuid IS NULL OR a.id=$4)
        ORDER BY a.created_at,a.id`,
@@ -274,18 +275,17 @@ const handlers: Handlers = {
       409,
     );
     if (!directMode()) return { mode: "inbox" };
-    const token = await accessToken(
-      {
-        grantId: row.grant_id,
-        brandId: brand.id,
-        workspaceId: actor.workspaceId,
-        accountId: row.id,
-        network: "tiktok",
-      },
-      undefined,
-      db,
+    return new Deferred(async () =>
+      creatorInfo(
+        await accessToken({
+          grantId: row.grant_id,
+          brandId: brand.id,
+          workspaceId: actor.workspaceId,
+          accountId: row.id,
+          network: "tiktok",
+        }),
+      ),
     );
-    return creatorInfo(token);
   },
   async list_access({ db, actor }, { limit, offset }) {
     const rows = await db.query(
@@ -415,6 +415,33 @@ const handlers: Handlers = {
   delete_webhook: deleteWebhook,
   test_webhook: testWebhook,
 };
+// Finish an operation whose request to a network started after its transaction. The key was
+// saved first, so a request with an unknown outcome is never sent again.
+async function settle(
+  work: Deferred,
+  actor: Actor,
+  operation: Operation,
+  data: { requestId?: string; accountId?: string },
+) {
+  const key = [actor.grantId, data.requestId];
+  const response = await work.run().catch(async (error) => {
+    if (data.requestId && !(error instanceof AppError && error.code === "reply_unconfirmed"))
+      await pool().query(
+        "DELETE FROM request_keys WHERE grant_id=$1 AND request_key=$2 AND result IS NULL",
+        key,
+      );
+    throw error;
+  });
+  if (data.requestId)
+    await transaction(async (db) => {
+      await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
+        ...key,
+        response,
+      ]);
+      await audit(db, actor, operation, data.accountId);
+    });
+  return response;
+}
 export async function execute<K extends Operation>(actor: Actor, operation: K, raw: unknown) {
   try {
     requireScope(actor, permissions[operation]);
@@ -447,7 +474,10 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
             [actor.grantId, key],
           );
           ensure(existing?.digest === fingerprint, "idempotency_conflict", 409);
-          return existing.result;
+          // Without a result, the reply is still being sent or its outcome was lost.
+          ensure(operation !== "reply_to_comment" || existing.result, "reply_unconfirmed", 502);
+          // Hiding a comment again is harmless, so an interrupted request can continue.
+          if (operation !== "hide_comment" || existing.result) return existing.result;
         }
       }
       // Serialize the final availability check and reservation within this brand.
@@ -455,6 +485,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       if (["schedule_post", "reschedule_post", "bulk_schedule", "add_to_queue"].includes(operation))
         await lockCalendar(db, brand!.id);
       const response = await handlers[operation]({ db, actor, brand: brand! }, input);
+      if (response instanceof Deferred) return response;
       if (key)
         await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
           actor.grantId,
@@ -478,6 +509,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
         );
       return response;
     });
+    if (result instanceof Deferred) return await settle(result, actor, operation, data);
     // Signed URLs and freshly issued credentials must not be stored in the replay table.
     if (operation === "create_upload") return uploadUrl(pool(), actor, data.brandId!, result.mediaId);
     return result;

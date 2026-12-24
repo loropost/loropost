@@ -40,6 +40,8 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 ### Reliability and security
 
 - Retry a send after a network failure when the provider had not reached a publishing step. Anything that may have been published still waits for reconciliation.
+- Save the public link as soon as a post is live. Losing an approval or an account while its first comment is pending no longer leaves the delivery uncertain.
+- A database connection closed by the server fails its own transaction instead of stopping the process.
 
 - Filter access history, inspect failed sign-ins and sign out other browser sessions. Reuse of a rotated assistant refresh token revokes the affected grant and stops its pending local work.
 - Route jobs to eligible workers. Hold sends with unavailable attachments and isolate unreadable progress or conflicting receipts for review.

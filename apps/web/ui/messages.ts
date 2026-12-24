@@ -555,6 +555,61 @@ export const messages = {
     "Review invalid rows before scheduling.",
     "Revisa las filas inválidas antes de programar.",
   ],
+  feed_replaced: [
+    "None of this feed's entries were known, so they were recorded without publishing them and the feed was paused. Check it before resuming.",
+    "No se ha reconocido ninguna entrada de este feed, así que se han registrado sin publicarlas y el feed se ha pausado. Revísalo antes de reanudarlo.",
+  ],
+  repeats_active: [
+    "This post is still repeating. Delete its series in Automation first.",
+    "Esta publicación todavía se repite. Elimina antes su serie en Automatización.",
+  ],
+  repeat_unavailable: [
+    "Direct TikTok posting needs new choices every time, so this post cannot repeat.",
+    "La publicación directa en TikTok exige elegir las opciones cada vez, así que esta publicación no se puede repetir.",
+  ],
+  alreadyRepeats: ["This post already repeats", "Esta publicación ya se repite"],
+  invalidTags: [
+    "Check the tags. Use up to 100 tags of 100 characters each, without < or >.",
+    "Revisa las etiquetas. Usa como máximo 100, de hasta 100 caracteres cada una y sin < ni >.",
+  ],
+  invalidLanguage: [
+    "Use a language code such as en, es or es-MX.",
+    "Usa un código de idioma, como es, en o es-MX.",
+  ],
+  removed: ["Deleted", "Eliminado"],
+  invalid_response: [
+    "The network sent an answer that could not be read. Try again later.",
+    "La red ha enviado una respuesta que no se ha podido leer. Vuelve a intentarlo más tarde.",
+  ],
+  no_accounts: [
+    "This sign-in has no account that can be connected.",
+    "Este acceso no tiene ninguna cuenta que se pueda conectar.",
+  ],
+  invalid_state: [
+    "This connection attempt expired. Start it again.",
+    "Este intento de conexión ha caducado. Vuelve a empezarlo.",
+  ],
+  idempotency_conflict: [
+    "This request was already used for something else. Reload and try again.",
+    "Esta petición ya se ha usado para otra cosa. Recarga la página y vuelve a intentarlo.",
+  ],
+  concurrent_update: [
+    "Something else changed at the same time. Try again.",
+    "Se ha hecho otro cambio a la vez. Vuelve a intentarlo.",
+  ],
+  missing_configuration: [
+    "The server is missing part of its configuration.",
+    "Al servidor le falta parte de la configuración.",
+  ],
+  manual_resolution: ["Resolved by hand.", "Resuelto a mano."],
+  not_resolvable: [
+    "This delivery no longer needs to be resolved.",
+    "Esta entrega ya no necesita resolverse.",
+  ],
+  account_forbidden: [
+    "This access does not include that account.",
+    "Este acceso no incluye esa cuenta.",
+  ],
   slot_conflict: [
     "A channel now has another post at this time. Check the times again before confirming.",
     "Ya hay otra publicación en un canal a esa hora. Revisa los horarios antes de confirmar.",
@@ -908,13 +963,21 @@ export const messages = {
     "Published. The first comment was not confirmed, so check the post before adding it again.",
     "Publicado. No hay confirmación del primer comentario: revisa la publicación antes de repetirlo.",
   ],
+  extras_failed: [
+    "Published, but both its cover and its first comment need a check on the network.",
+    "Publicado, pero hay que revisar en la red tanto la portada como el primer comentario.",
+  ],
+  comment_for_kids: [
+    "YouTube turns comments off on videos made for kids. Remove this account's first comment.",
+    "YouTube desactiva los comentarios en los vídeos para niños. Quita el primer comentario de esta cuenta.",
+  ],
   comment_permission: [
     "Reconnect this account and allow comments.",
     "Vuelve a conectar esta cuenta y permite los comentarios.",
   ],
   cover_permission: [
-    "Reconnect this account with cover access. The post can go out without it.",
-    "Vuelve a conectar esta cuenta con permiso para portadas. Sin él, se publicará sin portada.",
+    "Reconnect this account with cover access or remove its own cover. A shared cover is skipped.",
+    "Vuelve a conectar esta cuenta con permiso para portadas o quita su portada propia. Una portada común se omite.",
   ],
   comment_unsupported: [
     "This network does not support a first comment.",

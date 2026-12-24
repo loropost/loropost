@@ -1,4 +1,4 @@
-import type { Publisher, Receipt } from "./contract";
+import { liveReceipt, withWarning, type Publisher, type Receipt } from "./contract";
 import type { Delivery } from "./delivery";
 import { firstComment } from "./comments";
 import { linkedin } from "./linkedin";
@@ -14,17 +14,10 @@ const adapters = {
   tiktok: publishTikTok,
   linkedin,
 };
-// Once a post is live its checkpoint only tracks the first comment.
-function liveReceipt({ checkpoint }: Delivery) {
-  if (!checkpoint?.remoteId || !["comment_pending", "commenting"].includes(checkpoint.step)) return;
-  const { remoteId, url, warning } = checkpoint;
-  return { state: "published" as const, remoteId, url, ...(warning && { warning }) };
-}
 async function run(task: Delivery, recover: boolean): Promise<Receipt> {
-  const live = liveReceipt(task);
+  const live = liveReceipt(task.checkpoint);
   // The reply to this comment was lost. Report it instead of risking a duplicate.
-  if (live && task.checkpoint!.step === "commenting")
-    return { ...live, warning: "comment_unconfirmed" };
+  if (live && task.checkpoint!.step === "commenting") return withWarning(live, "comment_unconfirmed");
   const receipt = live ?? (await deliver(task, recover));
   if (receipt.state !== "published") return receipt;
   return firstComment(task, receipt, recover, () => accessToken(task));

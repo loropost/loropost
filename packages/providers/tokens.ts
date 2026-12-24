@@ -23,6 +23,7 @@ export function renewalDeadline(network: Network, auth: Credentials) {
   return at ? new Date(at) : null;
 }
 type Principal = {
+  remoteId?: string;
   grantId: string | null;
   workspaceId: string;
   brandId: string;
@@ -109,7 +110,13 @@ export async function accessToken(
   // Persist the provider's rotated refresh token before applying a potentially reduced scope list.
   if (intent !== "read") {
     const state = accountPermissions(
-      { network: who.network, state: "active", scopes: auth.scopes, verified: !!auth.scopesVerified },
+      {
+        network: who.network,
+        state: "active",
+        scopes: auth.scopes,
+        verified: !!auth.scopesVerified,
+        remoteId: who.remoteId,
+      },
       false,
     );
     if (state.publishPermission === "missing" || (intent === "native" && !state.nativeSchedule))
@@ -176,8 +183,13 @@ export async function disconnect(db: Db, id: string, external = false) {
   );
   await db.query("DELETE FROM metric_samples WHERE account_id=$1", [id]);
   await db.query(
-    `UPDATE post_targets SET state=CASE WHEN state='queued' THEN 'cancelled' WHEN state IN ('sending','processing') THEN 'uncertain' ELSE state END,
- checkpoint=NULL,remote_url=NULL,remote_id=NULL,remote_checked_at=NULL,remote_erased_at=CASE WHEN state='published' THEN now() END,lease_id=NULL,lease_until=NULL,run_at=NULL WHERE account_id=$1`,
+    // A post with a receipt is already public and was only waiting for its first comment.
+    `UPDATE post_targets SET state=CASE WHEN state='queued' THEN 'cancelled' WHEN state NOT IN ('sending','processing') THEN state
+  WHEN remote_id IS NOT NULL THEN 'published' ELSE 'uncertain' END,
+ error_code=CASE WHEN state IN ('sending','processing') AND remote_id IS NOT NULL THEN 'comment_failed' ELSE error_code END,
+ checkpoint=NULL,remote_url=NULL,remote_id=NULL,remote_checked_at=NULL,
+ remote_erased_at=CASE WHEN state='published' OR (state IN ('sending','processing') AND remote_id IS NOT NULL) THEN now() END,
+ lease_id=NULL,lease_until=NULL,run_at=NULL WHERE account_id=$1`,
     [id],
   );
   // Free the queue slots of posts that no longer have anywhere to go.

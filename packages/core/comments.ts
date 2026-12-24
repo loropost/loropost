@@ -1,13 +1,24 @@
 import type { Brand, Input } from "../contracts/index";
-import { first, pool, type Db } from "../db/index";
+import { first, type Db } from "../db/index";
 import { ProviderError } from "../providers/http";
-import { answerComment, commentNetworks, hideComment, readComments } from "../providers/inbox";
+import {
+  answerComment,
+  commentNetworks,
+  hideComment,
+  readComments,
+  type RemoteComment,
+} from "../providers/inbox";
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { accessToken } from "../providers/tokens";
 import { AppError, checkAccounts, ensure, limit, type Actor } from "./security";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
 type Account = PermissionSource & { id: string; name: string; grantId: string; remoteId: string };
+// Work for after the transaction. Waiting for a network inside it would hold a database
+// connection, and its locks, for as long as the network takes to answer.
+export class Deferred {
+  constructor(readonly run: () => Promise<unknown>) {}
+}
 async function open({ db, actor, brand }: Context, accountId: string) {
   checkAccounts(actor, [accountId]);
   const account = await first<Account>(
@@ -28,7 +39,6 @@ async function open({ db, actor, brand }: Context, accountId: string) {
     );
     await limit("comments:" + account.id, 30, 60, db);
   }
-  // Outside this transaction, so a slow answer never holds the credentials the worker needs.
   const token = () =>
     accessToken({
       grantId: account.grantId,
@@ -48,12 +58,8 @@ async function received(account: Account, token: string, commentId: string) {
     404,
   );
 }
-// The reply may exist even though its confirmation was lost.
-const unconfirmed = (error: ProviderError) =>
-  ["network_error", "invalid_response"].includes(error.kind);
-function explain(error: unknown, writing: boolean): never {
+function explain(error: unknown): never {
   if (!(error instanceof ProviderError)) throw error;
-  if (writing && unconfirmed(error)) throw new AppError("reply_unconfirmed", 502);
   if (error.kind === "permission_denied") throw new AppError("comment_permission", 403);
   if (error.kind === "rate_limited") throw new AppError("rate_limited", 429, undefined, error.delay);
   throw new AppError(error.kind, error.kind === "reconnect" ? 409 : 502);
@@ -75,79 +81,79 @@ export async function listComments(context: Context, input: Input<"list_comments
     [actor.workspaceId, account.id, actor.accountIds],
   );
   const local = new Map(posts.map((post) => [post.remoteId, post]));
-  let items;
-  if (brand.simulated)
-    items = posts.slice(0, 3).flatMap((post, index) =>
-      samples.slice(0, 2 - (index % 2)).map(([author, text], position) => ({
-        id: `sample-${index}-${position}`,
-        parentId: null,
-        author,
-        text,
-        createdAt: new Date(Date.now() - (index * 5 + position + 1) * 3600000).toISOString(),
-        likes: position,
-        hidden: false,
-        own: false,
-        remoteId: post.remoteId,
-        post: post.title,
-        url: null,
-      })),
-    );
-  else
-    try {
-      items = await readComments(account, await token());
-    } catch (error) {
-      explain(error, false);
-    }
   // A comment waits for an answer while the thread has nothing from the account itself.
-  const answered = new Set(items.filter((item) => item.own).map((item) => item.parentId));
-  return {
-    accountId: account.id,
-    items: items.slice(0, 300).map((item) => ({
-      ...item,
-      post: local.get(item.remoteId)?.title ?? item.post,
-      postId: local.get(item.remoteId)?.postId ?? null,
-      answered: item.own || answered.has(item.parentId ?? item.id),
-    })),
+  const present = (items: RemoteComment[]) => {
+    const answered = new Set(items.filter((item) => item.own).map((item) => item.parentId));
+    return {
+      accountId: account.id,
+      items: items.slice(0, 300).map((item) => ({
+        ...item,
+        post: local.get(item.remoteId)?.title ?? item.post,
+        postId: local.get(item.remoteId)?.postId ?? null,
+        answered: item.own || answered.has(item.parentId ?? item.id),
+      })),
+    };
   };
+  if (brand.simulated)
+    return present(
+      posts.slice(0, 3).flatMap((post, index) =>
+        samples.slice(0, 2 - (index % 2)).map(([author, text], position) => ({
+          id: `sample-${index}-${position}`,
+          parentId: null,
+          author,
+          text,
+          createdAt: new Date(Date.now() - (index * 5 + position + 1) * 3600000).toISOString(),
+          likes: position,
+          hidden: false,
+          own: false,
+          remoteId: post.remoteId,
+          post: post.title,
+          url: null,
+        })),
+      ),
+    );
+  return new Deferred(async () => {
+    try {
+      return present(await readComments(account, await token()));
+    } catch (error) {
+      explain(error);
+    }
+  });
 }
 export async function replyToComment(context: Context, input: Input<"reply_to_comment">) {
   const { account, token } = await open(context, input.accountId);
   const longest = { instagram: 2200, facebook: 8000, youtube: 10000 }[account.network as "youtube"];
   ensure(input.text.length <= longest, "comment_too_long", 422);
   if (context.brand.simulated) return { commentId: input.commentId, replyId: "sample-reply" };
-  const access = await token().catch((error) => explain(error, false));
-  await received(account, access, input.commentId).catch((error) => explain(error, false));
-  // Written before the request and outside this transaction, whose own record disappears when it
-  // fails. A repeated request then reports the doubt instead of replying again.
-  const attempt = [context.actor.grantId, "reply/" + input.requestId];
-  const started = await pool().query(
-    "INSERT INTO request_keys(grant_id,request_key,digest) VALUES ($1,$2,'started') ON CONFLICT DO NOTHING",
-    attempt,
-  );
-  ensure(started.rowCount, "reply_unconfirmed", 502);
-  const finish = (db: Db) =>
-    db.query("DELETE FROM request_keys WHERE grant_id=$1 AND request_key=$2", attempt);
-  let reply;
-  try {
-    reply = await answerComment(account, access, input.commentId, input.text);
-  } catch (error) {
-    // Only a clear refusal can be tried again.
-    if (error instanceof ProviderError && !unconfirmed(error)) await finish(pool());
-    explain(error, true);
-  }
-  await finish(context.db);
-  return { commentId: input.commentId, replyId: reply.id };
+  return new Deferred(async () => {
+    const access = await token().catch(explain);
+    await received(account, access, input.commentId).catch(explain);
+    try {
+      const { id } = await answerComment(account, access, input.commentId, input.text);
+      return { commentId: input.commentId, replyId: id };
+    } catch (error) {
+      // Only a clear refusal can be tried again. The reply may exist when its answer was lost.
+      if (
+        !(error instanceof ProviderError) ||
+        ["network_error", "invalid_response"].includes(error.kind)
+      )
+        throw new AppError("reply_unconfirmed", 502);
+      explain(error);
+    }
+  });
 }
 export async function setCommentHidden(context: Context, input: Input<"hide_comment">) {
   const { account, token } = await open(context, input.accountId);
-  if (!context.brand.simulated)
+  const done = { commentId: input.commentId, hidden: input.hidden };
+  if (context.brand.simulated) return done;
+  return new Deferred(async () => {
     try {
       const access = await token();
       await received(account, access, input.commentId);
       await hideComment(account, access, input.commentId, input.hidden);
+      return done;
     } catch (error) {
-      // Hiding twice has no further effect, so this is safe to repeat.
-      explain(error, false);
+      explain(error);
     }
-  return { commentId: input.commentId, hidden: input.hidden };
+  });
 }
