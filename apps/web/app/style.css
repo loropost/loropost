@@ -886,6 +886,10 @@ dialog::backdrop {
   .page-title {
     margin-bottom: 18px;
   }
+  .page-title h1 {
+    font-size: 23px;
+    hyphens: auto;
+  }
   .container {
     padding: 21px 15px 44px;
   }

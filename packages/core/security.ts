@@ -54,7 +54,7 @@ export function liveNetworks() {
     .filter(Boolean);
 }
 // Networks whose optional extra permissions the operator has enabled in their provider app.
-// They allow first comments and, on Facebook, reel covers.
+// They allow first comments, the Comments page and, on Facebook, reel covers.
 export function engagementNetworks() {
   return (process.env.ENGAGEMENT_PROVIDERS || "")
     .split(",")

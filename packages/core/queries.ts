@@ -98,9 +98,21 @@ async function withTargets(db: Db, posts: StoredPost[], history = false, metrics
     if (!rows) grouped.set(target.postId, (rows = []));
     rows.push(target);
   }
+  const labels = await db.query<{ postId: string; id: string; name: string; color: string }>(
+    `SELECT p.post_id AS "postId",l.id,l.name,l.color FROM post_labels p JOIN labels l ON l.id=p.label_id
+     WHERE p.post_id=ANY($1) ORDER BY lower(l.name),l.id`,
+    [posts.map((p) => p.id)],
+  );
   return posts.map((post) => {
     const targets = grouped.get(post.id) ?? [];
-    return { ...post, state: displayState(targets, post.status), targets };
+    return {
+      ...post,
+      state: displayState(targets, post.status),
+      targets,
+      labels: labels.rows
+        .filter((row) => row.postId === post.id)
+        .map(({ id, name, color }) => ({ id, name, color })),
+    };
   });
 }
 export async function postDetail(db: Db, actor: Actor, brandId: string, postId: string) {
@@ -110,7 +122,7 @@ export async function postDetail(db: Db, actor: Actor, brandId: string, postId: 
 }
 export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar">) {
   if (input.accountId) checkAccounts(actor, [input.accountId]);
-  const { brandId, limit, offset, from, to, accountId, network, state, order, search } = input;
+  const { brandId, limit, offset, from, to, accountId, labelId, network, state, order, search } = input;
   if (from && to) ensure(Date.parse(from) < Date.parse(to), "invalid_range", 422);
   const values: unknown[] = [actor.workspaceId, brandId, actor.accountIds];
   const add = (value: unknown) => {
@@ -120,6 +132,8 @@ export async function calendar(db: Db, actor: Actor, input: Input<"get_calendar"
   let where = "";
   if (from) where += " AND p.scheduled_at>=" + add(from);
   if (to) where += " AND p.scheduled_at<" + add(to);
+  if (labelId)
+    where += ` AND EXISTS(SELECT 1 FROM post_labels l WHERE l.post_id=p.id AND l.label_id=${add(labelId)})`;
   if (network || accountId || state || search) {
     let filter = "";
     if (accountId) filter += " AND t.account_id=" + add(accountId);

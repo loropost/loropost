@@ -122,7 +122,11 @@ const piece = z.strictObject({
   updatedAt: date,
   content,
   targets: z.array(target),
+  labels: z.array(z.strictObject({ id, name: text, color: text })),
 });
+const warnings = z.array(z.strictObject({ accountId: id, code: text }));
+const removed = z.strictObject({ id, deleted: z.literal(true) });
+const saved = z.strictObject({ id });
 const revision = { postId: id, revision: integer };
 const draft = z.strictObject({ ...revision, status: z.literal("draft") });
 const scheduled = z.strictObject({
@@ -222,6 +226,113 @@ export const responses = {
   get_top_posts: report,
   get_sync_status: accounts,
   export_analytics: report,
+  list_labels: z.strictObject({
+    items: z.array(z.strictObject({ id, name: text, color: text, posts: integer })),
+  }),
+  save_label: z.strictObject({ id, name: text, color: text }),
+  delete_label: removed,
+  set_post_labels: z.strictObject({ postId: id, labelIds: z.array(id) }),
+  list_queues: z.strictObject({
+    items: z.array(
+      z.strictObject({
+        id,
+        name: text,
+        timezone: text,
+        days: z.array(integer),
+        times: z.array(text),
+        spreadMinutes: integer,
+        scheduled: integer,
+        nextSlots: z.array(date),
+      }),
+    ),
+  }),
+  save_queue: saved,
+  delete_queue: removed,
+  add_to_queue: z.strictObject({ scheduled: z.array(scheduled) }),
+  list_recurrences: z.strictObject({
+    items: z.array(
+      z.strictObject({
+        id,
+        postId: id,
+        revision: integer,
+        title: text.nullable(),
+        text: text.nullable(),
+        accountIds: z.array(id),
+        timezone: text,
+        days: z.array(integer),
+        time: text,
+        everyWeeks: integer,
+        anchor: text,
+        until: text.nullable(),
+        creatorMode: z.literal("inbox").nullable(),
+        state: text,
+        nextAt: date.nullable(),
+        lastPostId: id.nullable(),
+        lastError: text.nullable(),
+      }),
+    ),
+  }),
+  save_recurrence: z.strictObject({ id, nextAt: date, warnings: warnings.optional() }),
+  pause_recurrence: z.strictObject({ id, state: text, nextAt: date.nullable() }),
+  delete_recurrence: removed,
+  list_feeds: z.strictObject({
+    items: z.array(
+      z.strictObject({
+        id,
+        name: text,
+        url: text,
+        template: text,
+        accountIds: z.array(id),
+        queueId: id.nullable(),
+        state: text,
+        checkedAt: date.nullable(),
+        lastError: text.nullable(),
+        posts: integer,
+      }),
+    ),
+  }),
+  save_feed: saved,
+  pause_feed: z.strictObject({ id, state: text }),
+  delete_feed: removed,
+  list_comments: z.strictObject({
+    accountId: id,
+    items: z.array(
+      z.strictObject({
+        id: text,
+        parentId: text.nullable(),
+        author: text.nullable(),
+        text,
+        createdAt: date,
+        likes: integer.nullable(),
+        hidden: flag.nullable(),
+        own: flag,
+        answered: flag,
+        remoteId: text,
+        post: text.nullable(),
+        postId: id.nullable(),
+        url: text.nullable(),
+      }),
+    ),
+  }),
+  reply_to_comment: z.strictObject({ commentId: text, replyId: text }),
+  hide_comment: z.strictObject({ commentId: text, hidden: flag }),
+  list_alerts: z.strictObject({
+    items: z.array(
+      z.strictObject({
+        id,
+        event: text,
+        code: text.nullable(),
+        accountId: id.nullable(),
+        network: network.nullable(),
+        account: text.nullable(),
+        postId: id.nullable(),
+        post: text.nullable(),
+        createdAt: date,
+        seen: flag,
+      }),
+    ),
+    hasMore: flag,
+  }),
 } satisfies Record<PublicOperation, z.ZodObject>;
 export function responseFor(name: string) {
   return Object.hasOwn(responses, name) ? responses[name as PublicOperation] : undefined;

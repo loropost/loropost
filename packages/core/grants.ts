@@ -40,10 +40,20 @@ export async function revokeMachineGrant(
       [ids],
     );
     await db.query(
+      "UPDATE posts SET queue_id=NULL,queue_slot=NULL WHERE id=ANY($1) AND status='cancelled'",
+      [ids],
+    );
+    await db.query(
       `UPDATE approvals SET invalidated_at=now() WHERE post_id=ANY($1) AND invalidated_at IS NULL
           AND (grant_id=$2 OR EXISTS (SELECT 1 FROM posts p WHERE p.id=approvals.post_id AND p.status='cancelled'))`,
       [ids, row.id],
     );
   }
+  // Repeating posts and feeds act on this approval, so they stop with it.
+  for (const table of ["recurrences", "rss_feeds"])
+    await db.query(
+      `UPDATE ${table} SET state='paused',last_error='approval_revoked' WHERE grant_id=$1 AND state='active'`,
+      [row.id],
+    );
   return { id: row.id, revoked: true };
 }

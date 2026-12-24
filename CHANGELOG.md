@@ -17,6 +17,10 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - One shared cover for every network that accepts one, including Facebook Reels, or a chosen frame on Instagram and TikTok. YouTube covers wait for processing.
 - YouTube tags, category, language and a choice about notifying subscribers.
 - Renewal dates for accounts that must be reconnected by hand, with a warning when a post is scheduled after that date.
+- Weekly queues with a time zone, several times a day and an optional random delay. Posts take the next free slot from the composer, API or MCP.
+- Repeating posts every one or more weeks, RSS and Atom feeds that create drafts or fill a queue, and colored labels with a calendar filter.
+- Alerts in the overview for failed or uncertain deliveries, accounts to reconnect, access about to end and stopped automations. Send them to Slack, Discord or any HTTPS address with a signed request and retries.
+- A Comments page for Instagram, Facebook Pages and YouTube to read, answer and hide recent comments without storing them.
 
 ### Interfaces and operations
 
@@ -50,4 +54,4 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Upgrade notes
 
-Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `019_linkedin_renewals.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.
+Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `020_planning_alerts.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.

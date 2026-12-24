@@ -42,6 +42,12 @@ test("key rotation preserves pending revocations and delivery checkpoints and wa
     "INSERT INTO authenticators(user_id,secret,last_counter,recovery_hashes) VALUES ($1,$2,100,'{}')",
     [actor.userId, seal(seed, "authenticator:" + actor.userId)],
   );
+  const hook = await execute(actor, "create_webhook", {
+    brandId,
+    name: "Team",
+    url: "https://hooks.loropost.com/team",
+    events: ["delivery.failed"],
+  });
   const id = digest(nonce());
   await pool().query(
     "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES($1,$2,$3,'selection',$4,now()+interval '10 minutes')",
@@ -67,6 +73,11 @@ test("key rotation preserves pending revocations and delivery checkpoints and wa
     actor.userId,
   ]);
   assert.match(factor!.secret, /^2\./);
+  const webhook = await first(pool(), "SELECT endpoint FROM webhooks WHERE id=$1", [hook.id]);
+  assert.deepEqual(unseal(webhook!.endpoint, "webhook:" + hook.id), {
+    url: "https://hooks.loropost.com/team",
+    secret: hook.secret,
+  });
   assert.deepEqual(unseal(factor!.secret, "authenticator:" + actor.userId), seed);
   assert.deepEqual(unseal(row!.pending, "revoke:" + grantId), credentials);
   assert.deepEqual(unseal(row!.checkpoint, "delivery:" + targetId), checkpoint);

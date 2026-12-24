@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { publicYouTubeOperator } from "../packages/core/public-site";
 import { publicLink, operatorPolicy } from "../packages/core/policies";
+import { renderPolicy } from "../apps/web/site/policies";
 
 test("operator links use HTTPS and policy decisions are versioned", (t) => {
   const old = { ...process.env };
@@ -35,6 +36,31 @@ test("operator links use HTTPS and policy decisions are versioned", (t) => {
   assert.equal(operatorPolicy().fingerprint, undefined);
 });
 
+test("public pages describe comment access only for the networks that request it", () => {
+  const render = (path: "/privacy" | "/es/privacy", comments: string[]) =>
+    renderPolicy(path, new URL("https://example.org"), new URL("https://app.example.org"), {
+      name: "Example",
+      email: "a@example.org",
+      tiktokInbox: false,
+      instagram: true,
+      facebook: true,
+      comments,
+    });
+  const before = render("/privacy", []);
+  assert(!before.includes("comment permission lets"));
+  assert(before.includes("comment moderation and advertising"));
+  assert(before.includes("follower lists or comment text"));
+  const some = render("/privacy", ["instagram"]);
+  assert(some.includes("The Instagram comment permission"));
+  assert(!some.includes("comment moderation and advertising"));
+  assert(!some.includes("The Facebook comment permission"));
+  assert(some.includes("follower lists or comment text"));
+  const all = render("/es/privacy", ["instagram", "facebook", "youtube"]);
+  for (const network of ["Instagram", "Facebook", "YouTube"])
+    assert(all.includes(`El permiso de comentarios de ${network}`), network);
+  assert(!all.includes("ni el contenido de los comentarios"));
+});
+
 test("public YouTube pages require explicit self-hosting and a safe public contact", (t) => {
   const saved = { ...process.env };
   t.after(() => {
@@ -47,6 +73,7 @@ test("public YouTube pages require explicit self-hosting and a safe public conta
     PUBLIC_TIKTOK_INBOX_POLICY: "false",
     PUBLIC_INSTAGRAM_POLICY: "false",
     PUBLIC_FACEBOOK_POLICY: "false",
+    ENGAGEMENT_PROVIDERS: "",
   });
   assert.deepEqual(publicYouTubeOperator(), {
     name: "Example & Studio",
@@ -54,6 +81,7 @@ test("public YouTube pages require explicit self-hosting and a safe public conta
     tiktokInbox: false,
     instagram: false,
     facebook: false,
+    comments: [],
   });
   process.env.PUBLIC_FACEBOOK_POLICY = "true";
   assert.equal(publicYouTubeOperator()?.facebook, true);

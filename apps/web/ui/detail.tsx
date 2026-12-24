@@ -9,6 +9,7 @@ import {
   Ban,
   RotateCcw,
   RefreshCw,
+  Repeat,
 } from "lucide-react";
 import { type Target, type Post, effectiveContent } from "@loro/contracts/index";
 import {
@@ -26,6 +27,7 @@ import {
   Spinner,
   Group,
 } from "./common";
+import { PostLabels, RepeatForm } from "./planning";
 import { UploadNotice } from "./policy";
 import { VariantSummary } from "./variant-summary";
 import { initialTime, instant, storedTiming, TimePicker } from "./composer";
@@ -39,7 +41,8 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
     [timing, setTiming] = useState(() => initialTime(brand.timezone));
   const [resolve, setResolve] = useState<Target>(),
     [remoteId, setRemoteId] = useState("");
-  const [issue, setIssue] = useState("");
+  const [issue, setIssue] = useState(""),
+    [repeating, setRepeating] = useState(false);
   useEffect(() => {
     if (!post) return;
     const pending = post.targets.filter(({ state }) =>
@@ -156,6 +159,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
               <h2>{post.content.title}</h2>
               <p className="multiline">{post.content.text}</p>
             </div>
+            <PostLabels post={post} />
             {post.content.mediaIds.length > 0 && (
               <div className="row wrap">
                 {post.content.mediaIds.map((id) => (
@@ -419,6 +423,12 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                   <Copy size={15} />
                   {t("duplicate")}
                 </button>
+                {!post.targets.some((target) => target.blockedReason) && (
+                  <button className="secondary" onClick={() => setRepeating(true)}>
+                    <Repeat size={15} />
+                    {t("repeatPost")}
+                  </button>
+                )}
                 {["draft", "cancelled"].includes(post.status) &&
                   post.targets.every((target) => !target.attempt && !target.attempts?.length) && (
                     <button
@@ -486,6 +496,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
             {issue}
           </p>
         )}
+        {repeating && post && <RepeatForm post={post} close={() => setRepeating(false)} />}
       </div>
     </Modal>
   );

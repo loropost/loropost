@@ -19,6 +19,7 @@ export function recoveryAction(code: string): Action | undefined {
     case "brand_forbidden":
     case "provider_disabled":
     case "permission_denied":
+    case "comment_permission":
       return "review_permissions";
     case "body_too_large":
     case "invalid_input":
@@ -29,8 +30,11 @@ export function recoveryAction(code: string): Action | undefined {
     case "duplicate_destination":
     case "invalid_content":
     case "validation_failed":
+    case "invalid_url":
+    case "comment_too_long":
       return "review_input";
     case "slot_conflict":
+    case "queue_full":
     case "stale_revision":
     case "approval_missing":
     case "invalid_status":
@@ -39,6 +43,7 @@ export function recoveryAction(code: string): Action | undefined {
     case "reconnect":
     case "storage_quota":
       return "open_dashboard";
+    case "reply_unconfirmed":
     case "delivery_started":
     case "not_retryable":
     case "receipt_required":

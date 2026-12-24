@@ -122,6 +122,48 @@ test("wire schemas cover the SDK, including a scheduling-only client and a restr
     assert.ok(value.items.length);
   }
   await check("get_timeseries", { brandId, accountId, metric: "followers" });
+  const key = () => ({ brandId, requestId: randomUUID() });
+  const weekly = { timezone: "Europe/Madrid", days: [1, 5] };
+  const label = await check("save_label", { ...key(), name: "Launch" });
+  await check("set_post_labels", { ...key(), postId: live.postId, labelIds: [label.id] });
+  await check("list_labels", { brandId });
+  await check("delete_label", { ...key(), labelId: label.id });
+  const queue = await check("save_queue", { ...key(), ...weekly, name: "Weekly", times: ["09:00"] });
+  const waiting = await check("create_draft", { ...key(), content });
+  await check("add_to_queue", {
+    ...key(),
+    queueId: queue.id,
+    rows: [{ postId: waiting.postId, revision: 1 }],
+  });
+  await check("list_queues", { brandId });
+  const feed = await check("save_feed", {
+    ...key(),
+    name: "Blog",
+    url: "https://blog.loropost.com/feed.xml",
+    accountIds: [accountId],
+    queueId: queue.id,
+  });
+  await check("list_feeds", { brandId });
+  await check("pause_feed", { ...key(), feedId: feed.id, paused: true });
+  await check("delete_feed", { ...key(), feedId: feed.id });
+  await check("delete_queue", { ...key(), queueId: queue.id });
+  const recurrence = await check("save_recurrence", {
+    ...key(),
+    ...weekly,
+    postId: live.postId,
+    revision: 1,
+    time: "09:00",
+  });
+  await check("list_recurrences", { brandId });
+  for (const paused of [true, false])
+    await check("pause_recurrence", { ...key(), recurrenceId: recurrence.id, paused });
+  await check("delete_recurrence", { ...key(), recurrenceId: recurrence.id });
+  const comments = await check("list_comments", { brandId, accountId });
+  assert.ok(comments.items.length);
+  const commentId = comments.items[0].id;
+  await check("reply_to_comment", { ...key(), accountId, commentId, text: "Thanks" });
+  await check("hide_comment", { ...key(), accountId, commentId, hidden: true });
+  assert.ok((await check("list_alerts", { brandId, seen: true, published: true })).items.length);
   // Browser tests validate both signed-upload responses with the real storage service.
   assert.deepEqual(operations.filter((name) => !covered.has(name)).sort(), [
     "complete_upload",

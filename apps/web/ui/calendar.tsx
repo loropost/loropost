@@ -16,6 +16,7 @@ import {
   Empty,
 } from "./common";
 import { PostList, type ListResponse } from "./home";
+import { useLabels } from "./planning";
 import type { Post } from "@loro/contracts/index";
 export function Calendar() {
   const { brand, accounts, edit, inspect, t, language, navigate, calendarView } = useStudio();
@@ -24,22 +25,26 @@ export function Calendar() {
     [mode, setMode] = useState<"month" | "week" | "list">(calendarView ? "list" : "month");
   const [account, setAccount] = useState(""),
     [network, setNetwork] = useState(""),
+    [label, setLabel] = useState(""),
     [state, setState] = useState<string>(calendarView ?? ""),
     [order, setOrder] = useState(
       calendarView === "scheduled" || calendarView === "blocked" ? "time" : "recent",
     );
+  const labels = useLabels().data?.items ?? [];
   const { text, setText, search, offset, setOffset } = useSearch([
     account,
+    label,
     state,
     network,
     mode,
     cursor,
     order,
   ]);
-  const filtered = Boolean(text || account || network || state);
+  const filtered = Boolean(text || account || network || state || label);
   function reset() {
     setAccount("");
     setNetwork("");
+    setLabel("");
     setState("");
     setText("");
     setOrder("recent");
@@ -61,6 +66,7 @@ export function Calendar() {
     ...(state ? { state } : {}),
     ...(account ? { accountId: account } : {}),
     ...(network ? { network } : {}),
+    ...(label ? { labelId: label } : {}),
     limit: 100,
     offset,
   };
@@ -124,6 +130,20 @@ export function Calendar() {
               </option>
             ))}
         </select>
+        {labels.length > 0 && (
+          <select
+            aria-label={t("label")}
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+          >
+            <option value="">{t("label")}</option>
+            {labels.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           aria-label={t("status")}
           value={state}

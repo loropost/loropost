@@ -9,6 +9,7 @@ try {
     ["oauth_grants", "id", "credentials", "grant"],
     ["post_targets", "id", "checkpoint", "delivery"],
     ["pending_revocations", "grant_id", "credentials", "revoke"],
+    ["webhooks", "id", "endpoint", "webhook"],
   ]) {
     let total = 0;
     while (true) {

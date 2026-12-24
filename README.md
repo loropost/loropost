@@ -39,6 +39,8 @@ The dashboard starts in light mode. Use the moon or sun next to the language sel
 
 Search the **Calendar** by title, caption, channel or account-specific text. Open **Blocked deliveries** to see which accounts need attention and inspect each destination. In **Schedule in bulk**, select drafts, choose the first time and apply a [posting interval](docs/import.md). Review any overlaps before confirming. The **Media library** and attachment picker support filename search, format and status filters, and sorting by date or size.
 
+Open **Automation** to create weekly queues, repeat a post, turn an RSS feed into drafts, manage labels and [send alerts](docs/operations.md#receive-alerts-outside-the-dashboard) to Slack or Discord. **Comments** reads and answers recent comments on Instagram, Facebook Pages and YouTube once you [enable the permission](docs/providers.md#comments).
+
 Use **Settings → Sessions** to sign out other browsers while keeping your current session open. Filter **Access history** by access type and result to investigate failed sign-ins. Manage API and MCP keys separately.
 
 ## Operator guides

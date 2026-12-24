@@ -49,6 +49,37 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
     requestId: randomUUID(),
     content: { text: "Erased after the snapshot", targets: [{ accountId }] },
   });
+  const automation = { brandId: context.brandId, requestId: randomUUID(), timezone: "UTC" };
+  const repeated = await execute(actor, "create_draft", {
+    brandId: context.brandId,
+    requestId: randomUUID(),
+    content: { text: "Every Monday", targets: [{ accountId }] },
+  });
+  await execute(actor, "save_recurrence", {
+    ...automation,
+    postId: repeated.postId,
+    revision: 1,
+    days: [1],
+    time: "09:00",
+  });
+  await execute(actor, "save_feed", {
+    brandId: context.brandId,
+    requestId: randomUUID(),
+    name: "Blog",
+    url: "https://blog.loropost.com/feed.xml",
+    accountIds: [accountId],
+  });
+  await execute(actor, "create_webhook", {
+    brandId: context.brandId,
+    name: "Team",
+    url: "https://hooks.loropost.com/team",
+    events: ["delivery.uncertain"],
+  });
+  await pool().query("UPDATE rss_feeds SET checked_at=now(),etag='v' WHERE workspace_id=$1", [
+    workspaceId,
+  ]);
+  // An interrupted delivery becomes uncertain in the copy. Nobody should be told about it.
+  await pool().query("UPDATE post_targets SET state='processing' WHERE post_id=$1", [repeated.postId]);
   const key = randomBytes(32);
   const { archive, objects } = await backup(root, key);
   assert.equal(objects, 6);
@@ -68,7 +99,7 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
     restored: 4,
     excluded: 2,
     verifiedObjects: 4,
-    posts: 20,
+    posts: 21,
     active: 0,
     pending: 0,
     credentials: 0,
@@ -92,6 +123,19 @@ test("encrypted PostgreSQL and object recovery is isolated, paused and respects 
       0,
     );
     assert.equal((await recovered.query("SELECT user_id FROM authenticators")).rowCount, 0);
+    const automated = await recovered.query(
+      `SELECT (SELECT state FROM recurrences) AS series,(SELECT next_at FROM recurrences) AS next,
+        (SELECT state FROM rss_feeds) AS feed,(SELECT checked_at FROM rss_feeds) AS checked,(SELECT count(*)::int FROM webhooks) AS webhooks,
+        (SELECT count(*)::int FROM alerts) AS alerts`,
+    );
+    assert.deepEqual(automated.rows[0], {
+      series: "paused",
+      next: null,
+      feed: "paused",
+      checked: null,
+      webhooks: 0,
+      alerts: 0,
+    });
     const owner = await recovered.query("SELECT password_hash FROM users WHERE id=$1", [actor.userId]);
     const password = (await readFile(retained.passwordFile!, "utf8")).trim();
     assert(await verifyPassword(password, owner.rows[0].password_hash));

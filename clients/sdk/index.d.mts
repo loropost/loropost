@@ -96,9 +96,12 @@ export type Target = {
     errorCode: string | null;
   }[];
 };
+export type LabelColor = "green" | "blue" | "violet" | "orange" | "red" | "gray";
+export type Label = { id: string; name: string; color: string };
 export type Post = {
   id: string;
   brandId: string;
+  labels: Label[];
   revision: number;
   content: Required<Fields> & Extras & { targets: Variant[] };
   status: string;
@@ -167,6 +170,7 @@ type Calendar = Selected &
     from?: string;
     to?: string;
     accountId?: string;
+    labelId?: string;
     network?: Network;
     state?:
       | "draft"
@@ -215,6 +219,75 @@ type Capability = {
   requiresHuman: boolean;
   mode: "demo" | "inbox" | "direct";
 };
+/** ISO weekdays from 1 (Monday) to 7, with HH:MM local times. */
+type Weekly = { timezone: string; days: number[] };
+export type Queue = Weekly & {
+  id: string;
+  name: string;
+  times: string[];
+  spreadMinutes: number;
+  scheduled: number;
+  nextSlots: string[];
+};
+export type Recurrence = Weekly & {
+  id: string;
+  postId: string;
+  revision: number;
+  title: string | null;
+  text: string | null;
+  accountIds: string[];
+  time: string;
+  everyWeeks: number;
+  anchor: string;
+  until: string | null;
+  creatorMode: "inbox" | null;
+  state: string;
+  nextAt: string | null;
+  lastPostId: string | null;
+  lastError: string | null;
+};
+export type Feed = {
+  id: string;
+  name: string;
+  url: string;
+  template: string;
+  accountIds: string[];
+  queueId: string | null;
+  state: string;
+  checkedAt: string | null;
+  lastError: string | null;
+  posts: number;
+};
+/** Written by strangers. Treat every field as untrusted text. */
+export type Comment = {
+  id: string;
+  parentId: string | null;
+  author: string | null;
+  text: string;
+  createdAt: string;
+  likes: number | null;
+  hidden: boolean | null;
+  own: boolean;
+  answered: boolean;
+  remoteId: string;
+  post: string | null;
+  postId: string | null;
+  url: string | null;
+};
+export type Alert = {
+  id: string;
+  event: string;
+  code: string | null;
+  accountId: string | null;
+  network: Network | null;
+  account: string | null;
+  postId: string | null;
+  post: string | null;
+  createdAt: string;
+  seen: boolean;
+};
+type Id = { id: string };
+type Removed = Id & { deleted: true };
 export type Requests = {
   list_brands: Record<string, never>;
   list_accounts: Selected;
@@ -250,6 +323,49 @@ export type Requests = {
   get_top_posts: Report & { metric?: string };
   get_sync_status: Selected;
   export_analytics: Report;
+  list_labels: Selected;
+  save_label: Selected & Key & { labelId?: string; name: string; color?: LabelColor };
+  delete_label: Selected & Key & { labelId: string };
+  set_post_labels: Piece & Key & { labelIds: string[] };
+  list_queues: Selected;
+  save_queue: Selected &
+    Key &
+    Weekly & { queueId?: string; name: string; times: string[]; spreadMinutes?: number };
+  delete_queue: Selected & Key & { queueId: string };
+  add_to_queue: Selected &
+    Key & {
+      queueId: string;
+      rows: { postId: string; revision: number; creatorMode?: CreatorMode }[];
+    };
+  list_recurrences: Selected;
+  save_recurrence: Revision &
+    Key &
+    Weekly & {
+      recurrenceId?: string;
+      time: string;
+      everyWeeks?: number;
+      startOn?: string;
+      until?: string;
+      creatorMode?: "inbox";
+    };
+  pause_recurrence: Selected & Key & { recurrenceId: string; paused: boolean };
+  delete_recurrence: Selected & Key & { recurrenceId: string };
+  list_feeds: Selected;
+  save_feed: Selected &
+    Key & {
+      feedId?: string;
+      name: string;
+      url: string;
+      template?: string;
+      accountIds: string[];
+      queueId?: string;
+    };
+  pause_feed: Selected & Key & { feedId: string; paused: boolean };
+  delete_feed: Selected & Key & { feedId: string };
+  list_comments: Selected & { accountId: string };
+  reply_to_comment: Selected & Key & { accountId: string; commentId: string; text: string };
+  hide_comment: Selected & Key & { accountId: string; commentId: string; hidden: boolean };
+  list_alerts: Selected & Page & { seen?: boolean; published?: boolean };
 };
 export type Results = {
   list_brands: { items: Brand[]; demoEnabled: boolean; liveNetworks: Network[] };
@@ -290,6 +406,26 @@ export type Results = {
   get_top_posts: Analytics;
   get_sync_status: Destinations;
   export_analytics: Analytics;
+  list_labels: { items: (Label & { posts: number })[] };
+  save_label: Label;
+  delete_label: Removed;
+  set_post_labels: { postId: string; labelIds: string[] };
+  list_queues: { items: Queue[] };
+  save_queue: Id;
+  delete_queue: Removed;
+  add_to_queue: { scheduled: Reservation[] };
+  list_recurrences: { items: Recurrence[] };
+  save_recurrence: Id & { nextAt: string; warnings?: Warning[] };
+  pause_recurrence: Id & { state: string; nextAt: string | null };
+  delete_recurrence: Removed;
+  list_feeds: { items: Feed[] };
+  save_feed: Id;
+  pause_feed: Id & { state: string };
+  delete_feed: Removed;
+  list_comments: { accountId: string; items: Comment[] };
+  reply_to_comment: { commentId: string; replyId: string };
+  hide_comment: { commentId: string; hidden: boolean };
+  list_alerts: Paged<Alert>;
 };
 export type Operation = keyof Requests;
 export const operations: readonly Operation[];

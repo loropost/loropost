@@ -80,7 +80,9 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
     });
     await client.connect(transport);
     const discovery = (await client.listTools()).tools;
-    expect(discovery).toHaveLength(27);
+    expect(discovery).toHaveLength(47);
+    // External alert destinations stay with the owner, whatever the grant allows.
+    expect(discovery.filter((item) => /webhook|dismiss_alerts/.test(item.name))).toEqual([]);
     expect(discovery.every((item) => item.outputSchema?.type === "object")).toBeTruthy();
     expect(discovery.find((item) => item.name === "cancel_schedule")?.annotations?.openWorldHint).toBe(
       true,

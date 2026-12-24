@@ -44,7 +44,9 @@ import {
   useStudio,
   useAction,
   networkLabels,
+  dateLabel,
 } from "./common";
+import { useQueues } from "./planning";
 import { FileUpload, MediaGrid } from "./library";
 import { AccountBadge, Destinations } from "./composer-destinations";
 import "./composer.css";
@@ -572,7 +574,7 @@ function PostPreview({ review, edit }: { review: Review; edit: (accountId: strin
 }
 
 export function Composer({ editor, close }: { editor: Editor; close: () => void }) {
-  const { brand, allAccounts: accounts, t, notify, refresh, inspect } = useStudio();
+  const { brand, allAccounts: accounts, t, language, notify, refresh, inspect } = useStudio();
   const { post, asset } = editor,
     brandId = brand.id;
   const { busy, run } = useAction();
@@ -596,6 +598,9 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
     post ? { postId: post.id, revision: post.revision } : undefined,
   );
   const [review, setReview] = useState<Review>();
+  const [queueId, setQueueId] = useState("");
+  const queues = useQueues(!!review).data?.items ?? [];
+  const queue = queues.find((item) => item.id === queueId);
   const [picker, setPicker] = useState<{ accountId?: string; cover?: boolean }>();
   const [editing, setEditing] = useState<string>();
   const variant = content.targets.find((target) => target.accountId === editing);
@@ -725,6 +730,20 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
         throw new Error("stale_revision");
       if (review.creatorMode && !consent) throw new Error("consent_required");
       const common = { brandId, requestId: decisionKey, ...saved, creatorMode: review?.creatorMode };
+      if (later && queue) {
+        const { scheduled } = await api<{ scheduled: { scheduledAt: string }[] }>("add_to_queue", {
+          brandId,
+          requestId: decisionKey,
+          queueId: queue.id,
+          rows: [{ ...saved, creatorMode: review.creatorMode }],
+        });
+        notify(
+          t("postScheduled") + " · " + dateLabel(scheduled[0].scheduledAt, language, queue.timezone),
+        );
+        refresh();
+        inspect(saved.postId);
+        return;
+      }
       if (later) {
         if (
           !(await reserveSlot(
@@ -858,7 +877,41 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                       {t("publish")}
                     </button>
                   </div>
-                  {later && (
+                  {queues.length > 0 && (
+                    <Group label={t("scheduleWith")}>
+                      <select
+                        value={later ? queueId : ""}
+                        disabled={!later}
+                        onChange={(event) => {
+                          setQueueId(event.target.value);
+                          setConsent(false);
+                          setDecisionKey(requestId());
+                        }}
+                      >
+                        <option value="">{t("exactTime")}</option>
+                        {queues.map((queue) => (
+                          <option key={queue.id} value={queue.id}>
+                            {t("toQueue")} · {queue.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Group>
+                  )}
+                  {later && queue && (
+                    <p className="notice">
+                      {queue.nextSlots[0]
+                        ? t("nextFree") +
+                          " " +
+                          dateLabel(queue.nextSlots[0], language, queue.timezone) +
+                          " · " +
+                          queue.timezone +
+                          (queue.spreadMinutes
+                            ? " · " + t("spreadUpTo").replace("{n}", String(queue.spreadMinutes))
+                            : "")
+                        : t("queue_full")}
+                    </p>
+                  )}
+                  {later && !queue && (
                     <TimePicker
                       timing={timing}
                       change={(next) => {
@@ -1020,9 +1073,11 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
             {review && !picker && (
               <button type="button" className="jump-timing text-btn" onClick={showSidebar}>
                 <CalendarClock size={15} />
-                {later && timing.value
-                  ? timing.value.replace("T", " ") + " · " + timing.zone
-                  : t("postingTime")}
+                {later && queue
+                  ? queue.name
+                  : later && timing.value
+                    ? timing.value.replace("T", " ") + " · " + timing.zone
+                    : t("postingTime")}
                 <ChevronDown size={15} />
               </button>
             )}

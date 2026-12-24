@@ -12,6 +12,7 @@ export type Grant = {
   brandId: string;
   expired: boolean;
   pending: number;
+  automations: number;
   accounts: string[] | null;
   expiresAt: string;
 };
@@ -99,6 +100,11 @@ export function AccessList({ query }: { query: ListQuery<Grant> }) {
               {item.pending > 0 && (
                 <small className="warning">
                   {t("pendingApprovals")} · {item.pending}
+                </small>
+              )}
+              {item.automations > 0 && (
+                <small className="warning">
+                  {t("activeAutomations")} · {item.automations}
                 </small>
               )}
             </div>

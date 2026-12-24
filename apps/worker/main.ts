@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pool, closeDb } from "../../packages/db/index";
 import { syncOne } from "../../packages/core/analytics";
+import { sendAlert, warnExpiring } from "../../packages/core/alerts";
+import { readFeed } from "../../packages/core/feeds";
+import { repeatOne } from "../../packages/core/planning";
 import { configurationIssues, deliveryWindowMs } from "../../packages/core/runtime";
 import { demoEnabled, liveNetworks } from "../../packages/core/security";
 import { workMedia, purgeIncoming, purgeStaging } from "./media";
@@ -65,6 +68,10 @@ try {
     tick("purge", purgeIncoming, 60000),
     tick("staging", purgeStaging, 300000),
     tick("metrics", () => syncOne(collect), 15000),
+    tick("alerts", () => sendAlert(), 5000),
+    tick("expiring", warnExpiring, 3600000),
+    tick("recurring", () => repeatOne(), 60000),
+    tick("feeds", () => readFeed(), 60000),
     ...Array.from({ length: concurrency }, (_, index) =>
       tick("delivery", () => deliverOne({ live }), index === 0 ? 1000 : 3500),
     ),

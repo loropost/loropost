@@ -3,17 +3,26 @@ import type { Locale } from "./copy";
 // This text is specific to the opt-in private installation on Railway.
 // All dynamic values are escaped by the page renderer before interpolation.
 type Section = [title: string, ...paragraphs: string[]];
+// Shown only for the networks listed in ENGAGEMENT_PROVIDERS.
+export const commentsCopy = (locale: Locale, network: string) =>
+  locale === "es"
+    ? `El permiso de comentarios de ${network} permite a LoroPost publicar el primer comentario que apruebas y, cuando abres la sección Comentarios o la consulta un asistente autorizado, leer los comentarios recientes con el nombre público de quien los escribe, responder y ocultarlos. LoroPost los consulta en ese momento y no los guarda. Solo responde u oculta un comentario cuando tú o un asistente con permiso de publicación lo pedís.`
+    : `The ${network} comment permission lets LoroPost post the first comment you approve. When you open Comments, or an authorized assistant requests it, LoroPost also reads recent comments with the public name of their author, and can reply to or hide them. It requests them at that moment and does not store them. It only replies to or hides a comment when you, or an assistant with publishing permission, ask for it.`;
 export type PolicyPage = "privacy" | "terms";
 export function facebookCopy(
   locale: Locale,
   contact: string,
+  comments = false,
 ): Record<PolicyPage, Section> & { deletion: string } {
   if (locale === "es")
     return {
       privacy: [
         "Tus páginas de Facebook",
         "Al iniciar sesión en Facebook recibimos el identificador de quien autoriza el acceso, los permisos concedidos y la lista de páginas que comparte con LoroPost. Mostramos el nombre, el identificador, la foto y el usuario disponible para que elijas la página correcta. Las opciones de conexión caducan a los diez minutos. Guardamos cifrada la credencial de la página que confirmas. Tu contraseña se queda en Facebook.",
-        "Mientras la página esté conectada, sincronizamos su perfil, los textos e identificadores de publicaciones y reels recientes, y los totales disponibles de seguidores, reacciones, comentarios, veces compartidas y visualizaciones. El permiso de lectura de actividad también puede dar acceso a datos de seguidores. LoroPost consulta los totales sin descargar listas de seguidores ni el contenido de los comentarios. Esta conexión excluye mensajes privados y anuncios.",
+        "Mientras la página esté conectada, sincronizamos su perfil, los textos e identificadores de publicaciones y reels recientes, y los totales disponibles de seguidores, reacciones, comentarios, veces compartidas y visualizaciones. El permiso de lectura de actividad también puede dar acceso a datos de seguidores. LoroPost consulta los totales sin descargar listas de seguidores" +
+          (comments ? "" : " ni el contenido de los comentarios") +
+          ". Esta conexión excluye mensajes privados y anuncios.",
+        ...(comments ? [commentsCopy(locale, "Facebook")] : []),
         'Para publicar enviamos a Meta el contenido que apruebas, incluidos los enlaces temporales que permiten obtener las fotos o vídeos. Meta recibe también las solicitudes de acceso y de estadísticas y puede tratar datos fuera del Espacio Económico Europeo. Consulta la <a href="https://www.facebook.com/privacy/policy/">Política de privacidad de Meta</a>.',
       ],
       terms: [
@@ -27,7 +36,10 @@ export function facebookCopy(
     privacy: [
       "Your Facebook Pages",
       "When you sign in with Facebook, we receive the authorizing user’s ID, granted permissions and the list of Pages shared with LoroPost. We show the Page name, ID, photo and available username to help you choose the correct Page. Connection choices expire after ten minutes. We encrypt the credential we store for the Page you confirm. Your password stays with Facebook.",
-      "While a Page is connected, we sync its profile, text and IDs of recent posts and reels, and available counts of followers, reactions, comments, shares and views. The engagement permission can also give access to follower information. LoroPost requests totals without downloading follower lists or comment text. This connection excludes private messages and ads.",
+      "While a Page is connected, we sync its profile, text and IDs of recent posts and reels, and available counts of followers, reactions, comments, shares and views. The engagement permission can also give access to follower information. LoroPost requests totals without downloading follower lists" +
+        (comments ? "" : " or comment text") +
+        ". This connection excludes private messages and ads.",
+      ...(comments ? [commentsCopy(locale, "Facebook")] : []),
       'When publishing, we send Meta the content you approve, including temporary links to retrieve photos or videos. Meta also receives authorization and analytics requests and may process data outside the European Economic Area. See the <a href="https://www.facebook.com/privacy/policy/">Meta Privacy Policy</a>.',
     ],
     terms: [
@@ -41,13 +53,18 @@ export function facebookCopy(
 export function instagramCopy(
   locale: Locale,
   contact: string,
+  comments = false,
 ): Record<PolicyPage, Section> & { deletion: string } {
   if (locale === "es")
     return {
       privacy: [
         "Tu cuenta profesional de Instagram",
         "Cuando autorizas el acceso en Meta, recibimos los identificadores de la integración, el negocio y los perfiles que compartes. Usamos el nombre de usuario y la foto para que elijas la cuenta correcta. Guardamos cifrada la credencial de la cuenta que conectas. Tu contraseña se queda en Meta.",
-        "Con tu permiso sincronizamos el perfil, los totales de seguidores y publicaciones, y los textos, formatos e identificadores de publicaciones recientes. El panel muestra las métricas disponibles, como alcance, visualizaciones, guardados, veces que se ha compartido una publicación, me gusta y número de comentarios. La configuración de esta instalación excluye mensajes privados, moderación de comentarios y publicidad.",
+        "Con tu permiso sincronizamos el perfil, los totales de seguidores y publicaciones, y los textos, formatos e identificadores de publicaciones recientes. El panel muestra las métricas disponibles, como alcance, visualizaciones, guardados, veces que se ha compartido una publicación, me gusta y número de comentarios. La configuración de esta instalación excluye " +
+          (comments
+            ? "mensajes privados y publicidad."
+            : "mensajes privados, moderación de comentarios y publicidad."),
+        ...(comments ? [commentsCopy(locale, "Instagram")] : []),
         'Al publicar, compartimos con Meta el texto y enlaces temporales a los archivos que apruebas. Meta recibe también las solicitudes de acceso y de estadísticas y puede tratar datos fuera del Espacio Económico Europeo. Consulta la <a href="https://privacycenter.instagram.com/policy/">Política de privacidad de Meta</a>.',
       ],
       terms: [
@@ -61,7 +78,11 @@ export function instagramCopy(
     privacy: [
       "Your professional Instagram account",
       "When you authorize access through Meta, we receive identifiers for the integration, business and profiles you share. We use the username and profile photo to help you select the right account. We encrypt the credential we store for the account you connect. Your password stays with Meta.",
-      "With your permission, we sync your profile, follower and post counts, and the captions, formats and identifiers of recent posts. The dashboard shows available metrics such as reach, views, saves, shares, likes and comment counts. This installation excludes private messaging, comment moderation and advertising permissions.",
+      "With your permission, we sync your profile, follower and post counts, and the captions, formats and identifiers of recent posts. The dashboard shows available metrics such as reach, views, saves, shares, likes and comment counts. This installation excludes " +
+        (comments
+          ? "private messaging and advertising permissions."
+          : "private messaging, comment moderation and advertising permissions."),
+      ...(comments ? [commentsCopy(locale, "Instagram")] : []),
       'When publishing, we send Meta your caption and temporary links to the files you approve. Meta also receives authorization and analytics requests and may process data outside the European Economic Area. See the <a href="https://privacycenter.instagram.com/policy/">Meta Privacy Policy</a>.',
     ],
     terms: [
@@ -108,6 +129,7 @@ export function policyCopy(
   contact: string,
   host: string,
   tiktokInbox = false,
+  comments = false,
 ): Record<PolicyPage, Section[]> {
   if (locale === "es")
     return {
@@ -121,6 +143,7 @@ export function policyCopy(
           `Para identificarnos y proteger la cuenta guardamos el correo de acceso, un verificador de contraseña, los datos necesarios para la autenticación en dos pasos si se activa, las sesiones y un registro de actividad y de aceptación de las políticas. La infraestructura puede procesar la dirección IP y datos técnicos de las solicitudes para prestar el servicio y detectar errores o abusos.`,
           `Guardamos los vídeos que subes, títulos, descripciones, ajustes de visibilidad, canales seleccionados, horarios y resultados de los envíos. LoroPost utiliza los servicios de la API de YouTube. Al autorizar el acceso, Google proporciona credenciales OAuth, que guardamos cifradas, y datos del canal que selecciones. LoroPost no recibe tu contraseña de Google.`,
           `El permiso de lectura permite identificar tu canal y consultar sus vídeos y contadores. El de analítica permite mostrar estadísticas como visualizaciones, minutos vistos y duración media. El de subida permite enviar los archivos y metadatos que apruebes a YouTube. La sincronización periódica puede incluir vídeos que publicaste fuera de LoroPost. Conectar un canal no publica un vídeo.`,
+          ...(comments ? [commentsCopy(locale, "YouTube")] : []),
         ],
         [
           "Para qué y con quién se comparten",
@@ -182,6 +205,7 @@ export function policyCopy(
         `To identify you and protect your account we store your sign-in email, a password verifier, the information needed for two-step authentication if enabled, sessions, activity records and policy acceptances. Hosting infrastructure may process your IP address and technical request information to operate the service and detect errors or abuse.`,
         `We store your uploads, titles, descriptions, visibility settings, chosen channels, schedules and delivery results. LoroPost uses YouTube API Services. When you authorize access, Google provides OAuth credentials, which we encrypt in storage, and data about the channel you select. LoroPost never receives your Google password.`,
         `Read access lets LoroPost identify your channel and retrieve its videos and counters. Analytics access lets us display views, watch time and average view duration. Upload access lets us send approved files and metadata to YouTube. Periodic synchronization can include videos you published outside LoroPost. Connecting a channel does not publish any video.`,
+        ...(comments ? [commentsCopy(locale, "YouTube")] : []),
       ],
       [
         "Why we use data and who receives it",

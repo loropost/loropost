@@ -20,6 +20,8 @@ import {
   ArrowUpRight,
   Globe2,
   SquareTerminal,
+  MessageCircle,
+  Workflow,
 } from "lucide-react";
 import type { Brand, Network, Account } from "@loro/contracts/index";
 import {
@@ -51,6 +53,12 @@ const Library = dynamic(() => import("./library").then((module) => module.Librar
 const Analytics = dynamic(() => import("./analytics").then((module) => module.Analytics), {
   loading: Spinner,
 });
+const Comments = dynamic(() => import("./comments").then((module) => module.Comments), {
+  loading: Spinner,
+});
+const Automation = dynamic(() => import("./automation").then((module) => module.Automation), {
+  loading: Spinner,
+});
 const Access = dynamic(() => import("./access").then((module) => module.Access), { loading: Spinner });
 const Authorize = dynamic(() => import("./authorize").then((module) => module.Authorize), {
   loading: Spinner,
@@ -69,6 +77,8 @@ const pages = {
   home: Home,
   calendar: Calendar,
   library: Library,
+  comments: Comments,
+  automation: Automation,
   analytics: Analytics,
   connections: Connections,
   access: Access,
@@ -78,6 +88,8 @@ const icons = {
   home: LayoutDashboard,
   calendar: CalendarDays,
   library: Images,
+  comments: MessageCircle,
+  automation: Workflow,
   analytics: ChartNoAxesCombined,
   connections: Cable,
   access: SquareTerminal,

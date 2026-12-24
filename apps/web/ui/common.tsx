@@ -14,7 +14,15 @@ import { messages } from "./messages";
 export type Language = "en" | "es";
 export type Translator = (key: string) => string;
 export type Page =
-  "home" | "calendar" | "library" | "analytics" | "connections" | "access" | "settings";
+  | "home"
+  | "calendar"
+  | "library"
+  | "comments"
+  | "analytics"
+  | "automation"
+  | "connections"
+  | "access"
+  | "settings";
 export const calendarViews = ["scheduled", "delivered", "draft", "issues", "blocked"] as const;
 export type CalendarView = (typeof calendarViews)[number];
 export type Editor = { post?: Post; date?: string; asset?: Asset };

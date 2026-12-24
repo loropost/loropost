@@ -100,7 +100,17 @@ export async function backup(base: string, key: Buffer) {
 }
 
 async function sanitize(db: pg.Client) {
+  // External alerts go first, so the changes below cannot notify anyone from a copy.
   await db.query(`BEGIN;
+ DO $$ BEGIN
+   IF to_regclass('recurrences') IS NOT NULL THEN
+     DELETE FROM webhooks;
+     UPDATE recurrences SET state='paused',next_at=NULL,last_error='restored' WHERE state='active';
+     -- The next check only records what a feed contains, because the copy may miss published entries.
+     UPDATE rss_feeds SET state='paused',lease_until=NULL,last_error='restored',checked_at=NULL,etag=NULL,modified=NULL;
+     UPDATE posts SET queue_slot=NULL WHERE queue_slot IS NOT NULL;
+   END IF;
+ END $$;
  UPDATE workspaces SET paused=true;
  UPDATE users SET password_hash='disabled.';
  UPDATE access_grants SET revoked_at=now(),fingerprint='revoked-'||gen_random_uuid()::text;
@@ -134,6 +144,9 @@ async function sanitize(db: pg.Client) {
  DELETE FROM metric_samples WHERE source!='demo';
  UPDATE social_accounts a SET state='disconnected',remote_id='removed-'||a.id::text,name='Disconnected',grant_id=NULL,sync_error=NULL,next_sync_at=NULL,last_synced_at=NULL FROM brands b WHERE b.id=a.brand_id AND NOT b.simulated;
  DELETE FROM oauth_grants;
+ DO $$ BEGIN
+   IF to_regclass('alerts') IS NOT NULL THEN DELETE FROM alerts; END IF;
+ END $$;
  UPDATE media_assets SET lease_id=NULL,lease_until=NULL,purge_incoming_at=NULL;
  UPDATE media_assets SET status='deleted',name='deleted',object_key='discarded/'||id::text,preview_key=NULL,sha256=NULL WHERE status!='ready';
  COMMIT;`);

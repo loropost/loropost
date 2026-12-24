@@ -180,6 +180,13 @@ export async function disconnect(db: Db, id: string, external = false) {
  checkpoint=NULL,remote_url=NULL,remote_id=NULL,remote_checked_at=NULL,remote_erased_at=CASE WHEN state='published' THEN now() END,lease_id=NULL,lease_until=NULL,run_at=NULL WHERE account_id=$1`,
     [id],
   );
+  // Free the queue slots of posts that no longer have anywhere to go.
+  await db.query(
+    `UPDATE posts p SET queue_id=NULL,queue_slot=NULL WHERE p.queue_slot>now()
+      AND p.id IN (SELECT post_id FROM post_targets WHERE account_id=$1)
+      AND NOT EXISTS(SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.revision=p.revision AND t.state<>'cancelled')`,
+    [id],
+  );
   await db.query("DELETE FROM auth_flows WHERE workspace_id=$1 AND purpose='selection'", [
     row.workspace_id,
   ]);

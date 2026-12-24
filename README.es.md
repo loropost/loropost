@@ -44,6 +44,8 @@ Para preparar varias piezas, abre **Calendario → Programar lote** y descarga l
 
 El **Calendario** permite buscar por título, texto, variante o canal. Pulsa **Envíos bloqueados** para ver qué cuentas están afectadas y abre una publicación para consultar el motivo. En **Biblioteca** puedes buscar por nombre, filtrar por formato y estado, y ordenar por fecha o tamaño.
 
+En **Automatización** puedes crear colas semanales, repetir una publicación, convertir un feed RSS en borradores, gestionar etiquetas y [enviar avisos](docs/operations.md#receive-alerts-outside-the-dashboard) a Slack o Discord. En **Comentarios** puedes leer y responder los comentarios recientes de Instagram, páginas de Facebook y YouTube cuando [actives el permiso](docs/providers.md#comments).
+
 En **Ajustes → Sesiones** puedes cerrar las demás sesiones del navegador y conservar la actual. En **Historial de acceso** puedes filtrar por origen y resultado, incluidos los intentos fallidos. Las claves de API y MCP se gestionan por separado.
 
 ## Conectar una IA

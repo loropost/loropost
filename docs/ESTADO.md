@@ -2,6 +2,16 @@
 
 Development preview. These checks use isolated data and simulated destinations. They make no changes to live social accounts.
 
+## Local verification on 2026-12-24
+
+First comments, shared covers, LinkedIn, queues, repeating posts, feeds, labels, alerts and comments were checked with simulated accounts and controlled provider responses. None of them has been tested against a live network. The optimized build, TypeScript, formatting and generated OpenAPI passed.
+
+| Suite | Passed | Coverage added |
+| --- | ---: | --- |
+| Unit | 54 | Daylight saving in queues, RSS and Atom parsing with hostile input, outgoing addresses, webhook signatures, comment routes |
+| PostgreSQL and S3 integration | 62 | Free slots after revocation, one post per repeating date, edits during a feed download, webhook retries, unconfirmed replies, quarantine of automations in a restored copy |
+| Chromium against the production build | 23 | Automation and Comments pages on desktop and mobile |
+
 ## Local verification on 2026-12-22
 
 The optimized web build, TypeScript, formatting, offline configuration, Railway configuration and notices for 14 packages passed. Regenerating OpenAPI twice produced identical output. The production dependency audit reported no known vulnerabilities during this run.

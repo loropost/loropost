@@ -1,0 +1,217 @@
+.day-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.day-picker button {
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  padding: 9px 0;
+  min-width: 48px;
+  flex: 1;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.day-picker button[aria-pressed="true"] {
+  background: var(--selected-bg);
+  border-color: var(--selected-line);
+  color: var(--green);
+}
+.time-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.time-chip input {
+  width: auto;
+  min-width: 112px;
+}
+.form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.plan-list {
+  display: grid;
+}
+.plan-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 16px 0;
+}
+.plan-entry + .plan-entry {
+  border-top: 1px solid var(--line);
+}
+.plan-entry > .grow {
+  flex-basis: 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-entry small {
+  display: block;
+  margin-top: 4px;
+}
+.plan-entry .warning {
+  color: var(--caution);
+}
+.plan-entry .social-stack {
+  flex-shrink: 0;
+}
+.label-chip {
+  --tone: var(--chip);
+  --fill: var(--chip-bg);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tone);
+  background: var(--fill);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.label-chip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 3px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.label-chip.green,
+.swatch.green {
+  --tone: var(--green);
+  --fill: var(--mint);
+}
+.label-chip.blue,
+.swatch.blue {
+  --tone: var(--info);
+  --fill: var(--info-bg);
+}
+.label-chip.violet,
+.swatch.violet {
+  --tone: var(--violet);
+  --fill: var(--violet-bg);
+}
+.label-chip.orange,
+.swatch.orange {
+  --tone: var(--orange);
+  --fill: var(--orange-bg);
+}
+.label-chip.red,
+.swatch.red {
+  --tone: var(--danger);
+  --fill: var(--error-bg);
+}
+.label-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: none;
+  color: var(--green);
+}
+.label-toggle[aria-pressed="true"] {
+  border-color: var(--selected-line);
+  padding-right: 8px;
+}
+.swatch {
+  --tone: var(--chip);
+  --fill: var(--chip-bg);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--tone);
+  border: 2px solid transparent;
+}
+.swatch:before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: currentColor;
+}
+.swatch[aria-pressed="true"] {
+  border-color: var(--tone);
+}
+.swatch[aria-pressed="true"]:before {
+  display: none;
+}
+.plain-set {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.plain-set legend {
+  padding: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.state.running {
+  background: var(--mint);
+  color: var(--green);
+}
+.comment-filters select {
+  max-width: 320px;
+}
+.comment-entry {
+  display: grid;
+  gap: 8px;
+  padding: 16px 0;
+}
+.comment-entry + .comment-entry {
+  border-top: 1px solid var(--line);
+}
+.comment-entry.reply {
+  border-top: 0;
+  margin-left: 22px;
+  padding: 0 0 14px 14px;
+  border-left: 2px solid var(--line);
+}
+.comment-entry p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.alert-line {
+  display: flex;
+  gap: 11px;
+  padding: 12px 22px;
+  align-items: flex-start;
+  font-size: 13px;
+  text-align: left;
+  width: 100%;
+  background: none;
+  border: 0;
+  color: inherit;
+}
+.alert-line + .alert-line {
+  border-top: 1px solid var(--subtle-line);
+}
+.alert-line > svg {
+  color: var(--caution);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.alert-line small {
+  display: block;
+  margin-top: 3px;
+}
+@media (max-width: 580px) {
+  .form-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-entry > .row {
+    flex-basis: 100%;
+  }
+}

@@ -57,6 +57,14 @@ A post can carry one shared `firstComment` and one shared `coverId`. Each accoun
 
 Leave a network out of `ENGAGEMENT_PROVIDERS` until its app offers the permission. With a Meta login configuration, add the permission there too, or Meta omits it. Set the same list on Web and Worker, then reconnect each account. Existing connections keep publishing without comments in the meantime. The policy page should tell people that the app writes comments on their behalf.
 
+### Comments
+
+**Comments** in the dashboard, and `list_comments` for API and MCP clients, use the same permissions to read recent comments on Instagram, Facebook Pages and YouTube. LoroPost asks the network each time and stores nothing. It covers the latest 12 Instagram posts, 15 Page posts or 60 YouTube threads. `reply_to_comment` and `hide_comment` need the `publish` scope. A lost answer returns `reply_unconfirmed`, so check the post before replying again. On YouTube, hiding a comment holds it for review, and each reply or change uses about 50 units of the daily API quota. Meta does not document whether a Page comment is already hidden, so the dashboard offers both actions there. LinkedIn and TikTok comments, private messages and mentions are not available.
+
+The [optional public pages](operator-policies.md) describe comment access for the networks in `ENGAGEMENT_PROVIDERS`. Review that text and change `POLICY_VERSION` when you enable one.
+
+### Covers
+
 YouTube applies custom covers once it finishes processing the video and requires a [verified channel](https://support.google.com/youtube/answer/171664). Facebook accepts a cover for Reels after publication. If the image is refused, three times in the case of YouTube, the target stays published with `thumbnail_failed`. TikTok and Instagram can also use a frame of the video through `coverTimeMs`.
 
 ## Access that expires
@@ -96,7 +104,7 @@ If a Page is missing from the picker, use **Missing a Facebook Page?** in Connec
 
 LoroPost checks the managed Pages list and respects any explicit task restrictions. For a missing ID it requests a [specific Page token](https://www.postman.com/meta/facebook/http-request/23987686-3140b0f8-248a-4107-87ae-f321759ac3c7) and checks the Page identity again using that token. The [Page field](https://developers.facebook.com/docs/graph-api/reference/page/) `can_post` checks publishing access when the list omits the Page. An explicit denial blocks the connection. Missing confirmation is shown as unverified. An ID alone never authorizes a connection. Meta can [omit Pages linked to a business](https://developers.facebook.com/docs/graph-api/changelog/non-versioned-changes/nvc-2023) depending on the portfolio role and permissions. This lookup requests no additional permissions.
 
-For the latest 25 Page posts, LoroPost uses [aggregate Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) for views, reactions and comment activity. It reads no individual reactions or comment text. If Insights is unavailable, the dashboard can still show available Page counters, shares and Reels.
+For the latest 25 Page posts, LoroPost uses [aggregate Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) for views, reactions and comment activity. This sync reads no individual reactions or comment text. See [Comments](#comments) for the separate page that does. If Insights is unavailable, the dashboard can still show available Page counters, shares and Reels.
 
 ### Legacy Instagram Login and Facebook Pages
 

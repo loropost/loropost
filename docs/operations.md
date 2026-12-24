@@ -23,6 +23,16 @@ The network panels are scoped to the current brand. They show current confirmed 
 
 Set `STORAGE_USD_PER_GB_MONTH` for an optional estimate of the monthly cost of holding the current verified originals, priced per decimal GB. The display also reports reserved capacity in binary units. Account for previews, transient files, snapshots, database volumes, compute and outgoing service traffic separately. Verify actual usage in the hosting dashboard.
 
+### Receive alerts outside the dashboard
+
+The overview lists unread alerts. **Automation → External alerts** also sends them to Slack, Discord or another service. Choose the events, save the address and use **Send test**. Only the owner can manage these destinations. LoroPost encrypts the address and shows only its host. It accepts public HTTPS hosts on port 443, checks the resolved address on every connection and never follows redirects.
+
+A destination that does not answer with a 2xx status gets up to six attempts over about ten hours. Alerts can arrive more than once, so discard repeats by `id`. Pausing a destination drops what was waiting. Alerts are deleted after 90 days.
+
+The JSON format includes the event, account, post and a readable `text`. Check `LoroPost-Signature` before trusting it. The header holds `t`, the time in seconds, and `v1`, the hexadecimal HMAC-SHA256 of `t`, a dot and the raw body, keyed with the secret shown at creation. Reject old times and compare the values in constant time.
+
+Accounts that must be reconnected by hand raise an alert seven days ahead and again on the last day. YouTube warns two days ahead, because access granted in Google's testing mode only lasts seven.
+
 ### Resolve blocked deliveries
 
 Open **Blocked deliveries** to show the affected posts. The count is per queued destination, so one post can account for several blocked deliveries. Open the post to check each account. Resume a paused workspace in **Settings** or review the account in **Connections**. If no eligible worker is available, check its heartbeat, delivery setting and support for the brand's mode and network. A worker serving another network leaves the job queued. The original delivery deadline still applies.
@@ -121,7 +131,7 @@ For an actual restoration, use an isolated Compose installation with `LIVE_PROVI
 pnpm run restore .local/backups/snapshot-EXAMPLE .local/erased-items.json
 ```
 
-The command creates a new `loropost_recovery_*` database. It never switches or replaces the active one. It pauses workspaces, invalidates approvals, cancels queued deliveries, flags in-flight items as uncertain, revokes sessions and machine keys, removes provider credentials and live network observations, clears remote identities and generates a new password file for the existing owner. Authored posts and simulated examples remain unless excluded by the erasure ledger. Verify later takedowns and workspace-level erasure requests independently before allowing access. Native schedules and remote grants survive outside this installation.
+The command creates a new `loropost_recovery_*` database. It never switches or replaces the active one. It pauses workspaces, invalidates approvals, cancels queued deliveries, flags in-flight items as uncertain, revokes sessions and machine keys, pauses repeating posts and feeds, deletes external alert destinations, removes provider credentials and live network observations, clears remote identities and generates a new password file for the existing owner. Authored posts and simulated examples remain unless excluded by the erasure ledger. Verify later takedowns and workspace-level erasure requests independently before allowing access. Native schedules and remote grants survive outside this installation.
 
 1. Check the printed counts. Record the previous connection settings. Point `POSTGRES_DATABASE` and the database name in `DATABASE_URL` at the new database. Keep a fresh token keyring and independent service credentials.
 2. Start the local stack with `pnpm run up`. Use the recovery password file to sign in and immediately change the password. Enroll a new authenticator. Recheck account deletions, restored content and the activity log. Remove the temporary password file securely.

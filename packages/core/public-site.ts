@@ -1,3 +1,5 @@
+import { engagementNetworks } from "./security";
+
 // Enabling the public pages is opt-in. A different port alone would still share cookies.
 function parseOrigin(value: string) {
   const url = new URL(value);
@@ -38,5 +40,7 @@ export function publicYouTubeOperator() {
     tiktokInbox: process.env.PUBLIC_TIKTOK_INBOX_POLICY === "true",
     instagram: process.env.PUBLIC_INSTAGRAM_POLICY === "true",
     facebook: process.env.PUBLIC_FACEBOOK_POLICY === "true",
+    // The pages describe comment access as soon as its permission can be requested.
+    comments: engagementNetworks(),
   };
 }

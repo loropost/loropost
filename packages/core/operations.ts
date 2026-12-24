@@ -35,6 +35,32 @@ import {
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { monitor } from "./monitor";
 import { analytics, dashboard } from "./analytics";
+import {
+  createWebhook,
+  deleteWebhook,
+  dismissAlerts,
+  listAlerts,
+  listWebhooks,
+  testWebhook,
+  updateWebhook,
+} from "./alerts";
+import { listComments, replyToComment, setCommentHidden } from "./comments";
+import { deleteFeed, listFeeds, pauseFeed, saveFeed } from "./feeds";
+import {
+  deleteLabel,
+  deleteQueue,
+  deleteRecurrence,
+  enqueue,
+  labelPost,
+  listLabels,
+  listQueues,
+  listRecurrences,
+  lockCalendar,
+  pauseRecurrence,
+  saveLabel,
+  saveQueue,
+  saveRecurrence,
+} from "./planning";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
 type Handlers = { [K in Operation]: (context: Context, input: Input<K>) => Promise<unknown> };
@@ -268,7 +294,7 @@ const handlers: Handlers = {
     CASE WHEN g.account_ids IS NOT NULL THEN ARRAY(
       SELECT a.network||' · '||a.name FROM social_accounts a
       WHERE a.workspace_id=g.workspace_id AND a.brand_id=g.brand_id AND a.id=ANY(g.account_ids) ORDER BY a.created_at,a.id
-    ) END AS accounts,approved.pending
+    ) END AS accounts,approved.pending,automated.count AS automations
     FROM access_grants g CROSS JOIN LATERAL (
      SELECT count(*)::int AS pending FROM (
        SELECT ok.post_id FROM approvals ok
@@ -278,9 +304,13 @@ const handlers: Handlers = {
        UNION
        SELECT t.post_id FROM post_targets t WHERE t.retry_grant_id=g.id AND t.state IN ('queued','sending','processing')
      ) work
-    ) approved
+    ) approved CROSS JOIN LATERAL (
+     -- Expired access keeps what it approved, so it stays listed while it can still publish.
+     SELECT (SELECT count(*) FROM recurrences r WHERE r.grant_id=g.id AND r.state='active')::int
+      +(SELECT count(*) FROM rss_feeds f WHERE f.grant_id=g.id AND f.state='active')::int AS count
+    ) automated
     WHERE g.workspace_id=$1 AND g.user_id=$2 AND g.kind<>'session' AND g.revoked_at IS NULL
-    AND (coalesce(g.refresh_until,g.expires_at)>now() OR approved.pending>0)
+    AND (coalesce(g.refresh_until,g.expires_at)>now() OR approved.pending>0 OR automated.count>0)
     ORDER BY g.created_at DESC,g.id LIMIT $3 OFFSET $4`,
       [actor.workspaceId, actor.userId, limit + 1, offset],
     );
@@ -358,6 +388,32 @@ const handlers: Handlers = {
     );
     return { items: rows.rows.slice(0, input.limit), hasMore: rows.rows.length > input.limit };
   },
+  list_labels: listLabels,
+  save_label: saveLabel,
+  delete_label: deleteLabel,
+  set_post_labels: labelPost,
+  list_queues: listQueues,
+  save_queue: saveQueue,
+  delete_queue: deleteQueue,
+  add_to_queue: (context, input) => enqueue(context, input.queueId, input.rows),
+  list_recurrences: listRecurrences,
+  save_recurrence: saveRecurrence,
+  pause_recurrence: pauseRecurrence,
+  delete_recurrence: deleteRecurrence,
+  list_feeds: listFeeds,
+  save_feed: saveFeed,
+  pause_feed: pauseFeed,
+  delete_feed: deleteFeed,
+  list_comments: listComments,
+  reply_to_comment: replyToComment,
+  hide_comment: setCommentHidden,
+  list_alerts: listAlerts,
+  dismiss_alerts: dismissAlerts,
+  list_webhooks: listWebhooks,
+  create_webhook: createWebhook,
+  update_webhook: updateWebhook,
+  delete_webhook: deleteWebhook,
+  test_webhook: testWebhook,
 };
 export async function execute<K extends Operation>(actor: Actor, operation: K, raw: unknown) {
   try {
@@ -396,8 +452,8 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       }
       // Serialize the final availability check and reservation within this brand.
       // Older scheduling clients also participate, even when they allow overlaps.
-      if (["schedule_post", "reschedule_post", "bulk_schedule"].includes(operation))
-        await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 59))", [brand!.id]);
+      if (["schedule_post", "reschedule_post", "bulk_schedule", "add_to_queue"].includes(operation))
+        await lockCalendar(db, brand!.id);
       const response = await handlers[operation]({ db, actor, brand: brand! }, input);
       if (key)
         await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
@@ -408,15 +464,14 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       if (
         key ||
         operation === "create_access" ||
+        operation === "create_webhook" ||
         operation === "export_analytics" ||
         operation === "export_analytics_dashboard"
       )
         await audit(
           db,
           actor,
-          (operation === "pause_account" || operation === "pause_workspace") &&
-            "paused" in input &&
-            !input.paused
+          operation.startsWith("pause_") && "paused" in input && !input.paused
             ? operation.replace("pause_", "resume_")
             : operation,
           data.postId || data.accountId || data.mediaId || data.grantId || data.brandId,

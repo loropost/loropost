@@ -12,14 +12,20 @@ import {
   Plus,
   RadioTower,
   Image as ImageIcon,
+  BellRing,
 } from "lucide-react";
 import { localTime } from "@loro/contracts/time";
 import { Temporal } from "@js-temporal/polyfill";
 import { type Post } from "@loro/contracts/index";
+import { LabelChip } from "./label-chip";
 
 import {
+  api,
   dateLabel,
   Empty,
+  networkLabels,
+  requestId,
+  useAction,
   MediaThumb,
   NetworkIcon,
   Spinner,
@@ -27,6 +33,75 @@ import {
   useQuery,
   useStudio,
 } from "./common";
+import "./planning.css";
+type Alert = {
+  id: string;
+  event: string;
+  code: string | null;
+  network: keyof typeof networkLabels | null;
+  account: string | null;
+  postId: string | null;
+  post: string | null;
+  createdAt: string;
+};
+function Alerts() {
+  const { brand, t, language, inspect, navigate, refresh } = useStudio();
+  const { busy, run } = useAction();
+  const { data } = useQuery<{ items: Alert[]; hasMore: boolean }>("list_alerts", {
+    brandId: brand.id,
+    limit: 5,
+  });
+  if (!data?.items.length) return null;
+  return (
+    <section className="card" aria-labelledby="alerts-heading">
+      <header className="section-head">
+        <h2 id="alerts-heading">
+          {t("alerts")}
+          {data.hasMore && " · 5+"}
+        </h2>
+        <button
+          className="text-btn"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await api("dismiss_alerts", { brandId: brand.id, requestId: requestId() });
+              refresh();
+            })
+          }
+        >
+          {t("markRead")}
+        </button>
+      </header>
+      {data.items.map((alert) => (
+        <button
+          key={alert.id}
+          className="alert-line"
+          onClick={() =>
+            alert.postId
+              ? inspect(alert.postId)
+              : navigate(alert.event.startsWith("account.") ? "connections" : "automation")
+          }
+        >
+          <BellRing size={17} aria-hidden />
+          <span>
+            <b>{t(alert.event)}</b>
+            <small>
+              {[
+                alert.network && networkLabels[alert.network],
+                alert.account,
+                alert.post,
+                alert.code && t(alert.code),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+            <small>{dateLabel(alert.createdAt, language, brand.timezone)}</small>
+          </span>
+        </button>
+      ))}
+    </section>
+  );
+}
 export type ListResponse = { items: Post[]; hasMore: boolean };
 export function PostList({ posts, compact = false }: { posts: Post[]; compact?: boolean }) {
   const { inspect, t, language, brand } = useStudio();
@@ -40,6 +115,13 @@ export function PostList({ posts, compact = false }: { posts: Post[]; compact?: 
             <MediaThumb id={post.content.mediaIds[0] ?? post.content.targets[0]?.mediaIds?.[0]} />
             <span className="post-main">
               <b className="truncate">{post.content.title || post.content.text || t("posts")}</b>
+              {post.labels.length > 0 && (
+                <span className="row wrap">
+                  {post.labels.slice(0, 3).map((label) => (
+                    <LabelChip key={label.id} label={label} />
+                  ))}
+                </span>
+              )}
               <small>
                 {post.scheduledAt ? (
                   <>
@@ -219,6 +301,7 @@ export function Home() {
           )}
         </section>
         <div className="flow">
+          <Alerts />
           <section className="card">
             <header className="section-head">
               <h2>{t("accounts")}</h2>

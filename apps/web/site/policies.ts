@@ -45,12 +45,18 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
     email = escapeText(identity.email);
   const contact = `<a href="mailto:${email}">${email}</a>`;
   const dashboard = `<a href="${escapeText(app.origin)}">${escapeText(app.host)}</a>`;
-  const sections = policyCopy(locale, operator, contact, dashboard, identity.tiktokInbox)[page].map(
-    (copy, index) => ({
-      copy,
-      anchor: page === "privacy" && index === 5 ? "deletion" : "section-" + (index + 1),
-    }),
-  );
+  const comments = (network: string) => identity.comments.includes(network);
+  const sections = policyCopy(
+    locale,
+    operator,
+    contact,
+    dashboard,
+    identity.tiktokInbox,
+    comments("youtube"),
+  )[page].map((copy, index) => ({
+    copy,
+    anchor: page === "privacy" && index === 5 ? "deletion" : "section-" + (index + 1),
+  }));
   // Keep the existing links stable, particularly the public data deletion URL.
   if (identity.tiktokInbox)
     sections.splice(page === "privacy" ? 2 : 3, 0, {
@@ -58,7 +64,7 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
       anchor: "tiktok",
     });
   if (identity.instagram) {
-    const instagram = instagramCopy(locale, contact);
+    const instagram = instagramCopy(locale, contact, comments("instagram"));
     sections.splice((page === "privacy" ? 2 : 3) + Number(identity.tiktokInbox), 0, {
       copy: instagram[page],
       anchor: "instagram",
@@ -66,7 +72,7 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
     sections.find((section) => section.anchor === "deletion")?.copy.splice(1, 0, instagram.deletion);
   }
   if (identity.facebook) {
-    const facebook = facebookCopy(locale, contact);
+    const facebook = facebookCopy(locale, contact, comments("facebook"));
     sections.splice(
       (page === "privacy" ? 2 : 3) + Number(identity.tiktokInbox) + Number(identity.instagram),
       0,

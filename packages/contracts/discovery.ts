@@ -12,7 +12,8 @@ export const operations = (Object.keys(schemas) as Operation[]).map((name) => {
     ? { ...z.toJSONSchema(response, { target: "draft-2020-12" }), type: "object" as const }
     : undefined;
   const scope = permissions[name];
-  const write = "requestId" in schemas[name].shape || name === "create_access";
+  const write =
+    "requestId" in schemas[name].shape || name === "create_access" || name === "create_webhook";
   return {
     name,
     inputSchema,
@@ -21,8 +22,9 @@ export const operations = (Object.keys(schemas) as Operation[]).map((name) => {
     description: descriptions[name] || name.replaceAll("_", " "),
     annotations: {
       readOnlyHint: !write,
-      destructiveHint: write && !["create_draft", "create_upload", "duplicate_post"].includes(name),
-      idempotentHint: name !== "create_access",
+      destructiveHint:
+        write && !["create_draft", "create_upload", "duplicate_post", "set_post_labels"].includes(name),
+      idempotentHint: name !== "create_access" && name !== "create_webhook",
       openWorldHint: [
         "schedule_post",
         "publish_now",
@@ -32,6 +34,13 @@ export const operations = (Object.keys(schemas) as Operation[]).map((name) => {
         "cancel_schedule",
         "create_upload",
         "complete_upload",
+        "add_to_queue",
+        "save_recurrence",
+        "pause_recurrence",
+        "save_feed",
+        "list_comments",
+        "reply_to_comment",
+        "hide_comment",
       ].includes(name),
     },
   };

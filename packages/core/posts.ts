@@ -287,7 +287,7 @@ export async function saveDraft(
     if (post.status === "scheduled") requireScope(actor, "schedule");
     await stopPending(context, id, post.revision);
     await db.query(
-      "UPDATE posts SET status='draft',revision=$2,scheduled_at=NULL,timezone=$3,updated_at=now() WHERE id=$1",
+      "UPDATE posts SET status='draft',revision=$2,scheduled_at=NULL,timezone=$3,queue_id=NULL,queue_slot=NULL,updated_at=now() WHERE id=$1",
       [id, revision, brand.timezone],
     );
   } else {
@@ -332,6 +332,13 @@ export async function deleteDraft(context: Context, input: Input<"delete_draft">
     [post.id],
   );
   ensure(!attempted, "delivery_started", 409);
+  ensure(
+    !(await first(db, "SELECT 1 FROM recurrences WHERE post_id=$1 AND state<>'ended' LIMIT 1", [
+      post.id,
+    ])),
+    "in_use",
+    409,
+  );
   await db.query("INSERT INTO erased_posts(id,workspace_id) VALUES ($1,$2)", [
     post.id,
     actor.workspaceId,
@@ -345,7 +352,13 @@ export async function deleteDraft(context: Context, input: Input<"delete_draft">
 }
 export async function duplicate(context: Context, id: string) {
   const post = await findPost(context.db, context.actor, context.brand.id, id);
-  return saveDraft(context, post.content);
+  const copy = await saveDraft(context, post.content);
+  await context.db.query(
+    `INSERT INTO post_labels(workspace_id,brand_id,post_id,label_id)
+     SELECT workspace_id,brand_id,$2,label_id FROM post_labels WHERE post_id=$1`,
+    [post.id, copy.postId],
+  );
+  return copy;
 }
 type ScheduleRow = Input<"bulk_schedule">["rows"][number] &
   Pick<Input<"schedule_post">, "creatorMode" | "avoidConflicts">;
@@ -373,7 +386,7 @@ async function inspectSchedule(
   ensure(creatorMode === row.creatorMode, "consent_required", 422, { creatorMode });
   return { ...post, nativeEligible, warnings };
 }
-async function slotOccupied({ db, actor, brand }: Context, row: ScheduleRow, content: Content) {
+export async function slotOccupied({ db, actor, brand }: Context, row: ScheduleRow, content: Content) {
   return !!(await first(
     db,
     `SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id AND p.revision=t.revision
@@ -495,7 +508,10 @@ export async function cancel(context: Context, input: Input<"cancel_schedule">) 
   const post = await findPost(db, actor, brand.id, input.postId, true);
   ensure(post.revision === input.revision && post.status === "scheduled", "stale_revision", 409);
   await stopPending(context, post.id, post.revision, true);
-  await db.query("UPDATE posts SET status='cancelled',updated_at=now() WHERE id=$1", [post.id]);
+  await db.query(
+    "UPDATE posts SET status='cancelled',queue_id=NULL,queue_slot=NULL,updated_at=now() WHERE id=$1",
+    [post.id],
+  );
   return { postId: post.id, status: "cancelled" };
 }
 export async function retry(context: Context, input: Input<"retry_failed_targets">) {

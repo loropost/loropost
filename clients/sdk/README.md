@@ -64,6 +64,8 @@ console.info({valid: preview.valid, issues: preview.issues})
 
 This example stops before scheduling. Validate the preview and obtain approval for each destination, revision and timestamp before giving the client access to scheduling or publishing. Live TikTok creator choices belong in the dashboard.
 
+`list_queues`, `add_to_queue`, `save_recurrence`, `save_feed`, `list_comments` and `list_alerts` follow the same contract. Read [Queues, repeating posts and feeds](https://github.com/loropost/loropost/blob/main/docs/mcp.md#queues-repeating-posts-and-feeds) before giving a client permission to schedule with them.
+
 ## Errors and recovery
 
 All methods return promises. `LoroPostError` exposes `code`, `status` and optional `retryAfterSeconds` and `nextAction` fields. Only known [recovery suggestions](https://github.com/loropost/loropost/blob/main/docs/mcp.md#interpret-results-and-errors) pass through to the SDK. No action runs automatically. A status of zero means the client did not receive a usable response. The default request timeout is 30 seconds. Upload PUTs get ten minutes. Pass an `AbortSignal` in the options to set a shorter deadline.
