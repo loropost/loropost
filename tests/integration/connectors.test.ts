@@ -131,7 +131,13 @@ test("Instagram Unified Login isolates selected assets, enforces expiry and acce
       { ...who, state: "active", scopes: row.scopes, verified: row.scopes_verified },
       false,
     ),
-    { publishPermission: "granted", analyticsPermission: "granted", nativeSchedule: false },
+    {
+      publishPermission: "granted",
+      analyticsPermission: "granted",
+      commentPermission: "missing",
+      coverPermission: "granted",
+      nativeSchedule: false,
+    },
   );
   assert.equal(await accessToken(who), token);
   assert.equal(new URL(graph("instagram", "second/media")).hostname, "graph.facebook.com");

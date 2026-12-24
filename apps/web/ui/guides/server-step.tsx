@@ -141,6 +141,31 @@ export function ServerStep({ report, item, content, busy, recheck }: Props) {
           )}
         </small>
       </div>
+      {item.network !== "tiktok" && (
+        <div className="guide-section">
+          <h4>{text("Optional on Web and Worker", "Opcional en Web y Worker")}</h4>
+          <p>
+            {item.network === "linkedin"
+              ? text(
+                  "Set it to true only after LinkedIn approves the Community Management API. Reconnect to choose a Page.",
+                  "Actívalo con true solo cuando LinkedIn apruebe Community Management API. Reconecta para elegir una página.",
+                )
+              : text(
+                  "To publish first comments, add the comment permission to the provider app, list the network here and reconnect.",
+                  "Para publicar primeros comentarios, añade el permiso en la aplicación, incluye la red aquí y reconecta la cuenta.",
+                )}
+          </p>
+          <CopyField
+            title={
+              item.network === "linkedin"
+                ? text("Company Pages", "Páginas de empresa")
+                : text("First comments", "Primeros comentarios")
+            }
+            value={item.network === "linkedin" ? "LINKEDIN_PAGES" : "ENGAGEMENT_PROVIDERS"}
+            compact
+          />
+        </div>
+      )}
       {youtube && (
         <div className="guide-section">
           <h4>{text("Operator pages on Web", "Páginas del operador en Web")}</h4>

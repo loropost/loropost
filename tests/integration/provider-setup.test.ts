@@ -62,7 +62,7 @@ test("only the unscoped installation owner can bookmark guides, and managed depl
   assert("items" in snapshot);
   assert.deepEqual(
     snapshot.items.map((v) => v.step),
-    [5, 0, 0, 2],
+    [5, 0, 0, 2, 0],
   );
   assert(snapshot.items.every((item) => !item.authorizedCount && !item.canAuthorize));
   await db.query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [actor.grantId]);

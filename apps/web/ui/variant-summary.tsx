@@ -37,6 +37,22 @@ export function VariantSummary({
             {t(field)} · {t(variant[field] ? "yes" : "no")}
           </small>
         ))}
+      {!!variant.tags?.length && (
+        <small dir="auto">
+          {t("tags")} · {variant.tags.join(", ")}
+        </small>
+      )}
+      {variant.language && (
+        <small>
+          {t("videoLanguage")} · {variant.language}
+        </small>
+      )}
+      {variant.notifySubscribers === false && <small>{t("silentUpload")}</small>}
+      {variant.firstComment?.trim() && (
+        <small className="multiline" dir="auto">
+          {t("firstComment")} · {variant.firstComment}
+        </small>
+      )}
     </>
   );
 }

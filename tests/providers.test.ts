@@ -1,4 +1,4 @@
-import { test, afterEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, createHmac } from "node:crypto";
 import { instagram, facebook } from "../packages/providers/meta";
@@ -10,78 +10,8 @@ import { parse, ProviderError, trustedUrl } from "../packages/providers/http";
 import { redeem } from "../packages/providers/accounts";
 import { connectionIssue } from "../packages/providers/tiktok-login";
 import { nonce } from "../packages/core/security";
-import type { Network, Checkpoint } from "../packages/providers/contract";
-import type { Delivery } from "../packages/providers/delivery";
-const original = globalThis.fetch;
-afterEach(() => {
-  globalThis.fetch = original;
-});
-const token = nonce();
-const secret = nonce();
-Object.assign(process.env, {
-  APP_URL: "http://127.0.0.1:3410",
-  TIKTOK_CLIENT_ID: "client",
-  TIKTOK_CLIENT_SECRET: secret,
-  FACEBOOK_CLIENT_ID: "client",
-  FACEBOOK_CLIENT_SECRET: secret,
-  INSTAGRAM_CLIENT_ID: "client",
-  INSTAGRAM_CLIENT_SECRET: secret,
-  YOUTUBE_CLIENT_ID: "client",
-  YOUTUBE_CLIENT_SECRET: secret,
-  S3_ACCESS_KEY: "example",
-  S3_SECRET_KEY: nonce(),
-  S3_BUCKET: "test-media",
-  S3_REGION: "us-east-1",
-  S3_PUBLIC_ENDPOINT: "https://media.example.invalid",
-});
-function mock(responses: unknown[]) {
-  const calls: { url: URL; options: RequestInit }[] = [];
-  globalThis.fetch = async (input, options = {}) => {
-    calls.push({ url: new URL(String(input)), options });
-    const result = responses.shift();
-    if (result instanceof Error) throw result;
-    assert.notEqual(result, undefined);
-    return result instanceof Response ? result : Response.json(result);
-  };
-  return calls;
-}
-function task(network: Network, checkpoint?: Checkpoint): Delivery {
-  const accountId = randomUUID(),
-    id = randomUUID();
-  const value: Delivery = {
-    id: randomUUID(),
-    accountId,
-    postId: randomUUID(),
-    workspaceId: randomUUID(),
-    brandId: randomUUID(),
-    network,
-    remoteId: "account",
-    grantId: randomUUID(),
-    operation: checkpoint ? "poll" : "send",
-    revision: 1,
-    attempt: 1,
-    polls: 0,
-    simulated: false,
-    behavior: "success",
-    lease: randomUUID(),
-    runAt: new Date(),
-    scheduledAt: new Date(),
-    checkpoint,
-    creatorMode: "inbox",
-    content: {
-      title: "Title",
-      text: "Caption",
-      mediaIds: [id],
-      targets: [{ accountId, privacy: "public" }],
-    },
-    media: [{ id, mime: "video/mp4", key: "test", size: 50000000, durationMs: 6000 }],
-    async check() {},
-    async save(next) {
-      value.checkpoint = next;
-    },
-  };
-  return value;
-}
+import { mock, secret, task, token } from "./provider-mocks";
+import type { Network } from "../packages/contracts/index";
 test("Instagram only publishes a finished container and never replays an unacknowledged publish", async () => {
   const delivery = task("instagram");
   const calls = mock([

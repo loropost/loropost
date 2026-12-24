@@ -271,12 +271,13 @@ export function State({ value }: { value: string }) {
     </span>
   );
 }
-export const networks: Network[] = ["instagram", "facebook", "youtube", "tiktok"];
+export const networks: Network[] = ["instagram", "facebook", "youtube", "tiktok", "linkedin"];
 export const networkLabels = {
   instagram: "Instagram",
   facebook: "Facebook",
   youtube: "YouTube",
   tiktok: "TikTok",
+  linkedin: "LinkedIn",
 };
 export function NetworkIcon({ network, size = 24 }: { network: Network; size?: number }) {
   return (
@@ -310,6 +311,8 @@ export function NetworkIcon({ network, size = 24 }: { network: Network; size?: n
             fillRule="evenodd"
             d="M5 4.5a54 54 0 0 1 14 0c2 .2 3.2 1.4 3.5 3.5.4 3 .4 5 0 8-.3 2-1.5 3.3-3.5 3.5a54 54 0 0 1-14 0C3 19.3 1.8 18 1.5 16a31 31 0 0 1 0-8C1.8 6 3 4.7 5 4.5ZM10 8v8l6.5-4Z"
           />
+        ) : network === "linkedin" ? (
+          <path d="M3.2 8.6h4v12.6h-4ZM5.2 2.6a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6ZM9.8 8.6h3.8v1.8c.6-1.1 2-2.1 4-2.1 4 0 4.7 2.6 4.7 6v6.9h-4v-6.1c0-1.5 0-3.3-2-3.3s-2.4 1.6-2.4 3.2v6.2H9.8Z" />
         ) : (
           <path d="M14 2h3.3c.4 2.7 1.9 4.4 4.7 4.9v3.6c-1.7 0-3.5-.7-5-1.8v7c0 8.9-13.6 9.1-13.6.1 0-4.1 3.3-7.3 7.6-6.7v3.8c-5.2-.8-5.2 6.5-.8 6.1 1.7-.1 2.8-1.5 2.8-3.2V2Z" />
         )}

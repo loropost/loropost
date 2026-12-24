@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { AppError } from "../core/security";
 import type { Checkpoint, Receipt } from "./contract";
-import type { Delivery } from "./delivery";
+import type { Delivery, DeliveryMedia } from "./delivery";
 import { identifier, query, graph, bearer, request, form, graphVersion, ProviderError } from "./http";
-import { files, publishedUrl } from "./assets";
+import { files, publishedUrl, readAll } from "./assets";
 const created = z.object({ id: identifier });
 const done = z.object({ success: z.literal(true) });
 const code = z.object({ status_code: z.string() });
@@ -53,7 +53,8 @@ export async function instagram(task: Delivery, token: string, recover = false):
       if (multiple) params.is_carousel_item = "true";
       else {
         params.caption = data.text;
-        if (cover) params.cover_url = await publishedUrl(cover.key);
+        if (video && cover) params.cover_url = await publishedUrl(cover.key);
+        else if (video && data.coverTimeMs) params.thumb_offset = String(data.coverTimeMs);
         if (data.synthetic) params.is_ai_generated = "true";
       }
       await task.check();
@@ -140,10 +141,30 @@ const statusSchema = z.object({
   }),
   permalink_url: z.string().optional(),
 });
+// The reel is already public. A rejected image must not turn it into a failed delivery.
+async function setReelCover(videoId: string, cover: DeliveryMedia, token: string) {
+  try {
+    const body = new FormData();
+    body.set("is_preferred", "true");
+    body.set(
+      "source",
+      new Blob([await readAll(cover.key, cover.size)], { type: cover.mime }),
+      cover.mime === "image/png" ? "cover.png" : "cover.jpg",
+    );
+    await request(z.unknown(), graph("facebook", videoId + "/thumbnails"), {
+      method: "POST",
+      headers: bearer(token),
+      body,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 export async function facebook(task: Delivery, token: string, recover = false): Promise<Receipt> {
   const account = identifier.parse(task.remoteId),
     current = task.checkpoint;
-  const { data, media } = files(task);
+  const { data, media, cover } = files(task);
   if (current?.step === "accepted") return readFacebookPost(current, token);
   if (current?.step === "reel_publishing" || current?.step === "reel_processing") {
     const id = identifier.parse(current.id);
@@ -155,8 +176,16 @@ export async function facebook(task: Delivery, token: string, recover = false): 
     const phase = details.status.publishing_phase;
     if (phase?.status === "error" || details.status.video_status === "error")
       return { state: "failed", reason: "provider_rejected" };
-    if (phase?.status === "complete" && phase.publish_status === "published")
-      return { state: "published", remoteId: id, url: "https://www.facebook.com/reel/" + id };
+    if (phase?.status === "complete" && phase.publish_status === "published") {
+      if (cover && recover) return waiting(current, 2);
+      const covered = !cover || (await setReelCover(id, cover, token));
+      return {
+        state: "published",
+        remoteId: id,
+        url: "https://www.facebook.com/reel/" + id,
+        ...(covered ? {} : { warning: "thumbnail_failed" }),
+      };
+    }
     return waiting(current, 30);
   }
   if (recover || current) return missing;
@@ -204,6 +233,7 @@ export async function facebook(task: Delivery, token: string, recover = false): 
         video_state: "PUBLISHED",
         title: data.title,
         description: data.text,
+        ...(data.synthetic ? { is_ai_generated: "true" } : {}),
       },
       token,
     ),
@@ -212,7 +242,7 @@ export async function facebook(task: Delivery, token: string, recover = false): 
   await task.save(checkpoint);
   return waiting(checkpoint, 15);
 }
-export function providerFailure(error: unknown, task: Delivery): Receipt {
+export function providerFailure(error: unknown, task: Delivery, recover = false): Receipt {
   if (error instanceof AppError && error.code === "too_late")
     return { state: "action_required", reason: "too_late" };
   if (error instanceof ProviderError) {
@@ -225,6 +255,14 @@ export function providerFailure(error: unknown, task: Delivery): Receipt {
       return missing;
     if (code === "rate_limited" && task.checkpoint) return waiting(task.checkpoint, error.delay);
     if (code === "rate_limited") return { state: "retry", reason: code, waitSeconds: error.delay };
+    // Every adapter saves a checkpoint before a request that could publish. Without one,
+    // a lost reply can only leave an unused upload behind, so a fresh send is safe.
+    if (code === "network_error" && !task.checkpoint && !recover && task.operation === "send")
+      return {
+        state: "retry",
+        reason: code,
+        waitSeconds: 30 * 2 ** Math.min(4, Math.max(0, task.attempt - 1)),
+      };
     if (code === "permission_denied") return { state: "action_required", reason: code };
     if (code === "provider_rejected" && !task.checkpoint) return { state: "failed", reason: code };
     if (task.checkpoint && code === "network_error")

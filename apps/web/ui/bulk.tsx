@@ -7,6 +7,7 @@ import { type Timing, TimePicker, initialTime, instant, storedTiming } from "./c
 import type { ListResponse } from "./home";
 import { CsvImport } from "./import";
 import { UploadNotice } from "./policy";
+import { Agreement } from "./creator";
 import { BatchContent } from "./batch-content";
 type Result = {
   valid: boolean;
@@ -14,6 +15,7 @@ type Result = {
     postId?: string;
     index: number;
     code?: string;
+    creatorMode?: "inbox" | "direct";
     valid: boolean;
     conflict?: boolean;
     fields?: { code: string }[];
@@ -60,6 +62,8 @@ function BatchForm({ close }: { close: () => void }) {
   const [issue, setIssue] = useState("");
   const [spacing, setSpacing] = useState(60);
   const [acceptOverlap, setAcceptOverlap] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const inbox = preview?.rows.some((row) => row.creatorMode) ?? false;
   const conflicts = preview?.result.rows.some((row) => row.conflict) ?? false;
   const entries = Object.entries(selection);
   function choose(id: string, value?: Selection[string]) {
@@ -91,7 +95,7 @@ function BatchForm({ close }: { close: () => void }) {
       try {
         setIssue("");
         if (preview?.result.valid) {
-          if (conflicts && !acceptOverlap) return;
+          if ((conflicts && !acceptOverlap) || (inbox && !consent)) return;
           await api("bulk_schedule", {
             brandId: brand.id,
             rows: preview.rows,
@@ -106,14 +110,21 @@ function BatchForm({ close }: { close: () => void }) {
           close();
           return;
         }
-        const rows = entries.map(([postId, { timing, revision }]) => ({
+        const rows: Input<"bulk_schedule">["rows"] = entries.map(([postId, { timing, revision }]) => ({
           postId,
           revision,
           at: instant(timing),
           timezone: timing.zone,
         }));
-        const result = await api<Result>("preview_bulk", { brandId: brand.id, rows });
+        let result = await api<Result>("preview_bulk", { brandId: brand.id, rows });
+        // Direct TikTok posts need individual choices. Inbox uploads share one confirmation below.
+        const pending = result.rows.filter((row) => row.creatorMode === "inbox");
+        if (pending.length) {
+          for (const row of pending) rows[row.index].creatorMode = "inbox";
+          result = await api<Result>("preview_bulk", { brandId: brand.id, rows });
+        }
         setAcceptOverlap(false);
+        setConsent(false);
         setPreview({ rows, result, key: requestId() });
       } catch (error) {
         if ((error as Error).message === "slot_conflict") setPreview(undefined);
@@ -330,6 +341,22 @@ function BatchForm({ close }: { close: () => void }) {
             {t("allowOverlap")}
           </label>
         )}
+        {preview?.result.valid && inbox && (
+          <div className="choice-stack">
+            <Agreement
+              branded={entries.some(([, item]) => item.content.targets.some((row) => !!row.branded))}
+            />
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={consent}
+                onChange={(event) => setConsent(event.target.checked)}
+              />
+              {t("inboxConsentBatch")}
+            </label>
+          </div>
+        )}
         {preview && <UploadNotice contents={entries.map(([, item]) => item.content)} />}
         <div className="actions batch-actions">
           <button
@@ -352,7 +379,8 @@ function BatchForm({ close }: { close: () => void }) {
               busy ||
               !entries.length ||
               preview?.result.valid === false ||
-              (conflicts && !acceptOverlap)
+              (conflicts && !acceptOverlap) ||
+              (preview?.result.valid && inbox && !consent)
             }
             onClick={submit}
           >

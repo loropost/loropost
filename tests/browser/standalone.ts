@@ -5,7 +5,9 @@ import { once } from "node:events";
 import pg from "pg";
 import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { mkdirSync } from "node:fs";
-export const root = "http://127.0.0.1:3411";
+// A separate port per run lets independent spec files share the machine.
+const port = process.env.TEST_PORT || "3411";
+export const root = "http://127.0.0.1:" + port;
 import { secret, testDatabase } from "../database";
 export { secret };
 export async function standalone(
@@ -82,7 +84,7 @@ export async function standalone(
     NODE_ENV: "production" as const,
     NEXT_TELEMETRY_DISABLED: "1",
     DEPLOYMENT_MODE: options.mode ?? "self-hosted",
-    PUBLIC_SITE_URL: withSite ? "http://localhost:3411" : "",
+    PUBLIC_SITE_URL: withSite ? "http://localhost:" + port : "",
     APP_URL: root,
     DATABASE_URL: database.href,
     TOKEN_KEYS: "1:" + secret(),
@@ -101,7 +103,7 @@ export async function standalone(
       return spawn(
         process.execPath,
         service === "web"
-          ? ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", "127.0.0.1", "-p", "3411"]
+          ? ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", "127.0.0.1", "-p", port]
           : ["--import", "tsx", "apps/worker/main.ts"],
         { env, stdio },
       );
@@ -144,7 +146,7 @@ export async function standalone(
         "loropost_default",
         "--name",
         test.name + "_" + service,
-        ...(service === "web" ? ["-p", "127.0.0.1:3411:3410"] : []),
+        ...(service === "web" ? ["-p", `127.0.0.1:${port}:3410`] : []),
         ...Object.keys(variables).flatMap((name) => ["--env", name]),
         "loropost-" + service + (process.env.TEST_RAILWAY_IMAGES === "1" ? ":railway-check" : ":local"),
       ],

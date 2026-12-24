@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { sharedMetaApp, validConfigId, facebookConfigId } from "./meta-config";
 import { network } from "../contracts/index";
-import { AppError, keys, liveNetworks, origin } from "./security";
+import { AppError, engagementNetworks, keys, liveNetworks, origin } from "./security";
 import { deploymentMode } from "./deployment";
 import { siteOrigins, publicYouTubeOperator } from "./public-site";
 import { publicLink } from "./policies";
@@ -81,6 +81,7 @@ export function configurationIssues(service: Service = "all") {
     "TIKTOK_AUDITED",
     "YOUTUBE_NATIVE_SCHEDULE",
     "FACEBOOK_USE_INSTAGRAM_APP",
+    "LINKEDIN_PAGES",
     "DISABLE_DELIVERIES",
   ];
   for (const name of flags) {
@@ -110,6 +111,10 @@ export function configurationIssues(service: Service = "all") {
   );
   optional("TIKTOK_MODE", (value) => ["direct", "inbox"].includes(value));
   optional("META_GRAPH_VERSION", (value) => /^v[0-9]{2}\.0$/.test(value));
+  optional("LINKEDIN_VERSION", (value) => /^20\d{2}(0[1-9]|1[0-2])$/.test(value));
+  check("ENGAGEMENT_PROVIDERS", () =>
+    engagementNetworks().every((value) => ["instagram", "facebook", "youtube"].includes(value)),
+  );
   optional("INSTAGRAM_CONFIG_ID", validConfigId);
   optional("FACEBOOK_CONFIG_ID", () => !!facebookConfigId());
   const shared = process.env.FACEBOOK_USE_INSTAGRAM_APP === "true";

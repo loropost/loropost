@@ -112,6 +112,8 @@ function TikTokSetup({
     </Modal>
   );
 }
+export const expiring = (account: Account) =>
+  !!account.renewBy && Date.parse(account.renewBy) < Date.now() + 7 * 86400000;
 export function Connections() {
   const { brand, accounts, t, notify, liveNetworks, refresh, language, providerGuides, brands } =
     useStudio();
@@ -136,6 +138,8 @@ export function Connections() {
       accountId: string;
       publishPermission: string;
       analyticsPermission: string;
+      commentPermission: string;
+      coverPermission: string;
       nativeSchedule: boolean;
       mode: string;
       requiresHuman: boolean;
@@ -153,6 +157,12 @@ export function Connections() {
         </small>
         <small>
           {t("canMeasure")} · {t("permission_" + item.analyticsPermission)}
+        </small>
+        <small>
+          {t("canComment")} · {t("permission_" + item.commentPermission)}
+        </small>
+        <small>
+          {t("canCover")} · {t("permission_" + item.coverPermission)}
         </small>
         {item.nativeSchedule && <small>{t("nativeAllowed")}</small>}
         {item.requiresHuman && (
@@ -389,6 +399,11 @@ export function Connections() {
                     <div className="account-identity">
                       <b dir="auto">{item.name}</b>
                       {item.handle && <small dir="auto">{item.handle}</small>}
+                      {item.renewBy && (
+                        <small className={expiring(item) ? "warning" : undefined}>
+                          {t("renewBefore")} · {dateLabel(item.renewBy, language, brand.timezone)}
+                        </small>
+                      )}
                       {accountAccess(item)}
                     </div>
                     <div className="account-activity">
@@ -408,6 +423,11 @@ export function Connections() {
                     <div className="row account-actions">
                       {["active", "paused"].includes(item.state) ? (
                         <>
+                          {expiring(item) && !brand.simulated && (
+                            <button className="secondary" onClick={() => reconnect(item.network)}>
+                              {t("reconnect")}
+                            </button>
+                          )}
                           <button
                             className="icon-btn framed"
                             aria-label={t("sync")}

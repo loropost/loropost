@@ -9,7 +9,7 @@ export function BatchContent({ content }: { content: Content }) {
     <div className="batch-content">
       {content.targets.map((target) => {
         const account = allAccounts.find(({ id }) => id === target.accountId);
-        const item = effectiveContent(content, target);
+        const item = effectiveContent(content, target, account?.network);
         return (
           <details key={target.accountId}>
             <summary>

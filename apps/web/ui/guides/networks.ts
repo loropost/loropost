@@ -352,8 +352,8 @@ export function guideContent(
           "Usa el ID y el secreto del cliente web de Google Auth Platform → Clientes. Guarda el secreto de forma segura cuando Google lo muestre.",
         ),
         authorize: text(
-          "Review any updated policies in Connections, then choose the Google account and channel. Check the photo and @handle when you return. Repeat Add account for each channel. Uploads from unverified projects may be private.",
-          "Si han cambiado las políticas, revísalas en Conexiones. Elige la cuenta de Google y el canal. Al volver, comprueba la foto y el @usuario. Repite Añadir cuenta por cada canal. Las subidas de proyectos sin verificar pueden quedar en privado.",
+          "Review any updated policies in Connections, then choose the Google account and channel. Check the photo and @handle when you return. Repeat Add account for each channel.",
+          "Si han cambiado las políticas, revísalas en Conexiones. Elige la cuenta de Google y el canal. Al volver, comprueba la foto y el @usuario. Repite Añadir cuenta por cada canal.",
         ),
         trouble: text(
           "For Google error 403, check the sign-in email under Audience → Test users. For redirect_uri_mismatch, check the exact redirect URI in the web client. YouTube access in external Testing expires after seven days. Reconnect the same channel when needed.",
@@ -449,6 +449,76 @@ export function guideContent(
         trouble: text(
           "non_sandbox_target means the signed-in profile is outside this Sandbox. Check the active TikTok account, your Sandbox and its Target users list. Changes can take up to an hour. To connect accounts outside this list, use an approved production app and its credentials.",
           "non_sandbox_target indica que TikTok no reconoce el perfil en este Sandbox. Revisa la sesión de TikTok, el Sandbox y la lista Target users. Un alta puede tardar una hora en aparecer. Para conectar cuentas fuera de la lista, usa una aplicación aprobada en producción y sus credenciales.",
+        ),
+      };
+    case "linkedin":
+      return {
+        label: text("Profile or company Page", "Perfil o página de empresa"),
+        intro: text(
+          "Publish to your personal profile, or to the company Pages you administer.",
+          "Publica en tu perfil personal o en las páginas de empresa que administras.",
+        ),
+        account: text("A LinkedIn profile", "Un perfil de LinkedIn"),
+        accountHint: text(
+          "For company Pages, sign in with a member who is a super admin of the Page.",
+          "Para páginas de empresa, entra con una persona que sea superadministradora de la página.",
+        ),
+        access: text(
+          "An app in the LinkedIn developer portal, linked to a company Page that verifies it.",
+          "Una aplicación en el portal de desarrollo de LinkedIn, vinculada a una página de empresa que la verifique.",
+        ),
+        console: { label: "LinkedIn Developers", href: "https://www.linkedin.com/developers/apps" },
+        docs: "https://learn.microsoft.com/linkedin/consumer/integrations/self-serve/share-on-linkedin",
+        tasks: [
+          {
+            title: text("Create the app", "Crea la aplicación"),
+            body: text(
+              "Click Create app, choose a name and link your company Page. A super admin of that Page must open the verification link shown under Settings.",
+              "Pulsa Create app, elige un nombre y vincula tu página de empresa. Una persona superadministradora de la página debe abrir el enlace de verificación que aparece en Settings.",
+            ),
+          },
+          {
+            title: text("For your personal profile", "Para tu perfil personal"),
+            body: text(
+              "Under Products, add Share on LinkedIn and Sign In with LinkedIn using OpenID Connect. LinkedIn grants both immediately. Leave LINKEDIN_PAGES unset.",
+              "En Products, añade Share on LinkedIn y Sign In with LinkedIn using OpenID Connect. LinkedIn concede ambos al momento. Deja LINKEDIN_PAGES sin definir.",
+            ),
+          },
+          {
+            title: text("For company Pages", "Para páginas de empresa"),
+            body: text(
+              "Request the Community Management API in a separate app with no other products. LinkedIn reviews each request and only accepts registered organizations. Once approved, set LINKEDIN_PAGES=true on Web and Worker. This also covers your personal profile.",
+              "Solicita Community Management API en una aplicación aparte y sin otros productos. LinkedIn revisa cada solicitud y solo acepta entidades registradas. Cuando la aprueben, define LINKEDIN_PAGES=true en Web y Worker. También sirve para tu perfil personal.",
+            ),
+            links: [
+              {
+                label: text("Access requirements", "Requisitos de acceso"),
+                href: "https://learn.microsoft.com/linkedin/marketing/community-management-app-review",
+              },
+            ],
+          },
+        ],
+        oauth: text(
+          "Paste this address under Auth → OAuth 2.0 settings → Authorized redirect URLs and save.",
+          "Pega esta dirección en Auth → OAuth 2.0 settings → Authorized redirect URLs y guarda.",
+        ),
+        scopeHelp: text(
+          "LinkedIn adds these scopes with each product. Check that they appear under Auth.",
+          "LinkedIn añade estos permisos con cada producto. Comprueba que aparecen en Auth.",
+        ),
+        idName: "Client ID",
+        secretName: "Primary Client Secret",
+        findKeys: text(
+          "Copy the Client ID and Primary Client Secret from the Auth tab of your app.",
+          "Copia Client ID y Primary Client Secret de la pestaña Auth de tu aplicación.",
+        ),
+        authorize: text(
+          "Sign in to LinkedIn and choose the profile or Page when you return. Check the name before confirming. Connecting does not publish anything.",
+          "Entra en LinkedIn y elige el perfil o la página al volver. Comprueba el nombre antes de confirmar. Al conectar no se publica nada.",
+        ),
+        trouble: text(
+          "LinkedIn access lasts 60 days for most apps. Connections shows the renewal date, so reconnect the same account before then. If a Page is missing, check your role on it and LINKEDIN_PAGES. If sign-in fails, compare the exact redirect URL.",
+          "El acceso a LinkedIn dura 60 días en la mayoría de aplicaciones. Conexiones muestra la fecha límite: vuelve a conectar la misma cuenta antes. Si falta una página, revisa tu rol en ella y LINKEDIN_PAGES. Si falla el inicio, compara la dirección de retorno exacta.",
         ),
       };
   }

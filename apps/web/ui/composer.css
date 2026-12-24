@@ -240,6 +240,9 @@ dialog.post-composer[open] {
 .youtube-fields .field:last-child {
   grid-column: 1/-1;
 }
+.youtube-options[open] summary {
+  margin-bottom: 14px;
+}
 .variant-files .composer-line {
   flex-wrap: wrap;
 }

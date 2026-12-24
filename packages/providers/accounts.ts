@@ -9,7 +9,9 @@ import { network, type Network } from "../contracts/index";
 import { facebookConfigId } from "../core/meta-config";
 import { acceptedCurrentPolicy, operatorPolicy, recordAcceptance } from "../core/policies";
 import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
-import { InstagramLoginError, redeemUnifiedInstagram, unifiedPermissions } from "./instagram-login";
+import { InstagramLoginError, instagramScopes, redeemUnifiedInstagram } from "./instagram-login";
+import { linkedinScopes, redeemLinkedIn } from "./linkedin-login";
+import { renewalDeadline } from "./tokens";
 import { pool, transaction, first, type Db } from "../db/index";
 import {
   type Actor,
@@ -24,6 +26,7 @@ import {
   lockGrant,
   requireScope,
   liveNetworks,
+  engagementNetworks,
 } from "../core/security";
 import {
   client,
@@ -71,22 +74,30 @@ export class FacebookLoginError extends Error {
 }
 export const directMode = () => process.env.TIKTOK_MODE === "direct";
 export function providerScopes(network: Network) {
+  const engagement = engagementNetworks().includes(network);
   switch (network) {
     case "instagram":
-      if (instagramConfigId()) return [...unifiedPermissions];
+      if (instagramConfigId()) return instagramScopes();
       return [
         "instagram_business_basic",
         "instagram_business_content_publish",
         "instagram_business_manage_insights",
+        ...(engagement ? ["instagram_business_manage_comments"] : []),
       ];
     case "facebook":
-      return ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "read_insights"];
+      return [
+        "pages_show_list",
+        "pages_manage_posts",
+        "pages_read_engagement",
+        "read_insights",
+        ...(engagement ? ["pages_manage_engagement", "pages_read_user_content"] : []),
+      ];
     case "youtube":
       return [
         "youtube.upload",
         "youtube.readonly",
         "yt-analytics.readonly",
-        ...(process.env.YOUTUBE_NATIVE_SCHEDULE === "true" ? ["youtube.force-ssl"] : []),
+        ...(engagement || process.env.YOUTUBE_NATIVE_SCHEDULE === "true" ? ["youtube.force-ssl"] : []),
       ].map((scope) => "https://www.googleapis.com/auth/" + scope);
     case "tiktok":
       return [
@@ -95,6 +106,8 @@ export function providerScopes(network: Network) {
         "video.list",
         directMode() ? "video.publish" : "video.upload",
       ];
+    case "linkedin":
+      return linkedinScopes();
   }
 }
 export const redirectUri = (provider: Network) => origin() + "/api/connect/callback/" + provider;
@@ -186,6 +199,7 @@ export async function startConnection(actor: Actor, input: unknown) {
     facebook: "https://www.facebook.com/" + graphVersion() + "/dialog/oauth",
     youtube: "https://accounts.google.com/o/oauth2/v2/auth",
     tiktok: "https://www.tiktok.com/v2/auth/authorize/",
+    linkedin: "https://www.linkedin.com/oauth/v2/authorization",
   };
   const url = query(providers[provider], {
     [provider === "tiktok" ? "client_key" : "client_id"]: id,
@@ -201,7 +215,11 @@ export async function startConnection(actor: Actor, input: unknown) {
         }
       : facebookConfig
         ? { config_id: facebookConfig, override_default_response_type: "true" }
-        : { scope: providerScopes(provider).join(provider === "youtube" ? " " : ",") }),
+        : {
+            scope: providerScopes(provider).join(
+              ["youtube", "linkedin"].includes(provider) ? " " : ",",
+            ),
+          }),
   });
   if (provider === "youtube") {
     url.searchParams.set("access_type", "offline");
@@ -460,6 +478,7 @@ export async function redeem(
       handle: snippet.customUrl?.startsWith("@") ? profileHandle(snippet.customUrl) : undefined,
     }));
   }
+  if (provider === "linkedin") return redeemLinkedIn({ ...fields, client_id: id }, scopes);
   return redeemTikTok({ ...fields, client_key: id }, scopes);
 }
 
@@ -548,8 +567,8 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     const grantId = existing?.id || randomUUID();
     const auth = chosen.auth;
     await db.query(
-      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials,scopes=excluded.scopes,expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
+      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified,renew_by)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials,renew_by=excluded.renew_by,scopes=excluded.scopes,expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
       [
         grantId,
         actor.workspaceId,
@@ -560,6 +579,7 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
         auth.scopes,
         auth.expires ? new Date(auth.expires) : null,
         !!auth.scopesVerified,
+        renewalDeadline(provider, auth),
       ],
     );
     await db.query("UPDATE oauth_grants SET subject_fingerprint=$2 WHERE id=$1", [

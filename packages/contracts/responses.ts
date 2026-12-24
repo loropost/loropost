@@ -23,6 +23,7 @@ const accounts = z.strictObject({
       id,
       ...sync,
       behavior: text.nullable(),
+      renewBy: date.nullable(),
       handle: text.nullish(),
       avatarVersion: date.nullish(),
     }),
@@ -32,6 +33,8 @@ const accessState = z.enum(["granted", "missing", "unverified", "simulated", "un
 const capability = z.strictObject({
   publishPermission: accessState,
   analyticsPermission: accessState,
+  commentPermission: accessState,
+  coverPermission: accessState,
   nativeSchedule: flag,
   accountId: id,
   network,
@@ -127,11 +130,14 @@ const scheduled = z.strictObject({
   status: z.literal("scheduled"),
   scheduledAt: date,
   timezone: text,
+  warnings: z.array(z.strictObject({ accountId: id, code: text })).optional(),
 });
 const preview = z.strictObject({
   ...revision,
   valid: flag,
   issues: z.array(z.strictObject({ accountId: id, code: text })),
+  // Findings that do not block scheduling, such as an access that is about to expire.
+  warnings: z.array(z.strictObject({ accountId: id, code: text })),
   variants: z.array(
     content.shape.targets.element.extend({
       account: text,
@@ -148,11 +154,18 @@ const batch = z.strictObject({
   valid: flag,
   rows: z.array(
     z.union([
-      z.strictObject({ index: integer, valid: z.literal(true), conflict: flag, postId: id }),
+      z.strictObject({
+        index: integer,
+        valid: z.literal(true),
+        conflict: flag,
+        postId: id,
+      }),
       z.strictObject({
         index: integer,
         valid: z.literal(false),
         code: text,
+        // Present with consent_required. Send it back to accept that delivery mode.
+        creatorMode: z.enum(["direct", "inbox"]).optional(),
         fields: z.unknown().optional(),
       }),
     ]),

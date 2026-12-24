@@ -124,8 +124,8 @@ export async function importDrafts(
             : { accountId },
         ),
       });
-      const { issues, creatorMode } = await validate(context, parsed);
-      const warnings = new Set(issues.map((issue) => issue.code));
+      const { issues, creatorMode, warnings: advice } = await validate(context, parsed);
+      const warnings = new Set([...issues, ...advice].map((item) => item.code));
       if (creatorMode) warnings.add("consent_required");
       rows.push({ index, valid: true, content: parsed, timing, warnings: [...warnings] });
     } catch (error) {

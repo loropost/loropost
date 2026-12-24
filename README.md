@@ -6,7 +6,7 @@
 
 Plan one post for several accounts, review each version, and see exactly which delivery needs attention. Manage multiple brands through the same publishing rules in the English and Spanish dashboard, the HTTP API and MCP tools.
 
-**Development preview** · The local workflow is functional with simulated Instagram, Facebook, YouTube and TikTok accounts. Live publication is disabled by default. This is not a production release.
+**Development preview** · The local workflow is functional with simulated Instagram, Facebook, YouTube, TikTok and LinkedIn accounts. Live publication is disabled by default. This is not a production release.
 
 ![LoroPost dashboard with fictional scheduled posts and delivery counts](docs/images/overview.png)
 
@@ -31,7 +31,7 @@ Use **Calendar → Schedule in bulk** to [import drafts from CSV](docs/import.md
 
 ## Connect your first account
 
-On a self-hosted installation, sign in as the owner and open **Connections → Start guide** under Instagram, Facebook, YouTube or TikTok. Follow the links to the developer console, copy the exact redirect URI and permissions, then set the credentials on your server. Return to **Check setup** and authorize the account for a live brand. The [five-step guides](docs/providers.md#guided-setup) remember where you left off for each network. You can explore them from a simulated brand without sending anything.
+On a self-hosted installation, sign in as the owner and open **Connections → Start guide** under Instagram, Facebook, YouTube, TikTok or LinkedIn. Follow the links to the developer console, copy the exact redirect URI and permissions, then set the credentials on your server. Return to **Check setup** and authorize the account for a live brand. The [five-step guides](docs/providers.md#guided-setup) remember where you left off for each network. You can explore them from a simulated brand without sending anything.
 
 The dashboard starts in light mode. Use the moon or sun next to the language selector to switch themes. The sign-in page and workspace share this browser preference.
 

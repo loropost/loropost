@@ -19,10 +19,11 @@ import {
   type Actor,
 } from "./security";
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
-import { findPost } from "./queries";
+import { deliveryWarnings, findPost } from "./queries";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
-type Destination = PermissionSource & { id: string; name: string };
+type Destination = PermissionSource & { id: string; name: string; renewBy: Date | null };
+type Finding = { accountId: string; code: string };
 type Media = {
   id: string;
   mime: string;
@@ -38,6 +39,7 @@ export function capabilities(network: Network, simulated: boolean) {
     facebook: ["text", "photo", "reel"],
     youtube: ["video"],
     tiktok: ["video"],
+    linkedin: ["text", "photo", "carousel", "video"],
   };
   return {
     network,
@@ -58,7 +60,7 @@ async function loadResources({ db, actor, brand }: Context, content: Content) {
   ensure(new Set(ids).size === ids.length, "duplicate_destination", 422);
   const accounts = (
     await db.query<Destination>(
-      `SELECT a.id,a.network,a.name,a.state,g.scopes,g.scopes_verified AS verified FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
+      `SELECT a.id,a.network,a.name,a.state,g.scopes,g.scopes_verified AS verified,g.renew_by AS "renewBy" FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
       [actor.workspaceId, brand.id, ids],
     )
   ).rows;
@@ -79,33 +81,72 @@ async function loadResources({ db, actor, brand }: Context, content: Content) {
   );
   return { accounts, assets: new Map(assets.map((asset) => [asset.id, asset])) };
 }
-export async function validate(context: Context, content: Content) {
+const commentLimits: Partial<Record<Network, number>> = {
+  instagram: 2200,
+  facebook: 8000,
+  youtube: 10000,
+  linkedin: 1250,
+};
+// YouTube counts the commas between tags and the quotes it adds around those with spaces.
+const tagLength = (tags: string[]) =>
+  tags.reduce((sum, tag) => sum + tag.length + (/\s/.test(tag) ? 2 : 0), Math.max(0, tags.length - 1));
+
+export async function validate(context: Context, content: Content, at?: Date) {
   const { accounts, assets } = await loadResources(context, content);
-  const issues: { accountId: string; code: string }[] = [];
+  const issues: Finding[] = [];
+  const warnings: Finding[] = await deliveryWarnings(
+    context.db,
+    accounts.map((account) => account.id),
+  );
   const variants = content.targets.map((target) => {
     const account = accounts.find((a) => a.id === target.accountId)!;
-    const variant = effectiveContent(content, target);
+    const variant = effectiveContent(content, target, account.network);
     const { text, title, mediaIds, privacy, coverId } = variant;
+    const firstComment = variant.firstComment?.trim();
     const media = mediaIds.map((id) => assets.get(id)!);
     const video = media[0]?.mime === "video/mp4";
     const size = Number(media[0]?.size_bytes);
     const flag = (code: string) => issues.push({ accountId: account.id, code });
+    const warn = (code: string) => warnings.push({ accountId: account.id, code });
     const cap = capabilities(account.network, context.brand.simulated);
     if (account.state !== "active") flag("account_unavailable");
     if (!cap.enabled) flag("provider_disabled");
-    const { publishPermission } = accountPermissions(account, context.brand.simulated);
+    const { publishPermission, commentPermission, coverPermission } = accountPermissions(
+      account,
+      context.brand.simulated,
+    );
+    if (account.renewBy) {
+      const soon = Date.now() + 7 * 86400000;
+      if (account.renewBy.getTime() < Math.max(soon, at?.getTime() ?? 0)) warn("access_expiring");
+    }
     if (publishPermission === "missing") flag("publish_permission");
     if (publishPermission === "unavailable" && account.state === "active") flag("reconnect");
     if (new Set(mediaIds).size !== mediaIds.length) flag("duplicate_media");
     if (!media.length && !text.trim()) flag("empty_post");
     if (
       coverId &&
-      (!video ||
-        !assets.get(coverId)?.mime.startsWith("image/") ||
-        !["youtube", "instagram"].includes(account.network))
+      (!video || !assets.get(coverId)?.mime.startsWith("image/") || account.network === "tiktok")
     )
       flag("invalid_cover");
     if (!context.brand.simulated) {
+      const youtubeOnly = [target.tags, target.category, target.language, target.notifySubscribers];
+      const framed =
+        account.network === "instagram" || (account.network === "tiktok" && cap.mode === "direct");
+      if (
+        (account.network !== "youtube" && youtubeOnly.some((value) => value !== undefined)) ||
+        (target.coverTimeMs !== undefined && (!framed || !!coverId))
+      )
+        warn("option_ignored");
+      if (framed && video && (target.coverTimeMs ?? 0) >= media[0].duration_ms) flag("invalid_cover");
+      if (firstComment) {
+        const longest = commentLimits[account.network];
+        if (!longest) flag("comment_unsupported");
+        else if (firstComment.length > longest) flag("comment_too_long");
+        else if (commentPermission === "missing") flag("comment_permission");
+      }
+      // A shared cover should not stop a Page that can still publish without it.
+      if (coverId && coverPermission === "missing" && publishPermission === "granted")
+        (target.coverId ? flag : warn)("cover_permission");
       switch (account.network) {
         case "instagram":
           if (!media.length) flag("media_required");
@@ -140,6 +181,7 @@ export async function validate(context: Context, content: Content) {
               media[0].height < media[0].width)
           )
             flag("invalid_reel");
+          if (coverId && Number(assets.get(coverId)?.size_bytes) > 10 * 1048576) flag("invalid_cover");
           break;
         case "youtube":
           if (!video || media.length !== 1) flag("video_required");
@@ -153,10 +195,13 @@ export async function validate(context: Context, content: Content) {
           )
             flag("video_disclosures_required");
           if (coverId && Number(assets.get(coverId)?.size_bytes) > 2 * 1048576) flag("invalid_cover");
+          if (tagLength(target.tags ?? []) > 500) flag("invalid_tags");
           break;
         case "tiktok":
           if (!video || media.length !== 1 || !size) flag("video_required");
-          if (context.actor.kind !== "session") flag("action_required");
+          // Direct publishing needs the creator's own choices. An inbox upload is still a private
+          // draft that only the creator can finish and publish inside TikTok.
+          if (cap.mode === "direct" && context.actor.kind !== "session") flag("action_required");
           if (
             cap.mode === "direct" &&
             (!privacy ||
@@ -172,6 +217,14 @@ export async function validate(context: Context, content: Content) {
           if (!!target.commercial !== !!(target.ownBrand || target.branded)) flag("invalid_disclosure");
           if (text.length > 2200) flag("caption_too_long");
           break;
+        case "linkedin":
+          if (text.length > 3000) flag("caption_too_long");
+          if (media.length > 1 && media.some((item) => item.mime === "video/mp4"))
+            flag("one_file_only");
+          if (video && (media[0].duration_ms < 3000 || media[0].duration_ms > 1800000))
+            flag("invalid_duration");
+          if (video && size > 500 * 1048576) flag("file_too_large");
+          break;
       }
     }
     return { ...variant, account: account.name, network: account.network };
@@ -184,7 +237,7 @@ export async function validate(context: Context, content: Content) {
       : undefined;
   const nativeEligible =
     accounts.length === 1 && accountPermissions(accounts[0], context.brand.simulated).nativeSchedule;
-  return { issues, variants, creatorMode, valid: !issues.length, nativeEligible };
+  return { issues, warnings, variants, creatorMode, valid: !issues.length, nativeEligible };
 }
 export async function preview(context: Context, input: Input<"preview_post">) {
   const post = await findPost(context.db, context.actor, input.brandId, input.postId);
@@ -314,14 +367,11 @@ async function inspectSchedule(
   ensure(post.revision === row.revision, "stale_revision", 409);
   ensure(post.status === (reschedule ? "scheduled" : "draft"), "invalid_status", 409);
   if (!immediate) checkDate(row);
-  const result = await validate(context, post.content);
+  const result = await validate(context, post.content, immediate ? new Date() : new Date(row.at));
   ensure(result.valid, "validation_failed", 422, result.issues);
-  ensure(
-    result.creatorMode === row.creatorMode && (!row.creatorMode || context.actor.kind === "session"),
-    "consent_required",
-    422,
-  );
-  return { ...post, nativeEligible: result.nativeEligible };
+  const { creatorMode, nativeEligible, warnings } = result;
+  ensure(creatorMode === row.creatorMode, "consent_required", 422, { creatorMode });
+  return { ...post, nativeEligible, warnings };
 }
 async function slotOccupied({ db, actor, brand }: Context, row: ScheduleRow, content: Content) {
   return !!(await first(
@@ -380,6 +430,7 @@ export async function schedule(
     status: "scheduled",
     scheduledAt: at.toISOString(),
     timezone: row.timezone,
+    ...(post.warnings.length ? { warnings: post.warnings } : {}),
   };
 }
 export async function batch(
@@ -411,7 +462,12 @@ export async function batch(
       });
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
-      results.push({ index, valid: false, code: error.code, fields: error.fields });
+      results.push({
+        index,
+        valid: false,
+        code: error.code,
+        ...(error.code === "consent_required" ? (error.fields as object) : { fields: error.fields }),
+      });
     }
   }
   const valid = results.every((row) => row.valid);
@@ -460,7 +516,11 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
     creatorMode &&
     variants.some((v) => v.network === "tiktok" && input.accountIds.includes(v.accountId))
   )
-    ensure(valid.creator_mode === creatorMode && actor.kind === "session", "consent_required", 422);
+    ensure(
+      valid.creator_mode === creatorMode && (creatorMode === "inbox" || actor.kind === "session"),
+      "consent_required",
+      422,
+    );
   ensure(
     !issues.some((issue) => input.accountIds.includes(issue.accountId)),
     "validation_failed",

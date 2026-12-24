@@ -8,7 +8,7 @@ const guides = "/api/connect/guides";
 const instagramInvites = "https://www.instagram.com/accounts/manage_access/";
 const instagramSwitch = "https://www.instagram.com/accounts/convert_to_professional_account/";
 const origin = { Origin: root };
-const networkNames = ["Instagram", "Facebook", "YouTube", "TikTok"];
+const networkNames = ["Instagram", "Facebook", "YouTube", "TikTok", "LinkedIn"];
 async function begin(page: Page, code: string, simulated: boolean, withPolicy = false) {
   if (withPolicy) await page.goto("/?setup");
   const acceptedPolicy = withPolicy
@@ -32,7 +32,7 @@ async function capture(page: Page, label: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: ".local/" + label + ".png", animations: "disabled" });
 }
-test("owner can resume four provider guides, copy the exact callback, and keep demo actions separate", async ({
+test("owner can resume five provider guides, copy the exact callback, and keep demo actions separate", async ({
   page,
 }) => {
   const app = await standalone();
@@ -55,12 +55,12 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
     const denied = await page.request.post(guides, { headers: origin, data: {} });
     expect(denied.status()).toBe(401);
     await begin(page, app.setupCode, true);
-    await expect(page.locator(".guide-tile")).toHaveCount(4);
+    await expect(page.locator(".guide-tile")).toHaveCount(5);
     await capture(page, "guides");
     const check = await page.request.post(guides, { headers: origin, data: {} });
     expect(check.status()).toBe(200);
     expect(check.headers()["cache-control"]).toContain("no-store");
-    expect((await check.json()).items).toHaveLength(4);
+    expect((await check.json()).items).toHaveLength(5);
     expect(
       (
         await page.request.post(guides, { headers: { Origin: "https://other.invalid" }, data: {} })
@@ -117,12 +117,13 @@ test("owner can resume four provider guides, copy the exact callback, and keep d
         await expect(dialog).toContainText("Facebook Login for Business");
       }
       if (name === "TikTok") await expect(dialog).toContainText("Target users → Add account");
+      if (name === "LinkedIn") await expect(dialog).toContainText("Community Management API");
       await dialog.getByRole("button", { name: "See URLs" }).click();
       const callback = root + "/api/connect/callback/" + network;
       await expect(dialog.getByText(callback, { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Copy · OAuth redirect URI" }).click();
       await expect(page.locator("body")).toHaveAttribute("data-clip", callback);
-      if (name !== "YouTube")
+      if (name !== "YouTube" && name !== "LinkedIn")
         await expect(dialog).toContainText(
           root + "/api/webhooks/" + (network === "instagram" ? "facebook" : network),
         );
@@ -400,7 +401,7 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
     ]) {
       await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
     }
-    await expect(page.locator(".connection-grid .connection")).toHaveCount(4);
+    await expect(page.locator(".connection-grid .connection")).toHaveCount(5);
     await expect(page.locator(".guide-shelf")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText("Server setup required");
     await expect(

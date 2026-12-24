@@ -187,6 +187,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                 const variant = effectiveContent(
                   post.content,
                   post.content.targets.find((item) => item.accountId === target.accountId)!,
+                  target.network,
                 );
                 return (
                   <div key={target.id} className="delivery">
@@ -251,7 +252,29 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                         </button>
                       </div>
                     )}
-                    {target.errorCode && <small>{t(target.errorCode)}</small>}
+                    {target.errorCode && (
+                      <small className={target.state === "published" ? "warning" : undefined}>
+                        {t(target.errorCode)}
+                      </small>
+                    )}
+                    {target.network === "tiktok" &&
+                      variant.text &&
+                      ["processing", "action_required", "published"].includes(target.state) && (
+                        <button
+                          className="text-btn"
+                          type="button"
+                          onClick={() =>
+                            perform(async () => {
+                              await navigator.clipboard.writeText(variant.text);
+                              notify(t("captionCopied"));
+                              return false;
+                            })
+                          }
+                        >
+                          <Copy size={14} />
+                          {t("copyCaption")}
+                        </button>
+                      )}
                     {target.nativeAt && target.state !== "published" && (
                       <p className="notice">{t("nativeSchedule")}</p>
                     )}

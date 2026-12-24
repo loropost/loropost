@@ -8,7 +8,7 @@ import { storageEndpoint } from "@loro/core/storage-endpoint";
 import { type Db, transaction } from "@loro/db/index";
 import { directMode, providerScopes, redirectUri } from "@loro/providers/accounts";
 import { instagramConfigId } from "@loro/providers/http";
-import { unifiedPermissions } from "@loro/providers/instagram-login";
+import { instagramScopes } from "@loro/providers/instagram-login";
 
 const bookmark = z.strictObject({ network, step: z.int().min(1).max(5) });
 const request = z.union([z.strictObject({}), bookmark]);
@@ -78,10 +78,10 @@ async function report(db: Db, actor: Actor) {
       step: progress.find((item) => item.network === provider)?.step ?? 0,
       callback: redirectUri(provider),
       webhook:
-        provider === "youtube"
+        provider === "youtube" || provider === "linkedin"
           ? null
           : app + "/api/webhooks/" + (sharedCallbacks ? "facebook" : provider),
-      scopes: unified ? [...unifiedPermissions] : providerScopes(provider),
+      scopes: unified ? instagramScopes() : providerScopes(provider),
       unified,
       configPresent,
       shared,

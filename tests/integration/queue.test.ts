@@ -352,7 +352,15 @@ test("TikTok creator consent only applies to one reviewed route, revision and ti
   };
   const preview = await execute(actor, "preview_post", post);
   assert.equal(preview.creatorMode, "inbox");
-  assert.equal((await execute(actor, "preview_bulk", { brandId, rows: [row] })).valid, false);
+  const unconfirmed = await execute(actor, "preview_bulk", { brandId, rows: [row] });
+  assert.deepEqual(unconfirmed, {
+    valid: false,
+    rows: [{ index: 0, valid: false, code: "consent_required", creatorMode: "inbox" }],
+  });
+  assert.equal(
+    (await execute(actor, "preview_bulk", { brandId, rows: [{ ...row, creatorMode: "inbox" }] })).valid,
+    true,
+  );
   await assert.rejects(
     execute(actor, "publish_now", { ...post, requestId: randomUUID() }),
     /consent_required/,
@@ -371,14 +379,22 @@ test("TikTok creator consent only applies to one reviewed route, revision and ti
     brandId,
     label: "Publisher",
     audience: "api",
-    scopes: ["publish"],
+    scopes: ["publish", "read"],
     seconds: 600,
   });
   const publisher = await authenticate(key.token, "api");
+  // Direct publication always needs a person. A machine may only fill the creator's inbox.
+  process.env.TIKTOK_MODE = "direct";
   await assert.rejects(
-    execute(publisher, "publish_now", { ...post, creatorMode: "inbox", requestId: randomUUID() }),
+    execute(publisher, "publish_now", { ...post, creatorMode: "direct", requestId: randomUUID() }),
     /validation_failed/,
   );
+  process.env.TIKTOK_MODE = "inbox";
+  await assert.rejects(
+    execute(publisher, "publish_now", { ...post, requestId: randomUUID() }),
+    /consent_required/,
+  );
+  assert.equal((await execute(publisher, "preview_post", post)).valid, true);
   await execute(actor, "schedule_post", {
     brandId,
     ...row,

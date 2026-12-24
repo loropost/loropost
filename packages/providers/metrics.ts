@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { Temporal } from "@js-temporal/polyfill";
 import type { Collection, Observation, SyncAccount } from "../core/analytics";
+import { linkedinHeaders, linkedinOwner, linkedinUrl, postUrn } from "./linkedin";
+import { organization } from "./linkedin-login";
 import { accessToken } from "./tokens";
 import {
   channelPhoto,
@@ -396,7 +398,79 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
   });
   return output;
 }
-export async function collectNetwork(account: SyncAccount, token: string, posts: string[]) {
+// LinkedIn only reports measurements for Pages the member administers.
+async function linkedinStats(account: SyncAccount, token: string, posts: string[]) {
+  const { add, optional, output } = collector(token);
+  const id = /^organization-(\d{1,20})$/.exec(account.remoteId)?.[1];
+  if (!id) return output;
+  const options = { headers: { ...bearer(token), ...linkedinHeaders() } };
+  const urn = encodeURIComponent(linkedinOwner(account.remoteId));
+  const page = await organization(id, token);
+  output.profileName = page.name;
+  output.profileHandle = page.handle;
+  await optional(async () => {
+    const size = await request(
+      z.object({ firstDegreeSize: count }),
+      linkedinUrl(`networkSizes/${urn}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`),
+      options,
+    );
+    add({}, { followers: size.firstDegreeSize });
+  });
+  const statistics = z.object({
+    elements: z.array(
+      z.object({
+        share: z.string().optional(),
+        ugcPost: z.string().optional(),
+        totalShareStatistics: z.object({
+          impressionCount: count,
+          likeCount: count,
+          commentCount: count,
+          shareCount: count,
+          clickCount: count,
+        }),
+      }),
+    ),
+  });
+  for (const [parameter, prefix] of [
+    ["shares", "urn:li:share:"],
+    ["ugcPosts", "urn:li:ugcPost:"],
+  ]) {
+    const group = posts.filter((post) => post.startsWith(prefix) && postUrn.safeParse(post).success);
+    if (!group.length) continue;
+    await optional(async () => {
+      // Rest.li lists keep their parentheses and commas. Only the identifiers are encoded.
+      const list = group.map(encodeURIComponent).join(",");
+      const result = await request(
+        statistics,
+        linkedinUrl(
+          `organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${urn}&${parameter}=List(${list})`,
+        ),
+        options,
+      );
+      for (const row of result.elements) {
+        const remoteId = row.share ?? row.ugcPost;
+        if (!remoteId || !group.includes(remoteId)) continue;
+        const values = row.totalShareStatistics;
+        add(
+          { id: remoteId },
+          {
+            impressions: values.impressionCount,
+            likes: values.likeCount,
+            comments: values.commentCount,
+            shares: values.shareCount,
+            clicks: values.clickCount,
+          },
+        );
+      }
+    });
+  }
+  return output;
+}
+export async function collectNetwork(
+  account: SyncAccount,
+  token: string,
+  posts: string[],
+): Promise<Collection> {
   switch (account.network) {
     case "instagram":
       return instagramStats(account, token);
@@ -406,6 +480,8 @@ export async function collectNetwork(account: SyncAccount, token: string, posts:
       return youtubeStats(account, token, posts);
     case "tiktok":
       return tiktokStats(account, token);
+    case "linkedin":
+      return linkedinStats(account, token, posts);
   }
 }
 export async function collect(account: SyncAccount, posts: string[]) {

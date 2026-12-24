@@ -53,6 +53,14 @@ export function liveNetworks() {
     .map((value) => value.trim())
     .filter(Boolean);
 }
+// Networks whose optional extra permissions the operator has enabled in their provider app.
+// They allow first comments and, on Facebook, reel covers.
+export function engagementNetworks() {
+  return (process.env.ENGAGEMENT_PROVIDERS || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
 export const demoEnabled = () => process.env.DEMO_ENABLED === "true";
 export function keys() {
   const versions = new Map<string, Buffer>();

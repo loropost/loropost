@@ -1,4 +1,4 @@
-/* The four accents identify networks. Status is always written out as well. */
+/* The accents identify networks. Status is always written out as well. */
 .tone-instagram {
   --channel: #be2570;
   --mist: #fff1f7;
@@ -14,6 +14,10 @@
 .tone-tiktok {
   --channel: #13635f;
   --mist: #e8f8f6;
+}
+.tone-linkedin {
+  --channel: #0a59a8;
+  --mist: #eaf3fc;
 }
 .guide-shelf,
 .network-tour {
@@ -39,6 +43,10 @@
 :root[data-theme="dark"] .tone-tiktok {
   --channel: #63e1d6;
   --mist: #173b3d;
+}
+:root[data-theme="dark"] .tone-linkedin {
+  --channel: #8fc6ff;
+  --mist: #1a3650;
 }
 .guide-heading,
 .guide-heading h2,

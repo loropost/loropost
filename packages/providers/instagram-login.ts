@@ -11,12 +11,17 @@ import {
   tokenResponse,
 } from "./http";
 import { photoField } from "./profile";
+import { engagementNetworks } from "../core/security";
 
 export const unifiedPermissions = [
   "instagram_basic",
   "instagram_content_publish",
   "instagram_manage_insights",
 ];
+export const instagramScopes = () =>
+  engagementNetworks().includes("instagram")
+    ? [...unifiedPermissions, "instagram_manage_comments"]
+    : [...unifiedPermissions];
 export class InstagramLoginError extends Error {
   constructor(readonly problem: "exchange" | "scope" | "accounts" | "cancelled" | "empty") {
     super("instagram_" + problem);
@@ -54,7 +59,8 @@ export async function redeemUnifiedInstagram(
     throw new InstagramLoginError("exchange");
   });
   const options = { headers: bearer(token.access_token) };
-  const auth = credentials(token, unifiedPermissions);
+  const requested = instagramScopes();
+  const auth = credentials(token, requested);
   auth.expires = Math.min(auth.expires ?? Infinity, started + maximumLifetime);
   const [owner, permissions] = await Promise.all([
     request(
@@ -90,7 +96,7 @@ export async function redeemUnifiedInstagram(
   if (
     auth.scopesVerified &&
     (!auth.scopes.includes("instagram_basic") ||
-      auth.scopes.some((scope) => scope !== "public_profile" && !unifiedPermissions.includes(scope)))
+      auth.scopes.some((scope) => scope !== "public_profile" && !requested.includes(scope)))
   ) {
     throw new InstagramLoginError("scope");
   }

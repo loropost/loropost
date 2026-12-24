@@ -63,14 +63,19 @@ test("mobile composer protects pending media, reviews the persisted variants and
     await page.keyboard.press("Escape");
     await expect(title).toHaveValue("Island diary");
     await page.getByPlaceholder("What would you like to share?").fill("A shared caption");
+    await modal.getByLabel("First comment", { exact: true }).fill("Full guide on our site");
     await button("Destinations · 0").click();
     await expect(modal.getByRole("complementary", { name: "Destinations" })).toBeFocused();
     await modal.getByRole("button", { name: /Lagoon Photo/ }).click();
     await modal.getByRole("button", { name: /Lagoon Films/ }).click();
     const film = modal.getByRole("region", { name: "Lagoon Films" });
     await modal.getByRole("button", { name: /Customize · Lagoon Films/ }).click();
-    await film.locator("input").fill("Longer edition");
-    await film.locator("textarea").fill("Video edition");
+    await film.getByLabel("Title", { exact: true }).fill("Longer edition");
+    await film.getByLabel("Caption", { exact: true }).fill("Video edition");
+    await film.getByText("Tags, category and language").click();
+    await film.getByLabel("Tags", { exact: true }).fill("island, travel, island");
+    await film.getByLabel("Category").selectOption("19");
+    await film.getByLabel("Notify subscribers").uncheck();
     await film.getByLabel("Visibility").selectOption("unlisted");
     await film.getByLabel("Made for kids").selectOption("false");
     await film.getByLabel("Contains altered or synthetic content").selectOption("true");
@@ -101,7 +106,7 @@ test("mobile composer protects pending media, reviews the persisted variants and
     });
     await button("Review").click();
     await expect(title).toBeDisabled();
-    await expect(film.locator("textarea")).toBeDisabled();
+    await expect(film.getByLabel("Caption", { exact: true })).toBeDisabled();
     writes.resolve();
     await expect(modal.locator(".preview")).toHaveCount(2);
     const preview = modal.locator(".preview").filter({ hasText: "Lagoon Films" });
@@ -110,6 +115,8 @@ test("mobile composer protects pending media, reviews the persisted variants and
     await expect(preview).toContainText("Visibility · Unlisted");
     await expect(preview).toContainText("Made for kids · No");
     await expect(preview).toContainText("Contains altered or synthetic content · Yes");
+    await expect(preview).toContainText("Full guide on our site");
+    await expect(preview).toContainText("island, travel");
     await expect(modal.locator(".preview-media img")).toHaveCount(2);
     await noOverflow();
     await page.screenshot({ path: ".local/composer-review-mobile.png" });
@@ -140,7 +147,13 @@ test("mobile composer protects pending media, reviews the persisted variants and
     const scheduled = await calendar(brandId);
     expect(scheduled.scheduledAt).toBe(day + "T01:30:00.000Z");
     expect(scheduled.content.mediaIds).toHaveLength(1);
-    expect(scheduled.content.targets[1].title).toBe("Longer edition");
+    expect(scheduled.content.firstComment).toBe("Full guide on our site");
+    expect(scheduled.content.targets[1]).toMatchObject({
+      title: "Longer edition",
+      tags: ["island", "travel"],
+      category: "19",
+      notifySubscribers: false,
+    });
     await button("Reschedule").click();
     await expect(fold).toHaveValue("later");
     await expect(modal.locator(".instant")).toContainText(day + " 01:30");
@@ -362,11 +375,13 @@ test("four destinations keep a compact shared editor and independent channel set
             text: "A new story",
           })),
           issues: [{ accountId: accounts[0].id, code: "video_disclosures_required" }],
+          warnings: [{ accountId: accounts[1].id, code: "access_expiring" }],
         },
       }),
     );
     await dialog.getByRole("button", { name: "Revisar", exact: true }).click();
     await expect(dialog.locator(".preview.has-issues")).toContainText("Luna");
+    await expect(dialog.locator(".preview .warning")).toHaveCount(1);
     await expect(dialog.locator(".preview .destination-photo img")).toHaveCount(2);
     await expect(dialog.locator(".composer-footer .primary")).toBeDisabled();
     await expect(dialog.getByRole("checkbox")).toBeDisabled();

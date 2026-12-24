@@ -12,6 +12,12 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - Instagram Professional, Facebook Pages, YouTube and TikTok adapters with provider-specific checks. Optional native YouTube scheduling. TikTok defaults to creator inbox transfer.
 - Account and post observations with source and date, history, rankings, permission states and restricted exports.
 
+- LinkedIn profiles, and administered Pages once LinkedIn approves the app, with text, images, video, covers and Page statistics.
+- A first comment shared by all destinations or adapted per account on Instagram, Facebook Pages, YouTube and LinkedIn. Enable it per network with `ENGAGEMENT_PROVIDERS` after adding the permission.
+- One shared cover for every network that accepts one, including Facebook Reels, or a chosen frame on Instagram and TikTok. YouTube covers wait for processing.
+- YouTube tags, category, language and a choice about notifying subscribers.
+- Renewal dates for accounts that must be reconnected by hand, with a warning when a post is scheduled after that date.
+
 ### Interfaces and operations
 
 - English and Spanish [setup guides](docs/providers.md#guided-setup) for Instagram, Facebook Pages, YouTube and TikTok, with saved progress, copyable callbacks, local checks and a live-brand handoff. Access is limited to the self-hosted installation owner. Set `DEPLOYMENT_MODE=cloud` to disable the guides and their server endpoint.
@@ -24,7 +30,12 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - Operator telemetry, original-media budgets, content export, deletion ledger, encrypted local snapshots and quarantined restoration.
 - Docker Compose startup, two Railway service definitions, isolated integration and browser tests and reproducible load checks.
 
+- API and MCP clients can schedule TikTok inbox transfers, one by one or in a batch, after the user agrees with `creatorMode: "inbox"`. Direct publication still needs the dashboard. Clients no longer see disconnected accounts.
+- `preview_post` and scheduling return `warnings` that do not block, such as a paused workspace or an offline worker.
+
 ### Reliability and security
+
+- Retry a send after a network failure when the provider had not reached a publishing step. Anything that may have been published still waits for reconciliation.
 
 - Filter access history, inspect failed sign-ins and sign out other browser sessions. Reuse of a rotated assistant refresh token revokes the affected grant and stops its pending local work.
 - Route jobs to eligible workers. Hold sends with unavailable attachments and isolate unreadable progress or conflicting receipts for review.
@@ -39,4 +50,4 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Upgrade notes
 
-Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `018_mcp_clients.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.
+Run the [upgrade checklist](docs/upgrading.md) before applying changes to an installation. The current schema includes migrations through `019_linkedin_renewals.sql`. A worker with live integrations requires an explicit `DISABLE_DELIVERIES` value. Use `true` while rehearsing. Review any existing retry and provider reservation before enabling delivery.

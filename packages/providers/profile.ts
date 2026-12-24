@@ -8,6 +8,7 @@ const domains: Record<Network, string[]> = {
   facebook: ["fbcdn.net", "fbsbx.com"],
   instagram: ["cdninstagram.com", "fbcdn.net"],
   tiktok: ["tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokcdn-in.com", "tiktokv.com"],
+  linkedin: ["licdn.com"],
 };
 const maxBytes = 512 * 1024;
 export const photoField = z.string().max(4096).nullish().catch(undefined);

@@ -77,9 +77,12 @@ export async function testDatabase() {
       TIKTOK_MODE: "inbox",
       TIKTOK_AUDITED: "false",
       YOUTUBE_NATIVE_SCHEDULE: "false",
+      ENGAGEMENT_PROVIDERS: "",
+      LINKEDIN_PAGES: "false",
+      LINKEDIN_VERSION: "",
     };
     for (const key of Object.keys(env))
-      if (/^(FACEBOOK|INSTAGRAM|YOUTUBE|TIKTOK)_CLIENT_/.test(key)) delete env[key];
+      if (/^(FACEBOOK|INSTAGRAM|YOUTUBE|TIKTOK|LINKEDIN)_CLIENT_/.test(key)) delete env[key];
     execFileSync(process.execPath, ["--import", "tsx", "scripts/migrate.ts"], { env });
     return { env, endpoint, name, database, close };
   } catch (error) {

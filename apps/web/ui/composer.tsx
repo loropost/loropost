@@ -28,6 +28,7 @@ import {
   type Content,
   type Variant,
   type Network,
+  effectiveContent,
 } from "@loro/contracts/index";
 import { localTime, resolveLocal } from "@loro/contracts/time";
 import {
@@ -60,7 +61,26 @@ type Review = Saved & {
   creatorMode?: "inbox" | "direct";
   valid: boolean;
   issues: { accountId: string; code: string }[];
+  warnings: { accountId: string; code: string }[];
 };
+// Assignable YouTube categories. The network rejects any other identifier.
+const categories = [
+  "22",
+  "28",
+  "27",
+  "26",
+  "24",
+  "25",
+  "23",
+  "10",
+  "20",
+  "17",
+  "1",
+  "2",
+  "15",
+  "19",
+  "29",
+];
 export type Timing = { value: string; zone: string; choice?: "earlier" | "later" };
 export function initialTime(zone: string, date?: string): Timing {
   const time = localTime(new Date(Math.ceil((Date.now() + 1800000) / 900000) * 900000), zone);
@@ -176,19 +196,21 @@ function MediaOrder({ ids, change }: { ids: string[]; change: (ids: string[]) =>
 }
 function TextField({
   title = false,
+  comment = false,
   value,
   limit,
   placeholder,
   change,
 }: {
   title?: boolean;
+  comment?: boolean;
   value: string;
   limit: number;
   placeholder: string;
   change: (value: string) => void;
 }) {
   const { t, language } = useStudio();
-  const label = t(title ? "postTitle" : "caption");
+  const label = t(title ? "postTitle" : comment ? "firstComment" : "caption");
   const props = { value, maxLength: limit, placeholder, "aria-label": label, dir: "auto" };
   return (
     <label className="field composer-field">
@@ -201,9 +223,74 @@ function TextField({
       {title ? (
         <input {...props} onChange={(event) => change(event.target.value)} />
       ) : (
-        <textarea {...props} rows={5} onChange={(event) => change(event.target.value)} />
+        <textarea {...props} rows={comment ? 3 : 5} onChange={(event) => change(event.target.value)} />
       )}
     </label>
+  );
+}
+
+function YouTubeOptions({
+  target,
+  update,
+}: {
+  target: Variant;
+  update: (patch: Partial<Variant>) => void;
+}) {
+  const { t } = useStudio();
+  const [tags, setTags] = useState(() => target.tags?.join(", ") ?? "");
+  return (
+    <details className="youtube-options">
+      <summary>{t("moreOptions")}</summary>
+      <div className="youtube-fields">
+        <Group label={t("tags")}>
+          <input
+            value={tags}
+            maxLength={700}
+            dir="auto"
+            placeholder={t("tagsHint")}
+            onChange={(event) => {
+              setTags(event.target.value);
+              const list = event.target.value
+                .split(",")
+                .map((tag) => tag.trim())
+                .filter(Boolean);
+              update({ tags: list.length ? [...new Set(list)] : undefined });
+            }}
+          />
+        </Group>
+        <Group label={t("category")}>
+          <select
+            value={target.category ?? ""}
+            onChange={(event) => update({ category: event.target.value || undefined })}
+          >
+            <option value="">{t("networkDefault")}</option>
+            {categories.map((id) => (
+              <option key={id} value={id}>
+                {t("category_" + id)}
+              </option>
+            ))}
+          </select>
+        </Group>
+        <Group label={t("videoLanguage")}>
+          <input
+            value={target.language ?? ""}
+            maxLength={35}
+            placeholder="es, en, it, es-MX"
+            onChange={(event) => update({ language: event.target.value.trim() || undefined })}
+          />
+        </Group>
+        <label className="check field">
+          <input
+            type="checkbox"
+            checked={target.notifySubscribers !== false}
+            onChange={(event) =>
+              update({ notifySubscribers: event.target.checked ? undefined : false })
+            }
+          />
+          {t("notifySubscribers")}
+        </label>
+      </div>
+    </details>
   );
 }
 
@@ -224,6 +311,8 @@ function VariantFields({
 }) {
   const { t, brand } = useStudio();
   const youtube = account.network === "youtube";
+  const covers = account.network !== "tiktok";
+  const inherited = effectiveContent(content, target, account.network);
   return (
     <section className="variant composer-stack" aria-label={account.name}>
       <div className="variant-head">
@@ -295,6 +384,30 @@ function VariantFields({
         placeholder={content.text || t("inherit")}
         change={(value) => update({ text: value || undefined })}
       />
+      {covers && (
+        <>
+          {target.firstComment !== "" && (
+            <TextField
+              comment
+              value={target.firstComment ?? ""}
+              limit={10000}
+              placeholder={content.firstComment || t("firstCommentHint")}
+              change={(value) => update({ firstComment: value || undefined })}
+            />
+          )}
+          {(content.firstComment || target.firstComment === "") && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={target.firstComment === ""}
+                onChange={(event) => update({ firstComment: event.target.checked ? "" : undefined })}
+              />
+              {t("skipComment")}
+            </label>
+          )}
+        </>
+      )}
+      {youtube && <YouTubeOptions target={target} update={update} />}
       <div className="variant-files">
         <div className="composer-line">
           <b>
@@ -323,7 +436,7 @@ function VariantFields({
             <Images size={16} />
             {t("selectMedia")}
           </button>
-          {(youtube || account.network === "instagram") && (
+          {covers && (
             <button type="button" className="secondary" onClick={() => pick(true)}>
               <ImageIcon size={16} />
               {t("cover")}
@@ -339,6 +452,12 @@ function VariantFields({
               <MediaThumb id={target.coverId} />
               <X size={15} />
             </button>
+          )}
+          {!target.coverId && inherited.coverId && (
+            <span className="cover row">
+              <MediaThumb id={inherited.coverId} />
+              <small>{t("sharedCover")}</small>
+            </span>
           )}
         </div>
       </div>
@@ -368,6 +487,7 @@ function PostPreview({ review, edit }: { review: Review; edit: (accountId: strin
         {review.variants.map((variant) => {
           const account = byId.get(variant.accountId);
           const issues = review.issues.filter((issue) => issue.accountId === variant.accountId);
+          const warnings = review.warnings.filter((item) => item.accountId === variant.accountId);
           return (
             <section
               className={"card preview" + (issues.length ? " has-issues" : "")}
@@ -405,6 +525,11 @@ function PostPreview({ review, edit }: { review: Review; edit: (accountId: strin
               {issues.map((issue) => (
                 <p className="error" key={issue.code}>
                   {t(issue.code)}
+                </p>
+              ))}
+              {warnings.map((item) => (
+                <p className="warning" key={item.code}>
+                  {t(item.code)}
                 </p>
               ))}
               {variant.mediaIds.length > 0 && (
@@ -516,19 +641,21 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   const chosen = picker?.accountId
     ? content.targets.find((target) => target.accountId === picker.accountId)
     : undefined;
+  const currentCover = chosen ? chosen.coverId : content.coverId;
   const selected = picker?.cover
-    ? chosen?.coverId
-      ? [chosen.coverId]
+    ? currentCover
+      ? [currentCover]
       : []
     : (chosen?.mediaIds ?? content.mediaIds);
   function pick(asset: Asset) {
-    if (chosen && picker?.cover) {
+    if (picker?.cover) {
       if (!asset.mime.startsWith("image/")) {
         setError(t("invalid_cover"));
         return;
       }
       setError("");
-      updateTarget(chosen.accountId, { coverId: asset.id });
+      if (chosen) updateTarget(chosen.accountId, { coverId: asset.id });
+      else setContent({ ...content, coverId: asset.id });
       setPicker(undefined);
       return;
     }
@@ -799,6 +926,13 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                       placeholder={t("textHint")}
                       change={(text) => setContent({ ...content, text })}
                     />
+                    <TextField
+                      comment
+                      value={content.firstComment ?? ""}
+                      limit={10000}
+                      placeholder={t("firstCommentHint")}
+                      change={(value) => setContent({ ...content, firstComment: value || undefined })}
+                    />
                     <div className="variant-files">
                       <div className="composer-line">
                         <b>{t("mediaFiles")}</b>
@@ -828,6 +962,33 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                           </button>
                         }
                       />
+                      <div className="row wrap">
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={uploading}
+                          onClick={() => {
+                            setError("");
+                            setPicker({ cover: true });
+                          }}
+                        >
+                          <ImageIcon size={16} />
+                          {t("cover")}
+                        </button>
+                        {content.coverId ? (
+                          <button
+                            type="button"
+                            className="cover"
+                            aria-label={t("remove") + " · " + t("cover")}
+                            onClick={() => setContent({ ...content, coverId: undefined })}
+                          >
+                            <MediaThumb id={content.coverId} />
+                            <X size={15} />
+                          </button>
+                        ) : (
+                          <small>{t("sharedCoverHint")}</small>
+                        )}
+                      </div>
                     </div>
                   </div>
                   {account && variant && (

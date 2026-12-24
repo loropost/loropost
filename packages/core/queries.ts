@@ -6,15 +6,18 @@ import { ensure, checkAccounts, type Actor } from "./security";
 export async function accountList(db: Db, actor: Actor, brandId: string) {
   return (
     await db.query(
-      `SELECT id,name,network,state,behavior,last_synced_at AS "lastSyncedAt",sync_error AS "syncError"
+      `SELECT id,name,network,state,behavior,last_synced_at AS "lastSyncedAt",sync_error AS "syncError",
+ (SELECT g.renew_by FROM oauth_grants g WHERE g.id=grant_id AND g.revoked_at IS NULL) AS "renewBy"
  ${
    actor.kind === "session"
      ? `, CASE WHEN state<>'disconnected' AND profile_checked_at>now()-interval '29 days' THEN profile_handle END AS handle,
    CASE WHEN state<>'disconnected' AND profile_image_at>now()-interval '29 days' THEN profile_image_at END AS "avatarVersion"`
      : ""
  }
- FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND ($3::uuid[] IS NULL OR id=ANY($3)) ORDER BY created_at,id`,
-      [actor.workspaceId, brandId, actor.accountIds],
+ FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND ($3::uuid[] IS NULL OR id=ANY($3))
+ AND ($4 OR state<>'disconnected') ORDER BY created_at,id`,
+      // The dashboard needs disconnected accounts to remove them from old drafts.
+      [actor.workspaceId, brandId, actor.accountIds, actor.kind === "session"],
     )
   ).rows;
 }
@@ -49,8 +52,7 @@ export async function findPost(db: Db, actor: Actor, brandId: string, postId: st
 // Diagnose each queued destination without changing its durable state. The same
 // expression powers the overview, calendar filter and post detail.
 const readinessJoins = `JOIN brands b ON b.id=t.brand_id JOIN workspaces w ON w.id=t.workspace_id`;
-const blockedReason = `CASE
-  WHEN t.state<>'queued' THEN NULL
+const readiness = `CASE
   WHEN w.paused THEN 'workspace_paused'
   WHEN a.state='paused' THEN 'account_paused'
   WHEN a.state='reconnect' THEN 'account_reconnect'
@@ -61,6 +63,18 @@ const blockedReason = `CASE
       AND CASE WHEN b.simulated THEN worker.demo_enabled ELSE a.network=ANY(worker.live_networks) END
   ) THEN 'worker_unavailable'
 END`;
+const blockedReason = `CASE WHEN t.state='queued' THEN ${readiness} END`;
+// Tell the caller before scheduling when nothing would currently deliver the post.
+export async function deliveryWarnings(db: Db, accountIds: string[]) {
+  const rows = await db.query<{ accountId: string; code: string }>(
+    `SELECT * FROM (SELECT a.id AS "accountId",${readiness} AS code
+     FROM social_accounts a JOIN brands b ON b.id=a.brand_id JOIN workspaces w ON w.id=a.workspace_id
+     WHERE a.id=ANY($1) ORDER BY a.created_at,a.id) checked
+     WHERE code IN ('workspace_paused','worker_unavailable')`,
+    [accountIds],
+  );
+  return rows.rows;
+}
 async function withTargets(db: Db, posts: StoredPost[], history = false, metrics = false) {
   if (!posts.length) return [];
   const targets = await db.query<Target & { postId: string; revision: number }>(

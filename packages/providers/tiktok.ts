@@ -98,6 +98,7 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
               brand_content_toggle: !!data.branded,
               brand_organic_toggle: !!data.ownBrand,
               is_aigc: !!data.synthetic,
+              ...(data.coverTimeMs ? { video_cover_timestamp_ms: data.coverTimeMs } : {}),
             },
           }
         : {}),

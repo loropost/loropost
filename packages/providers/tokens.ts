@@ -15,6 +15,13 @@ import {
 } from "./http";
 import { accountPermissions } from "./permissions";
 import type { Network } from "./contract";
+const linkedinToken = "https://www.linkedin.com/oauth/v2/accessToken";
+// Some grants cannot be renewed in the background. Show their real deadline to the owner.
+export function renewalDeadline(network: Network, auth: Credentials) {
+  const fixed = !!auth.instagram || (network === "linkedin" && !auth.refresh);
+  const at = auth.renewBy ?? (fixed ? auth.expires : undefined);
+  return at ? new Date(at) : null;
+}
 type Principal = {
   grantId: string | null;
   workspaceId: string;
@@ -38,11 +45,15 @@ export async function freshCredentials(network: Network, auth: Credentials) {
   const app = client(network);
   const token = await request(
     tokenResponse,
-    network === "youtube" ? "https://oauth2.googleapis.com/token" : tiktok("oauth/token"),
+    network === "youtube"
+      ? "https://oauth2.googleapis.com/token"
+      : network === "linkedin"
+        ? linkedinToken
+        : tiktok("oauth/token"),
     form({
       grant_type: "refresh_token",
       client_secret: app.secret,
-      [network === "youtube" ? "client_id" : "client_key"]: app.id,
+      [network === "tiktok" ? "client_key" : "client_id"]: app.id,
       refresh_token: auth.refresh,
     }),
   );
@@ -82,13 +93,14 @@ export async function accessToken(
       return current;
     const fresh = await freshCredentials(who.network, current);
     await db.query(
-      "UPDATE oauth_grants SET credentials=$2,expires_at=$3,refreshed_at=now(),scopes=$4,scopes_verified=$5 WHERE id=$1",
+      "UPDATE oauth_grants SET credentials=$2,expires_at=$3,refreshed_at=now(),scopes=$4,scopes_verified=$5,renew_by=$6 WHERE id=$1",
       [
         who.grantId,
         seal(fresh, context),
         fresh.expires ? new Date(fresh.expires) : null,
         fresh.scopes,
         !!fresh.scopesVerified,
+        renewalDeadline(who.network, fresh),
       ],
     );
     return fresh;
@@ -152,7 +164,7 @@ export async function disconnect(db: Db, id: string, external = false) {
           );
       }
       await db.query(
-        "UPDATE oauth_grants SET credentials='',identity=$2,subject_fingerprint=NULL,revoked_at=now(),scopes='{}',scopes_verified=false,expires_at=NULL WHERE id=$1",
+        "UPDATE oauth_grants SET credentials='',identity=$2,subject_fingerprint=NULL,revoked_at=now(),scopes='{}',scopes_verified=false,expires_at=NULL,renew_by=NULL WHERE id=$1",
         [row.grant_id, "revoked-" + nonce()],
       );
     }

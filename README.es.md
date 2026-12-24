@@ -6,7 +6,7 @@
 
 Gestiona varias marcas desde un mismo calendario. Puedes preparar una publicación, personalizar el texto y los archivos para cada cuenta, programarla y comprobar qué ha ocurrido en cada red. El panel está disponible en español e inglés. También puedes usar la API o conectar un agente por MCP.
 
-**Versión en desarrollo.** La instalación local incluye un simulador de Instagram, páginas de Facebook, YouTube y TikTok. Los envíos reales vienen desactivados. Los conectores necesitan credenciales y pruebas con cuentas autorizadas antes de usarlos en producción.
+**Versión en desarrollo.** La instalación local incluye un simulador de Instagram, páginas de Facebook, YouTube, TikTok y LinkedIn. Los envíos reales vienen desactivados. Los conectores necesitan credenciales y pruebas con cuentas autorizadas antes de usarlos en producción.
 
 ![Resumen de una marca ficticia con seis publicaciones programadas, tres borradores y una incidencia](docs/images/overview-es.png)
 
@@ -77,7 +77,7 @@ Las programaciones locales necesitan el publicador en marcha. Apagar el equipo i
 
 ## Pasar a cuentas reales
 
-En tu propia instalación, entra como propietario y abre **Conexiones → Empezar guía** en Instagram, Facebook, YouTube o TikTok. Puedes empezar desde una marca simulada. Cada red recuerda el último paso y permite retomarlo con **Continuar guía**.
+En tu propia instalación, entra como propietario y abre **Conexiones → Empezar guía** en Instagram, Facebook, YouTube, TikTok o LinkedIn. Puedes empezar desde una marca simulada. Cada red recuerda el último paso y permite retomarlo con **Continuar guía**.
 
 1. Comprueba qué cuenta necesitas y abre la consola de desarrollo desde la guía.
 2. Crea o elige la aplicación de la red. Copia la dirección de retorno, los permisos y las demás direcciones que muestra LoroPost.

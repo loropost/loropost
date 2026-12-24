@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { files, streamRange } from "./assets";
 import type { Checkpoint, Receipt } from "./contract";
-import type { Delivery } from "./delivery";
+import type { Delivery, DeliveryMedia } from "./delivery";
 import {
   trustedUrl,
   request,
@@ -64,7 +64,11 @@ async function begin(task: Delivery, token: string): Promise<Checkpoint> {
   if (task.nativeAt && !native) throw new ProviderError("provider_rejected");
   await task.check();
   const result = await remote(
-    query(uploadRoot + "videos", { uploadType: "resumable", part: "snippet,status" }),
+    query(uploadRoot + "videos", {
+      uploadType: "resumable",
+      part: "snippet,status",
+      ...(data.notifySubscribers === false ? { notifySubscribers: "false" } : {}),
+    }),
     {
       method: "POST",
       headers: {
@@ -74,7 +78,15 @@ async function begin(task: Delivery, token: string): Promise<Checkpoint> {
         "X-Upload-Content-Type": item.mime,
       },
       body: JSON.stringify({
-        snippet: { title: data.title, description: data.text },
+        snippet: {
+          title: data.title,
+          description: data.text,
+          ...(data.tags?.length ? { tags: data.tags } : {}),
+          ...(data.category ? { categoryId: data.category } : {}),
+          ...(data.language
+            ? { defaultLanguage: data.language, defaultAudioLanguage: data.language }
+            : {}),
+        },
         status: {
           privacyStatus: native ? "private" : data.privacy,
           selfDeclaredMadeForKids: data.madeForKids,
@@ -150,6 +162,24 @@ async function lookup(id: string, token: string) {
   );
   return result.items.find((item) => item.id === id);
 }
+// Repeating this call replaces the same image, so a lost reply is safe to try again.
+async function setThumbnail(videoId: string, cover: DeliveryMedia, token: string) {
+  try {
+    const response = await remote(
+      query(uploadRoot + "thumbnails/set", { videoId, uploadType: "media" }),
+      {
+        ...(await streamRange(cover.key, 0, cover.size - 1)),
+        method: "POST",
+        headers: { ...bearer(token), "Content-Type": cover.mime, "Content-Length": String(cover.size) },
+      },
+    );
+    await response.body?.cancel();
+    return response.ok;
+  } catch (error) {
+    if (error instanceof ProviderError) return false;
+    throw error;
+  }
+}
 export async function publishYoutube(task: Delivery, token: string, recover = false): Promise<Receipt> {
   const { data, cover } = files(task);
   let checkpoint = task.checkpoint;
@@ -175,21 +205,18 @@ export async function publishYoutube(task: Delivery, token: string, recover = fa
   const { status } = video;
   if (["failed", "rejected", "deleted"].includes(status.uploadStatus))
     return { state: "action_required", reason: "provider_rejected" };
-  if (cover && checkpoint.step === "video") {
+  const processed = status.uploadStatus === "processed";
+  // YouTube drops a Short's thumbnail when it arrives before processing ends.
+  const awaitingCover = !!cover && !checkpoint.cover && checkpoint.step !== "cover_set";
+  if (awaitingCover && processed) {
     if (recover) return { state: "processing", checkpoint, waitSeconds: 2 };
-    await task.check();
-    const body = await streamRange(cover.key, 0, cover.size - 1);
-    const response = await remote(
-      query(uploadRoot + "thumbnails/set", { videoId: id, uploadType: "media" }),
-      {
-        ...body,
-        method: "POST",
-        headers: { ...bearer(token), "Content-Type": cover.mime, "Content-Length": String(cover.size) },
-      },
-    );
-    if (!response.ok) return { state: "action_required", reason: "thumbnail_failed" };
-    await response.body?.cancel();
-    checkpoint = { ...checkpoint, step: "cover_set" };
+    // The upload is complete. Only the original approval matters from here on.
+    await task.check("read");
+    const tries = (checkpoint.tries ?? 0) + 1;
+    const accepted = await setThumbnail(id, cover, token);
+    if (!accepted && tries < 3)
+      return { state: "processing", checkpoint: { ...checkpoint, tries }, waitSeconds: 30 };
+    checkpoint = { ...checkpoint, tries: undefined, cover: accepted ? "set" : "failed" };
     await task.save(checkpoint);
   }
   if (task.nativeAt && status.privacyStatus === "private") {
@@ -200,13 +227,21 @@ export async function publishYoutube(task: Delivery, token: string, recover = fa
     return {
       state: "processing",
       checkpoint: { ...checkpoint, step: "youtube_native" },
-      waitSeconds: Math.max(15, Math.ceil((task.nativeAt.getTime() - Date.now()) / 1000)),
+      waitSeconds:
+        awaitingCover && !processed
+          ? 30
+          : Math.max(15, Math.ceil((task.nativeAt.getTime() - Date.now()) / 1000)),
     };
   }
-  if (status.uploadStatus !== "processed") return { state: "processing", checkpoint, waitSeconds: 30 };
+  if (!processed) return { state: "processing", checkpoint, waitSeconds: 30 };
   if (status.privacyStatus !== data.privacy)
     return { state: "action_required", reason: "visibility_mismatch" };
-  return { state: "published", remoteId: id, url: "https://www.youtube.com/watch?v=" + id };
+  return {
+    state: "published",
+    remoteId: id,
+    url: "https://www.youtube.com/watch?v=" + id,
+    ...(checkpoint.cover === "failed" ? { warning: "thumbnail_failed" } : {}),
+  };
 }
 export async function cancelNative(
   db: Db,

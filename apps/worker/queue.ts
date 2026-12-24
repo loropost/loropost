@@ -92,8 +92,9 @@ async function claim(options: Options) {
     // A missing file on one variant must not block other accounts or a receipt lookup.
     const target = row.content.targets.find((item) => item.accountId === row.accountId);
     if (!target && operation !== "reconcile") return hold("invalid_destination");
-    const required = new Set(target ? effectiveContent(row.content, target).mediaIds : []);
-    if (target?.coverId) required.add(target.coverId);
+    const variant = target && effectiveContent(row.content, target, row.network);
+    const required = new Set(variant?.mediaIds ?? []);
+    if (variant?.coverId) required.add(variant.coverId);
     const media = required.size
       ? (
           await db.query(
@@ -185,7 +186,8 @@ async function finish(task: Delivery, receipt: Receipt, now: Date) {
   const result = receipt;
   const state =
     result.state === "retry" ? "queued" : result.state === "reconnect" ? "failed" : result.state;
-  const reason = "reason" in result ? result.reason : null;
+  const reason =
+    result.state === "published" ? (result.warning ?? null) : "reason" in result ? result.reason : null;
   const due =
     "waitSeconds" in result
       ? new Date(now.valueOf() + Math.max(1, Math.min(result.waitSeconds, 86400)) * 1000)

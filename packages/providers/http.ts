@@ -12,6 +12,8 @@ const hosts = new Set([
   "youtubeanalytics.googleapis.com",
   "youtube.googleapis.com",
   "open.tiktokapis.com",
+  "api.linkedin.com",
+  "www.linkedin.com",
 ]);
 export type FailureKind =
   | "reconnect"
@@ -180,10 +182,14 @@ export const graph = (network: "instagram" | "facebook", path: string) => {
 };
 export const tiktok = (path: string) => "https://open.tiktokapis.com/v2/" + path + "/";
 export const youtube = (path: string) => "https://www.googleapis.com/youtube/v3/" + path;
+const lifetime = z.coerce.number().positive().optional().catch(undefined);
 export const tokenResponse = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().optional(),
   expires_in: z.coerce.number().positive().optional(),
+  // Google and LinkedIn use the first name, TikTok the second.
+  refresh_token_expires_in: lifetime,
+  refresh_expires_in: lifetime,
   scope: z.string().optional(),
   permissions: z.union([z.string(), z.array(z.string())]).optional(),
 });
@@ -195,6 +201,8 @@ export type Credentials = {
   scopes: string[];
   scopesVerified?: boolean;
   expires?: number;
+  // The owner has to authorize again by this time. Unset when renewal has no known limit.
+  renewBy?: number;
 };
 export function credentials(
   result: z.infer<typeof tokenResponse>,
@@ -202,7 +210,9 @@ export function credentials(
   fallback?: Credentials,
 ): Credentials {
   const returned = result.scope ?? result.permissions;
+  const renewal = result.refresh_token_expires_in ?? result.refresh_expires_in;
   return {
+    renewBy: renewal ? Date.now() + renewal * 1000 : fallback?.renewBy,
     token: result.access_token,
     refresh: result.refresh_token || fallback?.refresh,
     scopes:

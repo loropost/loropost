@@ -3,6 +3,8 @@ import { once } from "node:events";
 import { readdirSync } from "node:fs";
 import { testDatabase } from "./database";
 const suite = process.argv[2];
+// Optional file names run one part of the suite against its own temporary database.
+const only = process.argv.slice(3);
 if (!["integration", "bench", "owner-image"].includes(suite)) throw new Error("Missing test suite");
 const database = await testDatabase();
 try {
@@ -16,6 +18,7 @@ try {
             "--test-concurrency=1",
             ...readdirSync("tests/integration")
               .filter((name) => name.endsWith(".test.ts"))
+              .filter((name) => !only.length || only.includes(name.replace(".test.ts", "")))
               .map((name) => "tests/integration/" + name),
           ];
   const child = spawn(process.execPath, ["--import", "tsx", ...args], {

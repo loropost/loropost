@@ -8,7 +8,7 @@ export default defineConfig({
   reporter: "list",
   expect: { timeout: 12000 },
   use: {
-    baseURL: "http://127.0.0.1:3411",
+    baseURL: "http://127.0.0.1:" + (process.env.TEST_PORT || "3411"),
     locale: "en-GB",
     timezoneId: "UTC",
     viewport: { width: 1440, height: 940 },

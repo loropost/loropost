@@ -23,19 +23,41 @@ export function accountPermissions(account: PermissionSource, simulated: boolean
       has(youtube("youtube.upload")) &&
       (has(youtube("youtube.readonly")) || has(youtube("youtube.force-ssl"))),
     tiktok: has(process.env.TIKTOK_MODE === "direct" ? "video.publish" : "video.upload"),
+    linkedin: has("w_member_social") || has("w_organization_social"),
   }[network];
   const metrics = {
     instagram: has("instagram_business_manage_insights") || has("instagram_manage_insights"),
     facebook: has("pages_read_engagement", "read_insights"),
     youtube: has(youtube("youtube.readonly"), youtube("yt-analytics.readonly")),
     tiktok: has("video.list", "user.info.stats"),
+    linkedin: has("rw_organization_admin"),
   }[network];
+  const comments = {
+    instagram: has("instagram_business_manage_comments") || has("instagram_manage_comments"),
+    facebook: has("pages_manage_engagement"),
+    youtube: has(youtube("youtube.force-ssl")),
+    tiktok: false,
+    linkedin: publish,
+  }[network];
+  const cover =
+    network === "facebook" ? has("pages_manage_engagement", "pages_read_user_content") : publish;
   const publishPermission = status(publish);
-  const analyticsPermission = status(metrics);
+  const unsupported = simulated ? "simulated" : "unavailable";
+  // LinkedIn only offers measurements for Pages. That is not a permission the owner can add.
+  const analyticsPermission =
+    network === "linkedin" && !metrics && !simulated ? "unavailable" : status(metrics);
+  const commentPermission = network === "tiktok" ? unsupported : status(comments);
+  const coverPermission = network === "tiktok" ? unsupported : status(cover);
   const nativeSchedule =
     network === "youtube" &&
     process.env.YOUTUBE_NATIVE_SCHEDULE === "true" &&
     publishPermission === "granted" &&
     has(youtube("youtube.force-ssl"));
-  return { publishPermission, analyticsPermission, nativeSchedule };
+  return {
+    publishPermission,
+    analyticsPermission,
+    commentPermission,
+    coverPermission,
+    nativeSchedule,
+  } satisfies Record<string, AccessState | boolean>;
 }

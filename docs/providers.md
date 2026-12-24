@@ -41,6 +41,27 @@ The server retrieves eligible thumbnails without forwarding provider credentials
 | `facebook` · `/api/connect/callback/facebook` | Managed Page selection, text, photo and hosted Reel. Checks post and Reel status. Page and recent media counters. | Mocked Page selection, feed confirmation, Reel transfer and processing. Page tasks and Insights access still need verification. |
 | `youtube` · `/api/connect/callback/youtube` | One channel per grant, resumable video and cover, checks channel and visibility. Data API counters and Analytics daily observations. | Mocked interrupted upload, privacy and channel mismatch, and status polling. Mocked a native booking, channel or time changes and cancellation after a lost response. Requires a live test. The app does not promise Shorts classification. |
 | `tiktok` · `/api/connect/callback/tiktok` | Login Kit and Content Posting API, video transfer by file, inbox status and opt-in Direct Post with creator constraints. | Mocked creator info and status. Access to TikTok for Business Accounts API is a separate application and is not included. No verified public posting. |
+| `linkedin` · `/api/connect/callback/linkedin` | Member profile, or administered Pages with approved access. Text, one or several images, one MP4 with cover, first comment. Post totals and followers for Pages. | Mocked sign-in, multipart upload, processing and posting. Requires a live test. LinkedIn offers no post statistics for member profiles to this app. |
+
+## First comments and covers
+
+A post can carry one shared `firstComment` and one shared `coverId`. Each account can replace the comment or skip it. LoroPost sends the comment right after it confirms the publication. After an explicit refusal it tries again, up to four attempts in total. If the reply is lost, the target stays published with `comment_unconfirmed` and the comment is never sent again. Check it on the network.
+
+| Network | Comment limit | Permission to add before setting `ENGAGEMENT_PROVIDERS` |
+| --- | --- | --- |
+| Instagram | 2,200 characters | `instagram_manage_comments`, or `instagram_business_manage_comments` with Instagram Login |
+| Facebook Pages | 8,000 characters | `pages_manage_engagement` and `pages_read_user_content` |
+| YouTube | 10,000 characters | `youtube.force-ssl`, which also covers native scheduling |
+| LinkedIn | 1,250 characters | Included with posting access |
+| TikTok | Not available in its API | |
+
+Leave a network out of `ENGAGEMENT_PROVIDERS` until its app offers the permission. With a Meta login configuration, add the permission there too, or Meta omits it. Set the same list on Web and Worker, then reconnect each account. Existing connections keep publishing without comments in the meantime. The policy page should tell people that the app writes comments on their behalf.
+
+YouTube applies custom covers once it finishes processing the video and requires a [verified channel](https://support.google.com/youtube/answer/171664). Facebook accepts a cover for Reels after publication. If the image is refused, three times in the case of YouTube, the target stays published with `thumbnail_failed`. TikTok and Instagram can also use a frame of the video through `coverTimeMs`.
+
+## Access that expires
+
+Some connections cannot renew themselves. Instagram Unified Login and most LinkedIn apps grant 60 days, and Google apps in testing grant seven. **Connections** shows the date and offers **Reconnect** ahead of time. Scheduling beyond that date returns `access_expiring`. The schedule is kept, and the post goes out once the account has been reconnected.
 
 ## Meta
 
@@ -85,7 +106,7 @@ The default Graph version is `v27.0`. Instagram requests `instagram_business_bas
 
 Check [Instagram publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing), [Instagram Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login/), [Page posts](https://developers.facebook.com/docs/pages-api/posts/), [Meta's Facebook API collection](https://www.postman.com/meta/facebook/documentation/r56bjfd/facebook-api) and [signed requests](https://developers.facebook.com/docs/reference/login/signed-request).
 
-**Connections → Account permissions** shows separate state for publishing and the complete set of analytics permissions. Facebook checks the user’s granted permissions in addition to the selected Page tasks. Instagram uses permission details returned during token exchange when provided. An omitted list is marked unverified. A requested permission alone is insufficient to enable native scheduling. Some base counters can be available when insights are denied. After a scope change, reconnect the exact account and verify the preview again.
+**Connections → Account permissions** shows separate state for publishing, first comments, covers and the complete set of analytics permissions. Facebook checks the user’s granted permissions in addition to the selected Page tasks. Instagram uses permission details returned during token exchange when provided. An omitted list is marked unverified. A requested permission alone is insufficient to enable native scheduling. Some base counters can be available when insights are denied. After a scope change, reconnect the exact account and verify the preview again.
 
 ## YouTube
 
@@ -103,9 +124,19 @@ For each new test profile, open [Manage apps](https://developers.tiktok.com/port
 
 Use the app's client key as `TIKTOK_CLIENT_ID`. Request `user.info.basic`, `user.info.stats`, `video.list` and either `video.upload` (inbox) or `video.publish` (Direct Post). Configure the signed authorization removal callback at `/api/webhooks/tiktok`. The default inbox workflow only transfers the video. A notification remains an action for the creator.
 
-Use `TIKTOK_MODE=direct` only with an eligible, authorized application. Self-use internal utilities do not satisfy the public Direct Post guidelines. Leave `TIKTOK_AUDITED=false` unless the app has the relevant approval. A flag cannot obtain access. The creator must choose visibility and consent in the dashboard. Agents can prepare drafts. A completion without a public post ID requires review. For owned business accounts check eligibility for the separate [Business Accounts API](https://business-api.tiktok.com/portal/docs/accounts-api-overview/v1.3).
+Use `TIKTOK_MODE=direct` only with an eligible, authorized application. Self-use internal utilities do not satisfy the public Direct Post guidelines. Leave `TIKTOK_AUDITED=false` unless the app has the relevant approval. A flag cannot obtain access. The creator must choose visibility and consent in the dashboard. Agents can prepare drafts and, in inbox mode, schedule a transfer the user has approved. TikTok accepts up to five pending inbox transfers per profile in 24 hours and receives no caption with them. A completion without a public post ID requires review. For owned business accounts check eligibility for the separate [Business Accounts API](https://business-api.tiktok.com/portal/docs/accounts-api-overview/v1.3).
 
 Check [content sharing requirements](https://developers.tiktok.com/doc/content-sharing-guidelines), [file transfer](https://developers.tiktok.com/doc/content-posting-api-media-transfer-guide), [post status](https://developers.tiktok.com/doc/content-posting-api-reference-get-video-status) and [webhook verification](https://developers.tiktok.com/doc/webhooks-verification).
+
+## LinkedIn
+
+1. Create an app in the [LinkedIn developer portal](https://www.linkedin.com/developers/apps). LinkedIn requires a company Page to associate with it. Add **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**. Both are self-service and cover publishing to the profile of the member who signs in.
+2. Under Auth, register the exact `/api/connect/callback/linkedin` URL. Set `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` on Web and Worker, and add `linkedin` to `LIVE_PROVIDERS` on both.
+3. To publish as a Page, request the [Community Management API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview). LinkedIn reviews the request and only accepts registered organizations. Use a separate app if LinkedIn asks for it to be the only product. Once approved, set `LINKEDIN_PAGES=true` on both services and reconnect with a Page administrator.
+
+Access lasts 60 days. LinkedIn only issues refresh tokens to selected partners, so plan to reconnect. Videos are uploaded in parts and posted once LinkedIn finishes processing them. LoroPost accepts one MP4 from 3 seconds to 30 minutes and 500 MB, and text up to 3,000 characters. Hashtags work. Mentions are sent as plain text.
+
+Versioned endpoints expire about a year after release. `LINKEDIN_VERSION` overrides the tested month (`YYYYMM`) without a new build. Check the [migration notes](https://learn.microsoft.com/en-us/linkedin/marketing/integrations/migrations) before changing it.
 
 ## Verification before a pilot
 

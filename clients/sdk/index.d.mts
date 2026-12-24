@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-export type Network = "instagram" | "facebook" | "youtube" | "tiktok";
+export type Network = "instagram" | "facebook" | "youtube" | "tiktok" | "linkedin";
 export type MediaType = "image/png" | "image/jpeg" | "video/mp4";
 export type Brand = { id: string; name: string; timezone: string; simulated: boolean };
 export type Account = {
@@ -9,6 +9,8 @@ export type Account = {
   state: string;
   lastSyncedAt: string | null;
   syncError: string | null;
+  /** Reconnect before this date. Null when the access renews itself. */
+  renewBy: string | null;
   behavior?: string | null;
 };
 export type Asset = {
@@ -24,27 +26,35 @@ export type Asset = {
   createdAt: string;
 };
 type Fields = { title?: string; text?: string; mediaIds?: string[] };
-export type Variant = Fields & {
-  accountId: string;
-  coverId?: string;
-  privacy?:
-    | "private"
-    | "unlisted"
-    | "public"
-    | "SELF_ONLY"
-    | "MUTUAL_FOLLOW_FRIENDS"
-    | "FOLLOWER_OF_CREATOR"
-    | "PUBLIC_TO_EVERYONE";
-  madeForKids?: boolean;
-  synthetic?: boolean;
-  allowComment?: boolean;
-  allowDuet?: boolean;
-  allowStitch?: boolean;
-  commercial?: boolean;
-  branded?: boolean;
-  ownBrand?: boolean;
-};
-export type Content = Fields & { targets: Variant[] };
+/** Shared by every account that supports them. An empty comment on a variant skips that account. */
+type Extras = { coverId?: string; firstComment?: string };
+export type CreatorMode = "inbox" | "direct";
+export type Variant = Fields &
+  Extras & {
+    accountId: string;
+    coverTimeMs?: number;
+    tags?: string[];
+    category?: string;
+    language?: string;
+    notifySubscribers?: boolean;
+    privacy?:
+      | "private"
+      | "unlisted"
+      | "public"
+      | "SELF_ONLY"
+      | "MUTUAL_FOLLOW_FRIENDS"
+      | "FOLLOWER_OF_CREATOR"
+      | "PUBLIC_TO_EVERYONE";
+    madeForKids?: boolean;
+    synthetic?: boolean;
+    allowComment?: boolean;
+    allowDuet?: boolean;
+    allowStitch?: boolean;
+    commercial?: boolean;
+    branded?: boolean;
+    ownBrand?: boolean;
+  };
+export type Content = Fields & Extras & { targets: Variant[] };
 type Observation = {
   metric: string;
   value: number;
@@ -90,7 +100,7 @@ export type Post = {
   id: string;
   brandId: string;
   revision: number;
-  content: Required<Content>;
+  content: Required<Fields> & Extras & { targets: Variant[] };
   status: string;
   state: string;
   scheduledAt: string | null;
@@ -114,7 +124,15 @@ type Piece = Selected & { postId: string };
 type Revision = Piece & { revision: number };
 type Upload = Selected & Key & { name: string; mime: MediaType; size: number };
 type Destinations = { items: Account[] };
-type Schedule = { postId: string; revision: number; at: string; timezone: string };
+type Schedule = {
+  postId: string;
+  revision: number;
+  at: string;
+  timezone: string;
+  creatorMode?: CreatorMode;
+};
+/** Findings that do not stop a schedule. */
+type Warning = { accountId: string; code: string };
 type Slot = { avoidConflicts?: boolean };
 type Batch = Selected & { rows: Schedule[] };
 type Report = Selected & {
@@ -128,8 +146,9 @@ type Preview = {
   revision: number;
   valid: boolean;
   issues: { accountId: string; code: string }[];
+  warnings: Warning[];
   variants: (Variant & Required<Fields> & { account: string; network: Network })[];
-  creatorMode?: "direct" | "inbox";
+  creatorMode?: CreatorMode;
   nativeEligible: boolean;
 };
 type Draft = { postId: string; revision: number; status: "draft" };
@@ -139,6 +158,7 @@ type Reservation = {
   status: "scheduled";
   scheduledAt: string;
   timezone: string;
+  warnings?: Warning[];
 };
 type Paged<T> = { items: T[]; hasMore: boolean };
 type Calendar = Selected &
@@ -183,6 +203,8 @@ export type AccessState = "granted" | "missing" | "unverified" | "simulated" | "
 type Capability = {
   publishPermission: AccessState;
   analyticsPermission: AccessState;
+  commentPermission: AccessState;
+  coverPermission: AccessState;
   nativeSchedule: boolean;
   accountId: string;
   state: string;
@@ -216,13 +238,13 @@ export type Requests = {
   preview_post: Revision;
   schedule_post: Selected & Key & Schedule & Slot;
   reschedule_post: Selected & Key & Schedule & Slot;
-  publish_now: Revision & Key;
+  publish_now: Revision & Key & { creatorMode?: CreatorMode };
   preview_bulk: Batch;
   bulk_schedule: Batch & Key & Slot & { acceptedConflictIds?: string[] };
   cancel_schedule: Revision & Key;
   get_post: Piece;
   get_post_results: Piece;
-  retry_failed_targets: Revision & Key & { accountIds: string[] };
+  retry_failed_targets: Revision & Key & { accountIds: string[]; creatorMode?: CreatorMode };
   get_analytics: Report;
   get_timeseries: Report & { metric: string };
   get_top_posts: Report & { metric?: string };
@@ -255,7 +277,7 @@ export type Results = {
     valid: boolean;
     rows: (
       | { index: number; valid: true; conflict: boolean; postId: string }
-      | { index: number; valid: false; code: string; fields?: unknown }
+      | { index: number; valid: false; code: string; fields?: unknown; creatorMode?: CreatorMode }
     )[];
   };
   bulk_schedule: { scheduled: Reservation[] };
