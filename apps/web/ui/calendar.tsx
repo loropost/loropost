@@ -3,7 +3,7 @@ import { Bulk } from "./bulk";
 import { useState } from "react";
 import { useSearch, SearchBox } from "./search";
 import { Temporal } from "@js-temporal/polyfill";
-import { ChevronLeft, ChevronRight, CalendarDays, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, CalendarDays, List, Plus } from "lucide-react";
 import { localTime } from "@loro/contracts/time";
 import {
   useStudio,
@@ -15,14 +15,17 @@ import {
   dateLabel,
   Empty,
 } from "./common";
-import { PostList, type ListResponse } from "./home";
+import type { ListResponse } from "./home";
+import { Agenda } from "./calendar-list";
 import { useLabels } from "./planning";
 import type { Post } from "@loro/contracts/index";
 export function Calendar() {
   const { brand, accounts, edit, inspect, t, language, navigate, calendarView } = useStudio();
   const today = Temporal.Now.plainDateISO(brand.timezone);
   const [cursor, setCursor] = useState(today),
-    [mode, setMode] = useState<"month" | "week" | "list">(calendarView ? "list" : "month");
+    // The same dates and filters feed both views. Only the list can show every date at once.
+    [view, setView] = useState<"calendar" | "list">(calendarView ? "list" : "calendar"),
+    [span, setSpan] = useState<"month" | "week" | "all">(calendarView ? "all" : "month");
   const [account, setAccount] = useState(""),
     [network, setNetwork] = useState(""),
     [label, setLabel] = useState(""),
@@ -36,7 +39,8 @@ export function Calendar() {
     label,
     state,
     network,
-    mode,
+    view,
+    span,
     cursor,
     order,
   ]);
@@ -50,12 +54,17 @@ export function Calendar() {
     setOrder("recent");
   }
   const monthStart = cursor.with({ day: 1 });
-  const first = mode === "week" ? cursor : monthStart;
-  const start = first.subtract({ days: first.dayOfWeek - 1 });
-  const count =
-    mode === "week" ? 7 : Math.ceil((monthStart.daysInMonth + monthStart.dayOfWeek - 1) / 7) * 7;
+  const first = span === "week" ? cursor : monthStart;
+  // The grid completes its first and last week. The list keeps to the month.
+  const exact = view === "list" && span === "month";
+  const start = exact ? monthStart : first.subtract({ days: first.dayOfWeek - 1 });
+  const count = exact
+    ? monthStart.daysInMonth
+    : span === "week"
+      ? 7
+      : Math.ceil((monthStart.daysInMonth + monthStart.dayOfWeek - 1) / 7) * 7;
   const end = start.add({ days: count });
-  const inRange = mode !== "list";
+  const inRange = span !== "all";
   const days = Array.from({ length: count }, (_, index) => start.add({ days: index }));
   const dateString = (date: Temporal.PlainDate) =>
     date.toZonedDateTime(brand.timezone).toInstant().toString();
@@ -79,23 +88,44 @@ export function Calendar() {
     grouped.get(key)!.push(post);
   }
   const move = (step: number) =>
-    setCursor(cursor.add(mode === "week" ? { weeks: step } : { months: step }));
+    setCursor(cursor.add(span === "week" ? { weeks: step } : { months: step }));
   return (
     <div className="flow">
       <div className="toolbar-row">
-        <div className="segmented">
-          {(["month", "week", "list"] as const).map((item) => (
-            <button
-              key={item}
-              aria-pressed={mode === item}
-              onClick={() => {
-                setMode(item);
-                if (state === "draft" && item !== "list") setState("");
-              }}
-            >
-              {t(item)}
-            </button>
-          ))}
+        <div className="row wrap">
+          <div className="segmented" role="group" aria-label={t("viewAs")}>
+            {(["calendar", "list"] as const).map((item) => (
+              <button
+                key={item}
+                aria-pressed={view === item}
+                onClick={() => {
+                  setView(item);
+                  if (item === "list") return;
+                  if (span === "all") setSpan("month");
+                  if (state === "draft") setState("");
+                }}
+              >
+                {item === "calendar" ? <CalendarDays size={16} /> : <List size={16} />}
+                {t(item)}
+              </button>
+            ))}
+          </div>
+          <div className="segmented" role="group" aria-label={t("dates")}>
+            {(view === "list" ? (["month", "week", "all"] as const) : (["month", "week"] as const)).map(
+              (item) => (
+                <button
+                  key={item}
+                  aria-pressed={span === item}
+                  onClick={() => {
+                    setSpan(item);
+                    if (state === "draft" && item !== "all") setState("");
+                  }}
+                >
+                  {t(item === "all" ? "allDates" : item)}
+                </button>
+              ),
+            )}
+          </div>
         </div>
         <Bulk />
       </div>
@@ -148,7 +178,11 @@ export function Calendar() {
           aria-label={t("status")}
           value={state}
           onChange={(event) => {
-            if (event.target.value === "draft") setMode("list");
+            // Drafts have no date, so no month or week contains them.
+            if (event.target.value === "draft") {
+              setView("list");
+              setSpan("all");
+            }
             setState(event.target.value);
           }}
         >
@@ -227,20 +261,35 @@ export function Calendar() {
         ) : filtered && !data.items.length ? (
           <Empty icon={<CalendarDays />} title={t("noMatchingPosts")}>
             {inRange && (
-              <button className="secondary" onClick={() => setMode("list")}>
+              <button
+                className="secondary"
+                onClick={() => {
+                  setView("list");
+                  setSpan("all");
+                }}
+              >
                 {t("searchAllDates")}
               </button>
             )}
           </Empty>
-        ) : mode === "list" ? (
+        ) : view === "list" ? (
           data.items.length ? (
-            <PostList posts={data.items} />
+            <Agenda
+              key={span + cursor.toString()}
+              posts={data.items}
+              newest={!inRange && order === "recent"}
+              folded={inRange && !state && !search}
+            />
           ) : (
-            <Empty icon={<CalendarDays />} title={t("emptySchedule")} />
+            <Empty
+              icon={<CalendarDays />}
+              title={t(inRange ? "emptyRange" : "emptySchedule")}
+              detail={inRange ? undefined : t("emptyScheduleHelp")}
+            />
           )
         ) : (
           <div className="calendar-scroll">
-            <div className={"calendar-grid " + mode}>
+            <div className={"calendar-grid " + span}>
               {days.slice(0, 7).map((day) => (
                 <b className="weekday" key={day.toString()}>
                   {dateLabel(day.toString() + "T12:00Z", language, "UTC", { weekday: "short" })}
@@ -254,7 +303,7 @@ export function Calendar() {
                     className={
                       "date-cell" +
                       (date.equals(today) ? " current" : "") +
-                      (mode === "month" && date.month !== cursor.month ? " outside" : "")
+                      (span === "month" && date.month !== cursor.month ? " outside" : "")
                     }
                     key={key}
                   >

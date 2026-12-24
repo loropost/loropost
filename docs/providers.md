@@ -26,7 +26,7 @@ After authorization, check the profile, platform and destination brand. Open **V
 
 For eligible profiles LoroPost uses the photo provided by the existing profile request. See [YouTube channel snippets](https://developers.google.com/youtube/v3/docs/channels#snippet), [TikTok user info](https://developers.tiktok.com/doc/tiktok-api-v2-get-user-info), [Instagram profiles](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user) and [Facebook Pages](https://developers.facebook.com/docs/graph-api/reference/page/). No additional permissions are requested for photos. Initials appear when a network omits its image or returns an unsupported image.
 
-The server retrieves eligible thumbnails without forwarding provider credentials, strips metadata and keeps a small WebP. The selection expires after ten minutes. The dashboard reads connected thumbnails through a session restricted to the workspace, brand and account. The worker refreshes them with profile data. Disconnect clears them immediately and stale thumbnails expire after 29 days. Apply migration 017 with the worker before updating the dashboard.
+The server retrieves eligible thumbnails without forwarding provider credentials, strips metadata and keeps a small WebP. The selection expires after ten minutes. The dashboard reads connected thumbnails through a session restricted to the workspace, brand and account. The worker refreshes them with profile data. Post covers follow the same rules. Disconnect clears them immediately and stale thumbnails expire after 29 days. Apply migrations 017 and 021 with the worker before updating the dashboard.
 
 ## Preparation
 
@@ -104,7 +104,7 @@ If a Page is missing from the picker, use **Missing a Facebook Page?** in Connec
 
 LoroPost checks the managed Pages list and respects any explicit task restrictions. For a missing ID it requests a [specific Page token](https://www.postman.com/meta/facebook/http-request/23987686-3140b0f8-248a-4107-87ae-f321759ac3c7) and checks the Page identity again using that token. The [Page field](https://developers.facebook.com/docs/graph-api/reference/page/) `can_post` checks publishing access when the list omits the Page. An explicit denial blocks the connection. Missing confirmation is shown as unverified. An ID alone never authorizes a connection. Meta can [omit Pages linked to a business](https://developers.facebook.com/docs/graph-api/changelog/non-versioned-changes/nvc-2023) depending on the portfolio role and permissions. This lookup requests no additional permissions.
 
-For the latest 25 Page posts, LoroPost uses [aggregate Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) for views, reactions and comment activity. This sync reads no individual reactions or comment text. See [Comments](#comments) for the separate page that does. If Insights is unavailable, the dashboard can still show available Page counters, shares and Reels.
+For recent Page posts, LoroPost uses [aggregate Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) for views, reactions and comment activity. This sync reads no individual reactions or comment text. See [Comments](#comments) for the separate page that does. If Insights is unavailable, the dashboard can still show available Page counters, shares and Reels.
 
 ### Legacy Instagram Login and Facebook Pages
 

@@ -194,8 +194,8 @@ test("queues, repeating posts, feeds, labels, alerts and comments work from the 
     await page.getByRole("link", { name: "Calendar" }).click();
     await main.getByRole("button", { name: "List" }).click();
     await main.getByLabel("Label").selectOption({ label: "Series" });
-    await expect(main.locator(".post-row")).toHaveCount(1);
-    await expect(main.locator(".post-row")).toContainText("Harbour walk");
+    await expect(main.locator(".agenda-row")).toHaveCount(1);
+    await expect(main.locator(".agenda-row")).toContainText("Harbour walk");
     await capture("calendar");
 
     await page.getByRole("link", { name: "Comments" }).click();

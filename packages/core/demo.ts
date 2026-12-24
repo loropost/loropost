@@ -5,7 +5,7 @@ import { type Db, first } from "../db/index";
 import { type Actor, ensure, requireScope, demoEnabled } from "./security";
 import { beginUpload, storage, bucket, removeObject } from "./storage";
 import { saveDraft, schedule } from "./posts";
-import { saveMetrics, type Observation, type SyncAccount } from "./analytics";
+import { beginning, saveMetrics, savePublished, type Observation, type SyncAccount } from "./analytics";
 import { postcards } from "./postcards";
 
 const subjects = [
@@ -173,12 +173,28 @@ export async function fillExample(db: Db, actor: Actor, brand: Brand) {
           likes: Math.floor(views / 13),
           comments: Math.floor(views / 100),
           shares: Math.floor(views / 55),
+          ...(n === 0 ? { saves: Math.floor(views / 70) } : {}),
         })) {
-          samples[n].push({ remoteId, metric, value, remoteTitle: title, format: "image" });
+          // Counters climb quickly at first and settle after a few days, as real posts do.
+          const age = Math.floor((Date.now() - posted.getTime()) / day);
+          for (let left = age; left >= 0; left--)
+            samples[n].push({
+              remoteId,
+              metric,
+              value: Math.round(
+                (value * (1 - Math.exp(-(age - left + 0.7) / 2))) / (1 - Math.exp(-(age + 0.7) / 2)),
+              ),
+              period: new Date(Date.now() - left * day).toISOString().slice(0, 10),
+              remoteTitle: title,
+              format: "image",
+            });
         }
       }
     }
-    for (const [i, account] of accounts.entries()) await saveMetrics(db, account, samples[i]);
+    for (const [i, account] of accounts.entries()) {
+      await saveMetrics(db, account, samples[i]);
+      await savePublished(db, account, { samples: [], listedFrom: beginning });
+    }
   } catch (error) {
     await Promise.allSettled(keys.map(removeObject));
     throw error;

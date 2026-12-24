@@ -31,8 +31,11 @@ type StoredPost = {
   timezone: string;
   createdAt: Date;
   updatedAt: Date;
+  videoId: string | null;
 };
-const columns = `p.id,p.brand_id AS "brandId",p.revision,p.status,p.timezone,p.scheduled_at AS "scheduledAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",r.content`;
+const columns = `p.id,p.brand_id AS "brandId",p.revision,p.status,p.timezone,p.scheduled_at AS "scheduledAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",r.content,
+ (SELECT a.id FROM post_media pm JOIN media_assets a ON a.id=pm.media_id WHERE pm.post_id=p.id AND pm.revision=p.revision
+  AND a.mime='video/mp4' AND a.status='ready' ORDER BY a.created_at,a.id LIMIT 1) AS "videoId"`;
 const common = `FROM posts p JOIN post_revisions r ON p.id=r.post_id AND p.revision=r.revision
  WHERE p.workspace_id=$1 AND p.brand_id=$2 AND ($3::uuid[] IS NULL OR NOT EXISTS(
  SELECT 1 FROM post_targets hidden WHERE hidden.post_id=p.id AND hidden.revision=p.revision AND NOT (hidden.account_id=ANY($3))))`;

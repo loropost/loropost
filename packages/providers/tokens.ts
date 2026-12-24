@@ -178,10 +178,11 @@ export async function disconnect(db: Db, id: string, external = false) {
   }
   const tombstone = "disconnected-" + nonce();
   await db.query(
-    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL,profile_checked_at=NULL,profile_handle=NULL,profile_image=NULL,profile_image_at=NULL,sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1",
+    "UPDATE social_accounts SET state='disconnected',remote_id=$2,name='Disconnected',grant_id=NULL,sync_error=NULL,last_synced_at=NULL,next_sync_at=NULL,profile_checked_at=NULL,profile_handle=NULL,profile_image=NULL,profile_image_at=NULL,sync_lease_id=NULL,sync_lease_until=NULL,posts_from=NULL,posts_checked_at=NULL WHERE id=$1",
     [id, tombstone],
   );
   await db.query("DELETE FROM metric_samples WHERE account_id=$1", [id]);
+  await db.query("DELETE FROM remote_posts WHERE account_id=$1", [id]);
   await db.query(
     // A post with a receipt is already public and was only waiting for its first comment.
     `UPDATE post_targets SET state=CASE WHEN state='queued' THEN 'cancelled' WHEN state NOT IN ('sending','processing') THEN state
@@ -225,6 +226,11 @@ export async function expireProviderData() {
   await pool().query(
     `DELETE FROM metric_samples WHERE source='youtube' AND collected_at<now()-interval '29 days'`,
   );
+  await pool().query(`DELETE FROM remote_posts p USING social_accounts a, brands b
+    WHERE a.id=p.account_id AND b.id=a.brand_id AND a.network='youtube' AND NOT b.simulated
+      AND p.seen_at<now()-interval '29 days'`);
+  await pool().query(`UPDATE remote_posts SET thumbnail=NULL,thumbnail_at=NULL
+    WHERE thumbnail_at<now()-interval '29 days'`);
   await pool().query("DELETE FROM pending_revocations WHERE created_at<now()-interval '6 days'");
   await pool()
     .query(`UPDATE post_targets t SET remote_erased_at=now(),remote_id=NULL,remote_url=NULL,checkpoint=NULL,remote_checked_at=NULL

@@ -79,8 +79,7 @@ test("light is the default, the accessible theme switch persists from login thro
     await expect(page.locator(".date-cell").first()).toBeVisible();
     await capture("dark-calendar");
     await page.getByRole("link", { name: "Analíticas" }).click();
-    await expect(page.locator(".chart .ins-curve")).toHaveCount(4);
-    await expect(page.locator(".chart .ins-curve").first().locator("circle")).toHaveCount(30);
+    await expect(page.locator(".chart .ins-band")).toHaveCount(30);
     await capture("dark-analytics");
     await page.getByRole("link", { name: "Conexiones" }).click();
     await expect(page.locator(".guide-tile")).toHaveCount(5);

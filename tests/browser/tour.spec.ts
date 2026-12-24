@@ -74,20 +74,21 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     execFileSync(process.execPath, ["--import", "tsx", "scripts/demo.ts"], { env: app.env });
     expect((await app.db.query("SELECT count(*)::int AS brands FROM brands")).rows[0].brands).toBe(1);
     await page.getByRole("link", { name: "Analytics" }).click();
-    await expect(page.locator(".ins-stat")).toHaveCount(4);
+    await expect(page.locator(".ins-stat")).toHaveCount(10);
     await capture("insights");
     await page.getByRole("button", { name: "Instagram", exact: true }).click();
-    await expect(page.locator(".chart circle")).toHaveCount(30);
+    await expect(page.locator(".chart .ins-band")).toHaveCount(30);
     await page.locator(".ins-tabs").getByRole("button", { name: "Posts" }).click();
     await expect(page.locator(".ranking")).toHaveCount(11);
-    await page.locator(".ins-tabs").getByRole("button", { name: "Overview" }).click();
+    await page.locator(".ins-tabs").getByRole("button", { name: "Channels" }).click();
     await page.getByRole("button", { name: "90 days" }).click();
     await expect(page.locator(".chart circle")).toHaveCount(90);
     const event = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export CSV" }).click();
     const csv = await readFile(await (await event).path(), "utf8");
     expect(csv.split("\r\n")).toHaveLength(361);
-    expect(csv.startsWith("period,timezone,source,")).toBeTruthy();
+    // The mark at the start lets spreadsheets read accents.
+    expect(csv.startsWith("\uFEFFperiod,timezone,source,")).toBeTruthy();
     await app.db.query(
       "DELETE FROM metric_samples WHERE period=current_date-3 AND remote_id='' AND source='demo'",
     );
@@ -95,7 +96,8 @@ test("opt-in example, scoped metrics, export, batch review and brand switching",
     await expect(page.locator(".chart circle")).toHaveCount(6);
     await expect(page.locator('.chart path[fill="none"]')).toHaveCount(2);
     await expect(page.getByText(/Gaps are left blank/)).toBeVisible();
-    await page.locator(".ranking").first().click();
+    await page.locator(".ins-tabs").getByRole("button", { name: "Overview" }).click();
+    await page.locator(".ins-gallery button").first().click();
     await expect(page.getByRole("heading", { name: "Post metrics" })).toBeVisible();
     await page.getByRole("link", { name: "Settings" }).click();
     const brandEvent = page.waitForEvent("download");

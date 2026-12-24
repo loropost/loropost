@@ -120,6 +120,7 @@ const piece = z.strictObject({
   scheduledAt: date.nullable(),
   createdAt: date,
   updatedAt: date,
+  videoId: id.nullable(),
   content,
   targets: z.array(target),
   labels: z.array(z.strictObject({ id, name: text, color: text })),

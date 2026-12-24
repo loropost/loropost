@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { Temporal } from "@js-temporal/polyfill";
-import type { Collection, Observation, SyncAccount } from "../core/analytics";
+import { pool } from "../db/index";
+import {
+  beginning,
+  type Collection,
+  type Observation,
+  type PublishedPost,
+  type SyncAccount,
+} from "../core/analytics";
 import { linkedinHeaders, linkedinOwner, linkedinUrl, postUrn } from "./linkedin";
 import { organization } from "./linkedin-login";
 import { accessToken } from "./tokens";
@@ -9,14 +16,19 @@ import {
   channelSnippet,
   pagePicture,
   photoField,
+  postCover,
+  postUrl,
   profileHandle,
   thumbnail,
 } from "./profile";
 import { bearer, request, query, graph, tiktok, youtube, identifier, ProviderError } from "./http";
 type Results = Collection;
 type Entry = { id?: string; title?: string; format?: string };
-function collector(token: string) {
-  const output: Results = { samples: [] };
+type Listed = Omit<PublishedPost, "publishedAt"> & { publishedAt?: string | number };
+// A full pass covers twice the longest report, so it can be compared with the period before.
+const history = { posts: 300, days: 185 };
+function collector(account: SyncAccount, token: string) {
+  const output: Results = { samples: [], published: [] };
   const options = { headers: bearer(token) };
   function add(entry: Entry, values: Record<string, unknown>, attributes: Partial<Observation> = {}) {
     for (const [metric, raw] of Object.entries(values)) {
@@ -45,8 +57,57 @@ function collector(token: string) {
           : "partial_metrics";
     }
   }
-  return { add, optional, output, options };
+  function publish({ publishedAt, url, title, ...post }: Listed) {
+    if (!publishedAt) return;
+    const date = new Date(typeof publishedAt === "number" ? publishedAt * 1000 : publishedAt);
+    if (Number.isNaN(date.getTime()) || date.getTime() > Date.now() + 86400000) return;
+    output.published!.push({
+      ...post,
+      title: title?.trim() || undefined,
+      publishedAt: date.toISOString(),
+      url: postUrl(account.network, url),
+    });
+    return date.getTime();
+  }
+  // Listings go from newest to oldest. Later pages never put the first one at risk.
+  async function listing(
+    read: (cursor?: string) => Promise<{ dates: (number | undefined)[]; next?: string }>,
+  ) {
+    let cursor: string | undefined,
+      count = 0,
+      oldest = Infinity;
+    for (;;) {
+      let page;
+      try {
+        page = await read(cursor);
+      } catch (error) {
+        if (!cursor) throw error;
+        output.warning ??= "partial_metrics";
+        return;
+      }
+      count += page.dates.length;
+      oldest = Math.min(oldest, ...page.dates.map((date) => date ?? Infinity));
+      if (!page.next || page.next === cursor) {
+        output.listedFrom = beginning;
+        return;
+      }
+      if (!account.deep) return;
+      if (count >= history.posts || oldest < Date.now() - history.days * 86400000) {
+        if (Number.isFinite(oldest)) output.listedFrom = new Date(oldest).toISOString();
+        return;
+      }
+      cursor = page.next;
+    }
+  }
+  return { add, optional, publish, listing, output, options };
 }
+const paging = z
+  .object({ next: z.string().optional(), cursors: z.object({ after: z.string().max(2048) }).nullish() })
+  .nullish()
+  .catch(undefined);
+// Never follow arbitrary paging links. Only their cursor is used.
+const after = (page: z.infer<typeof paging>) => (page?.next ? page.cursors?.after : undefined);
+const instant = z.union([z.string(), z.number()]).optional().catch(undefined);
 const count = z.union([z.number(), z.string()]).nullish();
 const insights = z.object({
   data: z.array(
@@ -58,7 +119,7 @@ const insights = z.object({
   ),
 });
 async function instagramStats(account: SyncAccount, token: string) {
-  const { options, add, optional, output } = collector(token);
+  const { options, add, optional, publish, listing, output } = collector(account, token);
   const path = graph("instagram", identifier.parse(account.remoteId));
   const profile = await request(
     z.object({
@@ -73,46 +134,85 @@ async function instagramStats(account: SyncAccount, token: string) {
   output.profileName = profileHandle(profile.username);
   output.profileImage = await thumbnail("instagram", profile.profile_picture_url);
   add({}, { followers: profile.followers_count, posts: profile.media_count });
-  const media = await request(
-    z.object({
-      data: z.array(
-        z.object({
-          id: identifier,
-          caption: z.string().optional(),
-          media_type: z.string(),
-          like_count: count,
-          comments_count: count,
+  let expanded = true;
+  await listing(async (cursor) => {
+    const read = (fields: string) =>
+      request(
+        instagramMedia,
+        query(path + "/media", { fields, limit: "25", ...(cursor ? { after: cursor } : {}) }),
+        options,
+      );
+    // One request returns the insights of every item. Fall back to separate reads if refused.
+    const media = expanded
+      ? await read(instagramFields + ",insights.metric(" + instagramInsights + ")").catch((error) => {
+          if (!refused(error)) throw error;
+          expanded = false;
+          return read(instagramFields);
+        })
+      : await read(instagramFields);
+    const dates = [];
+    for (const [index, item] of media.data.entries()) {
+      const entry = {
+        id: item.id,
+        title: item.caption,
+        format: item.media_type === "VIDEO" ? "video" : "image",
+      };
+      add(entry, { likes: item.like_count, comments: item.comments_count });
+      dates.push(
+        publish({
+          ...entry,
+          publishedAt: item.timestamp,
+          url: item.permalink ?? undefined,
+          image: item.thumbnail_url || item.media_url,
         }),
-      ),
-    }),
-    query(path + "/media", { fields: "id,caption,media_type,like_count,comments_count", limit: "25" }),
-    options,
-  );
-  for (const [index, item] of media.data.entries()) {
-    const entry = {
-      id: item.id,
-      title: item.caption,
-      format: item.media_type === "VIDEO" ? "video" : "image",
-    };
-    add(entry, { likes: item.like_count, comments: item.comments_count });
-    if (index < 10)
-      await optional(async () => {
-        const result = await request(
-          insights,
-          query(graph("instagram", item.id + "/insights"), { metric: "views,reach,saved,shares" }),
-          options,
+      );
+      const record = (stats: z.infer<typeof insights>) => {
+        for (const stat of stats.data)
+          if (instagramInsights.split(",").includes(stat.name))
+            add(entry, {
+              [stat.name === "saved" ? "saves" : stat.name]:
+                stat.total_value?.value ?? stat.values?.[0]?.value,
+            });
+      };
+      if (item.insights) record(item.insights);
+      else if (!expanded && !cursor && index < 10)
+        await optional(async () =>
+          record(
+            await request(
+              insights,
+              query(graph("instagram", item.id + "/insights"), { metric: instagramInsights }),
+              options,
+            ),
+          ),
         );
-        for (const stat of result.data) {
-          if (!["views", "reach", "saved", "shares"].includes(stat.name)) continue;
-          add(entry, {
-            [stat.name === "saved" ? "saves" : stat.name]:
-              stat.total_value?.value ?? stat.values?.[0]?.value,
-          });
-        }
-      });
-  }
+    }
+    return { dates, next: after(media.paging) };
+  });
   return output;
 }
+const instagramInsights = "views,reach,saved,shares";
+const instagramFields =
+  "id,caption,media_type,like_count,comments_count,timestamp,permalink,thumbnail_url,media_url";
+const instagramMedia = z.object({
+  data: z.array(
+    z.object({
+      id: identifier,
+      caption: z.string().optional(),
+      media_type: z.string(),
+      like_count: count,
+      comments_count: count,
+      timestamp: instant,
+      permalink: z.string().nullish(),
+      thumbnail_url: photoField,
+      media_url: photoField,
+      insights: insights.nullish().catch(undefined),
+    }),
+  ),
+  paging,
+});
+const refused = (error: unknown) =>
+  error instanceof ProviderError &&
+  ["permission_denied", "provider_rejected", "invalid_response"].includes(error.kind);
 const facebookInsights = z.object({
   data: z.array(
     z.object({
@@ -127,12 +227,27 @@ const pagePosts = z.object({
       id: identifier,
       message: z.string().optional(),
       shares: z.object({ count }).optional(),
-      full_picture: z.string().optional(),
+      full_picture: photoField,
+      created_time: instant,
+      permalink_url: z.string().nullish(),
       insights: facebookInsights.nullish(),
     }),
   ),
+  paging,
 });
-const pagePostFields = "id,message,shares,full_picture";
+const pageReels = z.object({
+  data: z.array(
+    z.object({
+      id: identifier,
+      description: z.string().optional(),
+      views: count,
+      created_time: instant,
+      permalink_url: z.string().nullish(),
+      picture: photoField,
+    }),
+  ),
+});
+const pagePostFields = "id,message,shares,full_picture,created_time,permalink_url";
 const pagePostInsights =
   "insights.metric(post_media_view,post_activity_by_action_type,post_reactions_by_type_total)";
 
@@ -155,14 +270,15 @@ function facebookPostCounts(item: z.infer<typeof pagePosts>["data"][number]) {
       : undefined;
   return {
     views: metric("post_media_view"),
-    reactions,
-    comments: totals?.comment,
-    shares: item.shares?.count ?? totals?.share,
+    // A breakdown that arrives without an action means nobody did it.
+    reactions: reactions ?? (breakdown && !values.length ? 0 : undefined),
+    comments: totals && (totals.comment ?? 0),
+    shares: item.shares?.count ?? (totals && (totals.share ?? 0)),
   };
 }
 
 async function facebookStats(account: SyncAccount, token: string) {
-  const { options, add, optional, output } = collector(token);
+  const { options, add, optional, publish, listing, output } = collector(account, token);
   const path = graph("facebook", identifier.parse(account.remoteId));
   const profile = await request(
     z.object({
@@ -183,41 +299,98 @@ async function facebookStats(account: SyncAccount, token: string) {
   add({}, { followers: profile.followers_count });
   // Aggregate Insights avoid requesting individual users' comments or reactions.
   // Read every post's counters in one Graph request with field expansion.
-  const posts = (fields: string) =>
-    request(pagePosts, query(path + "/published_posts", { fields, limit: "25" }), options);
+  const items: z.infer<typeof pagePosts>["data"] = [];
+  let expanded = true;
+  await optional(() =>
+    listing(async (cursor) => {
+      const read = (fields: string) =>
+        request(
+          pagePosts,
+          query(path + "/published_posts", {
+            fields,
+            limit: "25",
+            ...(cursor ? { after: cursor } : {}),
+          }),
+          options,
+        );
+      const feed = expanded
+        ? await read(pagePostFields + "," + pagePostInsights).catch((error) => {
+            if (!refused(error)) throw error;
+            expanded = false;
+            output.warning = "partial_metrics";
+            return read(pagePostFields);
+          })
+        : await read(pagePostFields);
+      if (feed.data.some((item) => !item.insights?.data.length)) output.warning = "partial_metrics";
+      items.push(...feed.data);
+      return {
+        dates: feed.data.map((item) => Date.parse(String(item.created_time)) || undefined),
+        next: after(feed.paging),
+      };
+    }),
+  );
+  let reels: z.infer<typeof pageReels>["data"] = [];
   await optional(async () => {
-    const feed = await posts(pagePostFields + "," + pagePostInsights).catch((error) => {
-      if (
-        !(error instanceof ProviderError) ||
-        !["permission_denied", "provider_rejected", "invalid_response"].includes(error.kind)
-      )
-        throw error;
-      output.warning = "partial_metrics";
-      return posts(pagePostFields);
-    });
-    for (const item of feed.data) {
-      if (!item.insights?.data.length) output.warning = "partial_metrics";
-      add(
-        { id: item.id, title: item.message, format: item.full_picture ? "image" : "text" },
-        facebookPostCounts(item),
-      );
-    }
-  });
-  await optional(async () => {
-    const reels = await request(
-      z.object({
-        data: z.array(z.object({ id: identifier, description: z.string().optional(), views: count })),
+    const result = await request(
+      pageReels,
+      query(path + "/video_reels", {
+        fields: "id,description,views,created_time,permalink_url,picture",
+        limit: "25",
       }),
-      query(path + "/video_reels", { fields: "id,description,views", limit: "25" }),
       options,
     );
-    for (const reel of reels.data)
-      add({ id: reel.id, title: reel.description, format: "video" }, { views: reel.views });
+    reels = result.data;
   });
+  // A Reel is also a Page post with another identifier. Keep only the video one, which is
+  // what publishing returns, so nothing is counted twice.
+  const known = new Map(reels.map((reel) => [reel.id, reel]));
+  output.merged = [];
+  for (const item of items) {
+    const video =
+      /\/(?:reel|videos(?:\/[^/]+)*)\/(\d+)/.exec(item.permalink_url ?? "")?.[1] ??
+      reels.find((reel) => sameReel(reel, item))?.id;
+    const reel = video ? known.get(video) : undefined;
+    if (video) {
+      known.delete(video);
+      output.merged.push({ from: item.id, to: video });
+    }
+    const entry = {
+      id: video ?? item.id,
+      title: item.message ?? reel?.description,
+      format: video ? "video" : item.full_picture ? "image" : "text",
+    };
+    const counts = facebookPostCounts(item);
+    add(entry, { ...counts, views: counts.views ?? reel?.views });
+    publish({
+      ...entry,
+      publishedAt: item.created_time,
+      url: publicPage(item.permalink_url ?? reel?.permalink_url),
+      image: item.full_picture || reel?.picture,
+    });
+  }
+  for (const reel of known.values()) {
+    const entry = { id: reel.id, title: reel.description, format: "video" };
+    add(entry, { views: reel.views });
+    publish({
+      ...entry,
+      publishedAt: reel.created_time,
+      url: publicPage(reel.permalink_url),
+      image: reel.picture,
+    });
+  }
   return output;
 }
+const publicPage = (path?: string | null) =>
+  path?.startsWith("/") ? "https://www.facebook.com" + path : (path ?? undefined);
+function sameReel(
+  reel: z.infer<typeof pageReels>["data"][number],
+  post: z.infer<typeof pagePosts>["data"][number],
+) {
+  const gap = Date.parse(String(reel.created_time)) - Date.parse(String(post.created_time));
+  return !!reel.description && reel.description === post.message && Math.abs(gap) < 600000;
+}
 async function tiktokStats(account: SyncAccount, token: string) {
-  const { options, add, optional, output } = collector(token);
+  const { options, add, optional, publish, listing, output } = collector(account, token);
   const profile = await request(
     z.object({
       data: z.object({
@@ -242,46 +415,63 @@ async function tiktokStats(account: SyncAccount, token: string) {
   output.profileName = user.display_name;
   output.profileImage = await thumbnail("tiktok", user.avatar_url, undefined, user.avatar_url_100);
   add({}, { followers: user.follower_count, likes: user.likes_count, videos: user.video_count });
-  await optional(async () => {
-    const result = await request(
-      z.object({
-        data: z.object({
-          videos: z.array(
-            z.object({
-              id: identifier,
-              title: z.string().optional(),
-              view_count: count,
-              comment_count: count,
-              like_count: count,
-              share_count: count,
-            }),
-          ),
+  await optional(() =>
+    listing(async (cursor) => {
+      const { data } = await request(
+        tiktokVideos,
+        query(tiktok("video/list"), {
+          fields:
+            "id,title,video_description,create_time,share_url,cover_image_url,view_count,comment_count,like_count,share_count",
         }),
-      }),
-      query(tiktok("video/list"), {
-        fields: "id,title,view_count,comment_count,like_count,share_count",
-      }),
-      {
-        method: "POST",
-        headers: { ...options.headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ max_count: 20 }),
-      },
-    );
-    for (const item of result.data.videos)
-      add(
-        { id: item.id, title: item.title, format: "video" },
         {
+          method: "POST",
+          headers: { ...options.headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ max_count: 20, ...(cursor ? { cursor: Number(cursor) } : {}) }),
+        },
+      );
+      const dates = data.videos.map((item) => {
+        const entry = { id: item.id, title: item.title || item.video_description, format: "video" };
+        add(entry, {
           views: item.view_count,
           likes: item.like_count,
           comments: item.comment_count,
           shares: item.share_count,
-        },
-      );
-  });
+        });
+        return publish({
+          ...entry,
+          publishedAt: item.create_time,
+          url: item.share_url ?? undefined,
+          image: item.cover_image_url,
+        });
+      });
+      return { dates, next: data.has_more && data.cursor ? String(data.cursor) : undefined };
+    }),
+  );
   return output;
 }
+const tiktokVideos = z.object({
+  data: z.object({
+    videos: z.array(
+      z.object({
+        id: identifier,
+        title: z.string().optional(),
+        video_description: z.string().optional(),
+        create_time: z.number().optional().catch(undefined),
+        share_url: z.string().nullish(),
+        cover_image_url: photoField,
+        view_count: count,
+        comment_count: count,
+        like_count: count,
+        share_count: count,
+      }),
+    ),
+    has_more: z.boolean().optional(),
+    cursor: z.number().optional().catch(undefined),
+  }),
+});
+const cover = z.object({ url: photoField }).nullish();
 async function youtubeStats(account: SyncAccount, token: string, posts: string[]) {
-  const { options, add, optional, output } = collector(token);
+  const { options, add, optional, publish, listing, output } = collector(account, token);
   const profile = await request(
     z.object({
       items: z.array(
@@ -318,18 +508,32 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
     },
   );
   const ids = new Set(posts.filter((id) => identifier.safeParse(id).success));
-  await optional(async () => {
-    const videos = await request(
-      z.object({ items: z.array(z.object({ contentDetails: z.object({ videoId: identifier }) })) }),
-      query(youtube("playlistItems"), {
-        playlistId: channel.contentDetails.relatedPlaylists.uploads,
-        part: "contentDetails",
-        maxResults: "25",
-      }),
-      options,
-    );
-    for (const item of videos.items) ids.add(item.contentDetails.videoId);
-  });
+  await optional(() =>
+    listing(async (cursor) => {
+      const videos = await request(
+        z.object({
+          items: z.array(
+            z.object({ contentDetails: z.object({ videoId: identifier, videoPublishedAt: instant }) }),
+          ),
+          nextPageToken: identifier.optional().catch(undefined),
+        }),
+        query(youtube("playlistItems"), {
+          playlistId: channel.contentDetails.relatedPlaylists.uploads,
+          part: "contentDetails",
+          maxResults: "50",
+          ...(cursor ? { pageToken: cursor } : {}),
+        }),
+        options,
+      );
+      for (const item of videos.items) ids.add(item.contentDetails.videoId);
+      return {
+        dates: videos.items.map(
+          (item) => Date.parse(String(item.contentDetails.videoPublishedAt)) || undefined,
+        ),
+        next: videos.nextPageToken,
+      };
+    }),
+  );
   const requested = [...ids];
   for (let offset = 0; offset < requested.length; offset += 50)
     await optional(async () => {
@@ -339,7 +543,12 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
           items: z.array(
             z.object({
               id: identifier,
-              snippet: z.object({ channelId: identifier, title: z.string() }),
+              snippet: z.object({
+                channelId: identifier,
+                title: z.string(),
+                publishedAt: instant,
+                thumbnails: z.object({ medium: cover, maxres: cover }).nullish().catch(undefined),
+              }),
               statistics: z.object({ viewCount: count, likeCount: count, commentCount: count }),
             }),
           ),
@@ -355,14 +564,19 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
       for (const video of videos.items) {
         if (video.snippet.channelId !== channel.id || !group.includes(video.id)) continue;
         found.add(video.id);
-        add(
-          { id: video.id, title: video.snippet.title, format: "video" },
-          {
-            views: video.statistics.viewCount,
-            likes: video.statistics.likeCount,
-            comments: video.statistics.commentCount,
-          },
-        );
+        const entry = { id: video.id, title: video.snippet.title, format: "video" };
+        add(entry, {
+          views: video.statistics.viewCount,
+          likes: video.statistics.likeCount,
+          comments: video.statistics.commentCount,
+        });
+        const { publishedAt, thumbnails } = video.snippet;
+        publish({
+          ...entry,
+          publishedAt,
+          url: "https://www.youtube.com/watch?v=" + video.id,
+          image: thumbnails?.maxres?.url || thumbnails?.medium?.url,
+        });
       }
       checked.available.push(...found);
       checked.missing.push(...group.filter((id) => !found.has(id)));
@@ -400,7 +614,9 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
 }
 // LinkedIn only reports measurements for Pages the member administers.
 async function linkedinStats(account: SyncAccount, token: string, posts: string[]) {
-  const { add, optional, output } = collector(token);
+  const { add, optional, output } = collector(account, token);
+  // There is no listing to read. The posts delivered from here are the whole inventory.
+  output.listedFrom = beginning;
   const id = /^organization-(\d{1,20})$/.exec(account.remoteId)?.[1];
   if (!id) return output;
   const options = { headers: { ...bearer(token), ...linkedinHeaders() } };
@@ -484,14 +700,40 @@ export async function collectNetwork(
       return linkedinStats(account, token, posts);
   }
 }
+// Pictures rarely change. Each pass fetches a limited number of missing ones, newest first.
+async function attachCovers(account: SyncAccount, report: Collection) {
+  const known = await pool().query<{ remote_id: string }>(
+    "SELECT remote_id FROM remote_posts WHERE account_id=$1 AND thumbnail_at>now()-interval '21 days'",
+    [account.id],
+  );
+  const done = new Set(known.rows.map((row) => row.remote_id));
+  const missing = (report.published ?? [])
+    .filter((post) => post.image && !done.has(post.id))
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+    .slice(0, 80);
+  const deadline = Date.now() + 90000;
+  const fetchNext = async () => {
+    for (let post; Date.now() < deadline && (post = missing.shift());)
+      post.thumbnail = await postCover(account.network, post.image);
+  };
+  await Promise.all(Array.from({ length: 6 }, fetchNext));
+  return report;
+}
 export async function collect(account: SyncAccount, posts: string[]) {
   const who = { ...account, accountId: account.id };
   const token = await accessToken(who);
-  try {
-    return await collectNetwork(account, token, posts);
-  } catch (error) {
-    if (error instanceof ProviderError && error.kind === "reconnect" && account.network !== "facebook")
-      return collectNetwork(account, await accessToken(who, token), posts);
-    throw error;
-  }
+  const read = async () => {
+    try {
+      return await collectNetwork(account, token, posts);
+    } catch (error) {
+      if (
+        error instanceof ProviderError &&
+        error.kind === "reconnect" &&
+        account.network !== "facebook"
+      )
+        return collectNetwork(account, await accessToken(who, token), posts);
+      throw error;
+    }
+  };
+  return attachCovers(account, await read());
 }

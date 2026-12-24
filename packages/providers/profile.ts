@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ResizeOptions } from "sharp";
 import type { Network } from "../contracts/index";
 import { remote } from "./http";
 
@@ -10,7 +11,17 @@ const domains: Record<Network, string[]> = {
   tiktok: ["tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokcdn-in.com", "tiktokv.com"],
   linkedin: ["licdn.com"],
 };
-const maxBytes = 512 * 1024;
+// Post covers come from the same networks. YouTube uses a separate host for them.
+const coverHosts: Partial<Record<Network, string[]>> = { youtube: ["ytimg.com"] };
+const pages: Record<Network, string[]> = {
+  youtube: ["youtube.com"],
+  facebook: ["facebook.com"],
+  instagram: ["instagram.com"],
+  tiktok: ["tiktok.com"],
+  linkedin: ["linkedin.com"],
+};
+const under = (host: string, allowed: string[]) =>
+  allowed.some((name) => host === name || host.endsWith("." + name));
 export const photoField = z.string().max(4096).nullish().catch(undefined);
 export const pagePicture = z
   .object({
@@ -35,11 +46,23 @@ export function profileHandle(value?: string | null) {
   if (name && /^[\p{L}\p{M}\p{N}_.·-]{1,80}$/u.test(name)) return "@" + name;
 }
 
-export function photoUrl(network: Network, candidate?: string | null) {
+// Public address of a post. Drop tracking parameters and anything outside the network.
+export function postUrl(network: Network, candidate?: string | null) {
+  if (!candidate || candidate.length > 2048 || !URL.canParse(candidate)) return;
+  const url = new URL(candidate);
+  if (url.protocol !== "https:" || url.port || url.username || url.password) return;
+  if (!under(url.hostname, pages[network])) return;
+  for (const key of [...url.searchParams.keys()])
+    if (!["v", "story_fbid", "id", "fbid"].includes(key)) url.searchParams.delete(key);
+  url.hash = "";
+  return url.href;
+}
+
+export function photoUrl(network: Network, candidate?: string | null, cover = false) {
   if (!candidate || candidate.length > 4096 || !URL.canParse(candidate)) return;
   const url = new URL(candidate);
   if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash) return;
-  if (!domains[network].some((host) => url.hostname === host || url.hostname.endsWith("." + host)))
+  if (!under(url.hostname, [...domains[network], ...(cover ? (coverHosts[network] ?? []) : [])]))
     return;
   // Some TikTok image links carry an extra refresh parameter. Drop it before
   // fetching and leave the CDN's signed path and remaining query bytes intact.
@@ -74,6 +97,26 @@ function allowedFormat(data: Buffer) {
   );
 }
 
+type Shape = { source: number; stored: number; resize: ResizeOptions; quality: number };
+const avatar: Shape = {
+  source: 512 * 1024,
+  stored: 24576,
+  resize: { width: 192, height: 192, fit: "cover" },
+  quality: 82,
+};
+// Covers keep their proportions. The page decides how much of them to show.
+const poster: Shape = {
+  source: 3 * 1024 * 1024,
+  stored: 40960,
+  resize: { width: 480, height: 320, fit: "inside" },
+  quality: 74,
+};
+
+export async function postCover(network: Network, source?: string | null) {
+  const url = photoUrl(network, source, true);
+  return url && fetchThumbnail(url, 6000, poster);
+}
+
 // A missing photo must never block authorization, analytics or a token refresh.
 // No credentials, cross-origin redirects, vector inputs or original metadata.
 export async function thumbnail(
@@ -92,7 +135,7 @@ export async function thumbnail(
   return fetchThumbnail(alternate, remaining);
 }
 
-async function fetchThumbnail(url: URL, timeout: number): Promise<Buffer | undefined> {
+async function fetchThumbnail(url: URL, timeout: number, shape = avatar): Promise<Buffer | undefined> {
   try {
     const response = await remote(
       url,
@@ -105,7 +148,7 @@ async function fetchThumbnail(url: URL, timeout: number): Promise<Buffer | undef
     if (
       !response.ok ||
       !/^image\/(?:png|jpeg|webp)(?:;|$)/i.test(response.headers.get("content-type") || "") ||
-      Number(response.headers.get("content-length")) > maxBytes
+      Number(response.headers.get("content-length")) > shape.source
     ) {
       await reader.cancel();
       return;
@@ -116,7 +159,7 @@ async function fetchThumbnail(url: URL, timeout: number): Promise<Buffer | undef
       const part = await reader.read();
       if (part.done) break;
       size += part.value.byteLength;
-      if (size > maxBytes) {
+      if (size > shape.source) {
         await reader.cancel();
         return;
       }
@@ -127,11 +170,11 @@ async function fetchThumbnail(url: URL, timeout: number): Promise<Buffer | undef
     const { default: sharp } = await import("sharp");
     const result = await sharp(bytes, { limitInputPixels: 4_000_000, failOn: "error", pages: 1 })
       .rotate()
-      .resize(192, 192, { fit: "cover", withoutEnlargement: true })
-      .webp({ quality: 82, effort: 2 })
+      .resize({ ...shape.resize, withoutEnlargement: true })
+      .webp({ quality: shape.quality, effort: 2 })
       .timeout({ seconds: 2 })
       .toBuffer();
-    if (result.length <= 24576) return result;
+    if (result.length <= shape.stored) return result;
   } catch {
     // Preserve a previously verified thumbnail until the next successful refresh or expiry.
   }

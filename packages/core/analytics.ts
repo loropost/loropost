@@ -22,15 +22,34 @@ export type SyncAccount = {
   remoteId: string;
   grantId: string;
   state: string;
+  // Read the whole recent history once a day, and only the newest page on other passes.
+  deep?: boolean;
+};
+export type PublishedPost = {
+  id: string;
+  publishedAt: string;
+  title?: string;
+  format?: string;
+  url?: string;
+  // Temporary provider address. Only the re-encoded thumbnail is stored.
+  image?: string | null;
+  thumbnail?: Buffer;
 };
 export type Collection = {
   samples: Observation[];
+  published?: PublishedPost[];
+  // Set after a complete pass: every post published since this instant was listed.
+  listedFrom?: string;
+  // The same post under two identifiers, as Facebook does with Reels.
+  merged?: { from: string; to: string }[];
   warning?: string;
   profileName?: string;
   profileHandle?: string;
   profileImage?: Buffer | null;
   checkedVideos?: { available: string[]; missing: string[] };
 };
+// Marks a listing that reached the first post of the channel.
+export const beginning = "1970-01-01T00:00:00.000Z";
 export type Collect = (account: SyncAccount, posts: string[]) => Promise<Collection>;
 export async function saveMetrics(db: Db, account: SyncAccount, samples: Observation[]) {
   const source = account.simulated ? "demo" : account.network;
@@ -46,6 +65,78 @@ export async function saveMetrics(db: Db, account: SyncAccount, samples: Observa
  SELECT $1,$2,$3,coalesce(x."remoteId",''),x.metric,x.period,x.value,coalesce(x.unit,'count'),$4,x."remoteTitle",x.format,coalesce(x.timezone,'UTC') FROM jsonb_to_recordset($5) AS x("remoteId" text,metric text,period date,value numeric,unit text,"remoteTitle" text,format text,timezone text)
  ON CONFLICT(account_id,remote_id,metric,period) DO UPDATE SET value=excluded.value,unit=excluded.unit,collected_at=clock_timestamp(),source=excluded.source,remote_title=coalesce(excluded.remote_title,metric_samples.remote_title),format=coalesce(excluded.format,metric_samples.format),timezone=excluded.timezone`,
     [account.workspaceId, account.brandId, account.id, source, JSON.stringify([...unique.values()])],
+  );
+}
+const targetFormat = `CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_assets a ON pm.media_id=a.id WHERE pm.post_id=t.post_id AND pm.revision=t.revision AND a.mime='video/mp4') THEN 'video'
+ WHEN EXISTS(SELECT 1 FROM post_media pm WHERE pm.post_id=t.post_id AND pm.revision=t.revision) THEN 'image' ELSE 'text' END`;
+
+async function mergePosts(db: Db, account: SyncAccount, merged: { from: string; to: string }[]) {
+  if (!merged.length) return;
+  const values = [account.id, JSON.stringify(merged)];
+  const pairs = `jsonb_to_recordset($2) AS x("from" text,"to" text)`;
+  await db.query(
+    `DELETE FROM metric_samples o USING ${pairs}, metric_samples n WHERE o.account_id=$1 AND o.remote_id=x."from"
+      AND n.account_id=$1 AND n.remote_id=x."to" AND n.metric=o.metric AND n.period=o.period`,
+    values,
+  );
+  await db.query(
+    `UPDATE metric_samples m SET remote_id=x."to",format='video' FROM ${pairs} WHERE m.account_id=$1 AND m.remote_id=x."from"`,
+    values,
+  );
+  await db.query(
+    `DELETE FROM remote_posts p USING ${pairs} WHERE p.account_id=$1 AND p.remote_id=x."from"`,
+    values,
+  );
+}
+
+export async function savePublished(db: Db, account: SyncAccount, report: Collection) {
+  const posts = [...new Map((report.published ?? []).map((post) => [post.id, post])).values()];
+  if (posts.length)
+    await db.query(
+      `INSERT INTO remote_posts(workspace_id,brand_id,account_id,remote_id,published_at,title,format,url,thumbnail,thumbnail_at)
+      SELECT $1,$2,$3,x.id,x."publishedAt",x.title,x.format,x.url,decode(x.picture,'base64'),
+        CASE WHEN x.picture IS NOT NULL THEN clock_timestamp() END
+      FROM jsonb_to_recordset($4) AS x(id text,"publishedAt" timestamptz,title text,format text,url text,picture text)
+      ON CONFLICT(account_id,remote_id) DO UPDATE SET published_at=excluded.published_at,
+        title=coalesce(excluded.title,remote_posts.title),format=coalesce(excluded.format,remote_posts.format),
+        url=coalesce(excluded.url,remote_posts.url),thumbnail=coalesce(excluded.thumbnail,remote_posts.thumbnail),
+        thumbnail_at=coalesce(excluded.thumbnail_at,remote_posts.thumbnail_at),seen_at=clock_timestamp()`,
+      [
+        account.workspaceId,
+        account.brandId,
+        account.id,
+        JSON.stringify(
+          posts.map(({ id, publishedAt, title, format, url, thumbnail }) => ({
+            id,
+            publishedAt,
+            title: title?.slice(0, 200),
+            format,
+            url,
+            picture: thumbnail?.toString("base64"),
+          })),
+        ),
+      ],
+    );
+  // Simulated channels and LinkedIn have no listing. Their local receipts are the inventory.
+  if (account.simulated || account.network === "linkedin")
+    await db.query(
+      `INSERT INTO remote_posts(workspace_id,brand_id,account_id,remote_id,published_at,title,format,url)
+      SELECT t.workspace_id,t.brand_id,t.account_id,t.remote_id,t.published_at,
+        left(coalesce(nullif(r.content->>'title',''),r.content->>'text'),200),${targetFormat},t.remote_url
+      FROM post_targets t JOIN post_revisions r ON r.post_id=t.post_id AND r.revision=t.revision
+      WHERE t.account_id=$1 AND t.state='published' AND t.remote_id IS NOT NULL ON CONFLICT DO NOTHING`,
+      [account.id],
+    );
+  if (!report.listedFrom) return;
+  // A complete listing also tells which posts were removed from the network.
+  if (posts.length && account.network !== "youtube")
+    await db.query(
+      "DELETE FROM remote_posts WHERE account_id=$1 AND published_at>=$2 AND remote_id<>ALL($3)",
+      [account.id, report.listedFrom, posts.map((post) => post.id)],
+    );
+  await db.query(
+    "UPDATE social_accounts SET posts_from=$2,posts_checked_at=clock_timestamp() WHERE id=$1",
+    [account.id, report.listedFrom],
   );
 }
 async function postsToCheck(account: SyncAccount): Promise<string[]> {
@@ -81,6 +172,10 @@ async function confirmYouTube(db: Db, account: SyncAccount, report: Collection) 
    SELECT 1 FROM post_targets t WHERE t.account_id=m.account_id AND t.remote_id=m.remote_id AND t.published_at>now()-interval '1 day')`,
     [account.id, checked.missing],
   );
+  await db.query("DELETE FROM remote_posts WHERE account_id=$1 AND remote_id=ANY($2)", [
+    account.id,
+    checked.missing,
+  ]);
   await db.query(
     `UPDATE post_targets SET remote_id=NULL,remote_url=NULL,remote_checked_at=NULL,remote_erased_at=now(),checkpoint=NULL
    WHERE account_id=$1 AND remote_id=ANY($2) AND state='published' AND published_at<=now()-interval '1 day'`,
@@ -96,14 +191,15 @@ export async function syncOne(collect?: Collect) {
  AND ((b.simulated AND $1) OR (NOT b.simulated AND a.network=ANY($2)))
  ORDER BY coalesce(a.next_sync_at,a.sync_lease_until),a.id FOR UPDATE OF a SKIP LOCKED LIMIT 1)
  UPDATE social_accounts a SET next_sync_at=NULL,sync_lease_id=gen_random_uuid(),sync_lease_until=clock_timestamp()+interval '10 minutes'
- FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId",a.sync_lease_id AS "syncLease"`,
+ FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId",a.sync_lease_id AS "syncLease",
+ (a.posts_checked_at IS NULL OR a.posts_checked_at<now()-interval '20 hours') AS deep`,
     [demoEnabled(), collect ? liveNetworks() : []],
   );
   if (!account) return false;
   try {
     const posts = await postsToCheck(account);
     const report: Collection = account.simulated
-      ? { samples: await demoSamples(account, posts) }
+      ? { samples: await demoSamples(account, posts), listedFrom: beginning }
       : await collect!(account, posts);
     const { samples, warning } = report;
     await transaction(async (db) => {
@@ -132,9 +228,12 @@ export async function syncOne(collect?: Collect) {
             ],
           );
         }
-        if (account.network === "youtube") await confirmYouTube(db, account, report);
+        await mergePosts(db, account, report.merged ?? []);
       }
       await saveMetrics(db, account, samples);
+      await savePublished(db, account, report);
+      if (account.network === "youtube" && !account.simulated)
+        await confirmYouTube(db, account, report);
       await db.query(
         `UPDATE social_accounts SET last_synced_at=now(),sync_error=$2,next_sync_at=least(next_sync_at,now()+interval '6 hours'),
         sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1`,
@@ -192,8 +291,6 @@ async function demoSamples(account: SyncAccount, posts: string[]): Promise<Obser
       ]),
   ];
 }
-const targetFormat = `CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_assets a ON pm.media_id=a.id WHERE pm.post_id=t.post_id AND pm.revision=t.revision AND a.mime='video/mp4') THEN 'video'
- WHEN EXISTS(SELECT 1 FROM post_media pm WHERE pm.post_id=t.post_id AND pm.revision=t.revision) THEN 'image' ELSE 'text' END`;
 const lastDay = `CASE WHEN m.source='youtube' AND m.timezone='America/Los_Angeles' THEN (now() AT TIME ZONE 'America/Los_Angeles')::date-1 ELSE current_date END`;
 export async function analytics(
   db: Db,
@@ -292,34 +389,56 @@ export async function dashboard(
       [...params, remoteId ?? "", through],
     )
   ).rows;
-  if (remoteId) return { ...dates, items, posts: [], truncated: [] };
-  // Rank post identities before selecting the latest snapshot of each metric.
-  // Never sum successive readings of a lifetime counter or trim a post mid-row.
-  const limit = 200;
-  const rows = (
+  if (remoteId) return { ...dates, items, published: [], gains: [], coverage: [] };
+  const fresh =
+    "(m.source<>'youtube' OR (NOT $4::boolean AND m.collected_at>=now()-interval '29 days'))";
+  const windows = [ids, dates!.end, days, exporting];
+  // Both periods, with a day of margin on each side. The reader groups them by local date.
+  const published = (
     await db.query(
-      `WITH recent AS (
-      SELECT m.account_id,m.remote_id,
-        row_number() OVER (PARTITION BY m.account_id ORDER BY max(m.period) DESC,m.remote_id) AS position
-      FROM metric_samples m WHERE ${scope} AND m.remote_id<>'' AND m.period>current_date-$5::int-$4::int
-      GROUP BY m.account_id,m.remote_id
-    ), latest AS (
-    SELECT DISTINCT ON (m.account_id,m.remote_id,m.metric) ${fields}, recent.position::int AS position
-    FROM recent JOIN metric_samples m USING(account_id,remote_id)
-    WHERE ${scope} AND m.period>current_date-$5::int-$4::int AND recent.position <= $7
-    ORDER BY m.account_id,m.remote_id,m.metric,m.period DESC)
-    SELECT l.*, CASE WHEN l.format IS NOT NULL THEN l.format WHEN t.id IS NOT NULL THEN
-      ${targetFormat} END AS "resolvedFormat"
-    FROM latest l LEFT JOIN post_targets t ON l.format IS NULL AND t.workspace_id=$1 AND t.brand_id=$2
-      AND t.account_id=l."accountId" AND t.remote_id=l."remoteId"`,
-      [...params, limit + 1],
+      `SELECT p.account_id AS "accountId",p.remote_id AS "remoteId",p.title,p.format,p.url,p.published_at AS "publishedAt",
+      extract(epoch FROM p.thumbnail_at)::float8 AS thumbnail,own.media_id AS "mediaId",coalesce(latest.metrics,'{}') AS metrics
+    FROM remote_posts p
+    LEFT JOIN LATERAL (SELECT jsonb_object_agg(metric,value) AS metrics FROM (
+      SELECT DISTINCT ON (m.metric) m.metric,m.value::float8 AS value FROM metric_samples m
+      WHERE m.account_id=p.account_id AND m.remote_id=p.remote_id AND ${fresh}
+      ORDER BY m.metric,m.period DESC) last) latest ON true
+    LEFT JOIN LATERAL (SELECT pm.media_id FROM post_targets t
+      JOIN post_revisions r ON r.post_id=t.post_id AND r.revision=t.revision
+      JOIN post_media pm ON pm.post_id=t.post_id AND pm.revision=t.revision
+      JOIN media_assets a ON a.id=pm.media_id AND a.status='ready'
+      WHERE t.account_id=p.account_id AND t.remote_id=p.remote_id
+      ORDER BY pm.media_id::text=coalesce(r.content->>'coverId','') DESC LIMIT 1) own ON p.thumbnail IS NULL
+    WHERE p.account_id=ANY($1::uuid[]) AND p.published_at>=($2::date-($3::int*2+1))::timestamptz
+      AND p.published_at<($2::date+2)::timestamptz
+    ORDER BY p.published_at DESC,p.remote_id LIMIT 3000`,
+      windows,
     )
   ).rows;
-  const truncated = [
-    ...new Set(rows.filter((row) => row.position > limit).map((row) => row.accountId)),
-  ];
-  const posts = rows.flatMap(({ position, resolvedFormat, ...row }) =>
-    position <= limit ? [{ ...row, format: resolvedFormat }] : [],
-  );
-  return { ...dates, items, posts, truncated };
+  // What each channel gained per day is the difference between consecutive readings of its
+  // posts. A first reading only counts for a post published that day or the day before.
+  const gains = (
+    await db.query(
+      `SELECT "accountId",metric,period::text,sum(gain)::float8 AS value FROM (
+      SELECT m.account_id AS "accountId",m.metric,m.period,coalesce(
+        m.value-lag(m.value) OVER (PARTITION BY m.account_id,m.remote_id,m.metric ORDER BY m.period),
+        CASE WHEN p.published_at>=(m.period-1)::timestamptz THEN m.value END) AS gain
+      FROM metric_samples m LEFT JOIN remote_posts p USING(account_id,remote_id)
+      WHERE m.account_id=ANY($1::uuid[]) AND m.remote_id<>'' AND ${fresh}
+        AND m.metric IN ('views','impressions','likes','reactions','comments','shares','saves')
+        AND m.period>$2::date-($3::int*2+15) AND m.period<=$2::date) daily
+    WHERE gain IS NOT NULL AND period>$2::date-$3::int*2
+    GROUP BY 1,2,3 ORDER BY 3,1,2`,
+      windows,
+    )
+  ).rows;
+  const coverage = (
+    await db.query(
+      `SELECT a.id AS "accountId",a.posts_from AS "listedFrom",
+      (SELECT min(m.period)::text FROM metric_samples m WHERE m.account_id=a.id AND m.remote_id<>'') AS "measuredFrom"
+    FROM social_accounts a WHERE a.id=ANY($1::uuid[])`,
+      [ids],
+    )
+  ).rows;
+  return { ...dates, items, published, gains, coverage };
 }

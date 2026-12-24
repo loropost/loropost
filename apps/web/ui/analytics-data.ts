@@ -1,4 +1,4 @@
-import type { Account } from "@loro/contracts/index";
+import type { Account, Network } from "@loro/contracts/index";
 
 export type Sample = {
   accountId: string;
@@ -14,20 +14,33 @@ export type Sample = {
   collectedAt: string;
   previous?: boolean;
 };
+export type RemotePost = {
+  accountId: string;
+  remoteId: string;
+  title: string | null;
+  format: string | null;
+  url: string | null;
+  publishedAt: string;
+  thumbnail: number | null;
+  mediaId: string | null;
+  metrics: Record<string, number>;
+};
+export type Gain = { accountId: string; metric: string; period: string; value: number };
+export type Coverage = { accountId: string; listedFrom: string | null; measuredFrom: string | null };
 export type Dashboard = {
   end: string;
   pacificEnd: string;
   items: Sample[];
-  posts: Sample[];
-  truncated: string[];
+  published: RemotePost[];
+  gains: Gain[];
+  coverage: Coverage[];
 };
-export type Publication = {
+export type Publication = Omit<RemotePost, "accountId" | "metrics" | "title"> & {
   account: Account;
-  remoteId: string;
   title: string;
-  format: string | null;
-  period: string;
-  metrics: Map<string, Sample>;
+  // Local publication day in the time zone of the brand.
+  date: string;
+  metrics: Partial<Record<string, number>>;
 };
 export type Series = {
   label: string;
@@ -38,6 +51,7 @@ export type Series = {
   metric: string;
 };
 export type Period = { days: number; offsetDays: number; through?: string };
+export type Mode = "published" | "gained";
 export const day = 86400000;
 export function shift(date: string, days: number) {
   return new Date(Date.parse(date) + days * day).toISOString().slice(0, 10);
@@ -51,7 +65,9 @@ export const palette = [
   "var(--ins-cyan)",
 ];
 export const colorAt = (index: number) => palette[index] ?? `hsl(${(index * 137.5) % 360} 65% 54%)`;
-export const postMetrics = ["views", "likes", "comments", "shares", "saves", "reach", "reactions"];
+// A color belongs to its network everywhere, whatever else is on screen.
+export const networkColor = (network: Network) => `var(--ins-${network})`;
+export const postMetrics = ["views", "likes", "comments", "shares", "saves", "reach"];
 const profileMetrics = [
   "followers",
   "subscribers",
@@ -71,7 +87,7 @@ export function metricsFor(items: Sample[], order = profileMetrics) {
 }
 export function seriesFor(accounts: Account[], items: Sample[], metric: string, detail: boolean) {
   const multi = accounts.length > 1;
-  const keys = metricsFor(items, detail ? postMetrics : profileMetrics);
+  const keys = metricsFor(items, detail ? [...postMetrics, "reactions"] : profileMetrics);
   // A new filter can remove the selected metric. Pick only from present measurements.
   const active = keys.includes(metric)
     ? metric
@@ -93,34 +109,176 @@ export function seriesFor(accounts: Account[], items: Sample[], metric: string, 
   });
   return { keys, active, cards, lines: cards.filter((c) => c.metric === active && c.points.length) };
 }
-export function publications(accounts: Account[], observations: Sample[]) {
-  const channels = new Map(accounts.map((a) => [a.id, a]));
-  const posts = new Map<string, Publication>();
-  for (const point of observations) {
-    const account = channels.get(point.accountId);
-    if (!account) continue;
-    const key = point.accountId + "/" + point.remoteId;
-    let post = posts.get(key);
-    if (!post) {
-      post = {
-        account,
-        remoteId: point.remoteId,
-        title: "",
-        format: null,
-        period: point.period,
-        metrics: new Map(),
-      };
-      posts.set(key, post);
-    }
-    if (point.period >= post.period) {
-      post.period = point.period;
-      post.title = point.remoteTitle || post.title;
-      post.format = point.format || post.format;
-    }
-    post.metrics.set(point.metric, point);
-  }
-  return [...posts.values()];
+
+// Networks name the same action differently. Facebook reports reactions and LinkedIn impressions.
+const names: Record<string, string> = { reactions: "likes", impressions: "views" };
+export function localDay(instant: string, timezone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(instant));
 }
+export function localHour(instant: string, timezone: string) {
+  return Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" }).format(
+      new Date(instant),
+    ),
+  );
+}
+export function publications(accounts: Account[], posts: RemotePost[], timezone: string) {
+  const channels = new Map(accounts.map((a) => [a.id, a]));
+  return posts.flatMap(({ accountId, metrics, ...post }): Publication[] => {
+    const account = channels.get(accountId);
+    if (!account) return [];
+    const values: Partial<Record<string, number>> = {};
+    for (const [key, value] of Object.entries(metrics)) values[names[key] ?? key] ??= value;
+    if (metrics.likes !== undefined) values.likes = metrics.likes;
+    return [
+      {
+        ...post,
+        account,
+        title: post.title ?? "",
+        date: localDay(post.publishedAt, timezone),
+        metrics: values,
+      },
+    ];
+  });
+}
+
+export const counters = ["views", "likes", "comments", "shares", "saves"] as const;
+export type Counter = (typeof counters)[number];
+export type Values = Partial<Record<Counter, number>>;
+// One post on its publication day, or everything one channel gained on a day.
+export type Fact = { account: Account; date: string; values: Values };
+const actions = ["likes", "comments", "shares", "saves"] as const;
+export function interactionsOf(values: Values) {
+  const present = actions.flatMap((key) => (values[key] === undefined ? [] : [values[key]]));
+  return present.length ? present.reduce((sum, n) => sum + n, 0) : undefined;
+}
+export type Range = { start: string; end: string };
+export function ranges(end: string, days: number): { current: Range; previous: Range } {
+  const start = shift(end, 1 - days);
+  return { current: { start, end }, previous: { start: shift(start, -days), end: shift(start, -1) } };
+}
+export const within = (date: string, range: Range) => date >= range.start && date <= range.end;
+export function postFacts(posts: Publication[]): Fact[] {
+  return posts.map((post) => ({
+    account: post.account,
+    date: post.date,
+    values: Object.fromEntries(
+      counters.flatMap((key) => (post.metrics[key] === undefined ? [] : [[key, post.metrics[key]]])),
+    ),
+  }));
+}
+export function gainFacts(accounts: Account[], gains: Gain[], items: Sample[]): Fact[] {
+  const facts = new Map<string, Fact>();
+  const add = (account: Account, date: string, key: Counter, value: number) => {
+    const id = account.id + date;
+    if (!facts.has(id)) facts.set(id, { account, date, values: {} });
+    facts.get(id)!.values[key] = value;
+  };
+  for (const account of accounts) {
+    // YouTube publishes its own daily report. It replaces the estimate made from snapshots.
+    const daily = items.filter((p) => p.accountId === account.id && p.metric === "daily_views");
+    for (const gain of gains) {
+      const key = (names[gain.metric] ?? gain.metric) as Counter;
+      if (gain.accountId === account.id && !(key === "views" && daily.length))
+        add(account, gain.period, key, gain.value);
+    }
+    for (const point of daily) add(account, point.period, "views", point.value);
+  }
+  return [...facts.values()];
+}
+export type Summary = {
+  values: Values;
+  interactions?: number;
+  // Interactions per view, only where both are known.
+  rate?: number;
+  // Average views of the entries that report views.
+  average?: number;
+};
+export function summarise(facts: Fact[]): Summary {
+  const values: Values = {};
+  let viewed = 0,
+    counted = 0,
+    actionsSeen = 0,
+    ratioViews = 0;
+  for (const fact of facts) {
+    for (const key of counters)
+      if (fact.values[key] !== undefined) values[key] = (values[key] ?? 0) + fact.values[key];
+    if (fact.values.views === undefined) continue;
+    viewed += fact.values.views;
+    counted++;
+    const total = interactionsOf(fact.values);
+    if (total === undefined || fact.values.views <= 0) continue;
+    actionsSeen += total;
+    ratioViews += fact.values.views;
+  }
+  return {
+    values,
+    interactions: interactionsOf(values),
+    rate: ratioViews ? actionsSeen / ratioViews : undefined,
+    average: counted ? viewed / counted : undefined,
+  };
+}
+export function change(now?: number, before?: number) {
+  return now === undefined || !before || before < 0 ? undefined : (now - before) / before;
+}
+export type Bucket = Range;
+// Weeks start on Monday. The first and the last one can be shorter.
+export function buckets({ start, end }: Range, weekly: boolean): Bucket[] {
+  const list: Bucket[] = [];
+  for (let date = start; date <= end;) {
+    const left = weekly ? (7 - new Date(date).getUTCDay()) % 7 : 0;
+    const last = shift(date, left);
+    list.push({ start: date, end: last < end ? last : end });
+    date = shift(last, 1);
+  }
+  return list;
+}
+// Round axis with at most four steps that always starts at zero.
+export function axis(max: number) {
+  const rough = Math.max(max, 1) / 4;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = Math.max(1, [1, 2, 2.5, 5, 10].find((n) => n * power >= rough)! * power);
+  const whole = Number.isInteger(step) ? step : Math.ceil(step);
+  return { step: whole, ticks: Math.max(1, Math.ceil(max / whole)) };
+}
+export function audience(account: Account, items: Sample[]) {
+  const points = items.filter(
+    (p) => p.accountId === account.id && (p.metric === "followers" || p.metric === "subscribers"),
+  );
+  const current = points.filter((p) => !p.previous);
+  const last = current.at(-1);
+  if (!last) return;
+  const base = points.filter((p) => p.previous).at(-1) ?? current[0];
+  return {
+    value: last.value,
+    gain: base === last ? undefined : last.value - base.value,
+    points: current,
+  };
+}
+export type Slot = { from: number; posts: number; median: number };
+// Compare typical results per time of day. Posts younger than two days are still growing.
+export function slots(posts: Publication[], timezone: string, now = Date.now()): Slot[] {
+  const groups = new Map<number, number[]>();
+  for (const post of posts) {
+    if (post.metrics.views === undefined || now - Date.parse(post.publishedAt) < 2 * day) continue;
+    const from = Math.floor(localHour(post.publishedAt, timezone) / 3) * 3;
+    groups.set(from, [...(groups.get(from) ?? []), post.metrics.views]);
+  }
+  return Array.from({ length: 8 }, (_, i) => {
+    const views = (groups.get(i * 3) ?? []).sort((a, b) => a - b);
+    const middle = Math.floor(views.length / 2);
+    return {
+      from: i * 3,
+      posts: views.length,
+      median: !views.length
+        ? 0
+        : views.length % 2
+          ? views[middle]
+          : (views[middle - 1] + views[middle]) / 2,
+    };
+  });
+}
+
 export type PostFilter = { format: string; search: string; sort: string; ascending: boolean };
 export const initialFilter: PostFilter = { format: "", search: "", sort: "views", ascending: false };
 export function filterPosts(posts: Publication[], filter: PostFilter) {
@@ -134,53 +292,25 @@ export function filterPosts(posts: Publication[], filter: PostFilter) {
         )),
   );
   const get = (post: Publication) =>
-    filter.sort === "period" ? Date.parse(post.period) : post.metrics.get(filter.sort)?.value;
+    filter.sort === "date" ? Date.parse(post.publishedAt) : post.metrics[filter.sort];
   return matches.sort((a, b) => {
     const left = get(a),
       right = get(b);
     if (left === undefined || right === undefined)
       return Number(left === undefined) - Number(right === undefined);
-    return (filter.ascending ? 1 : -1) * (left - right) || b.period.localeCompare(a.period);
+    return (filter.ascending ? 1 : -1) * (left - right) || b.publishedAt.localeCompare(a.publishedAt);
   });
-}
-export function totalFor(posts: Publication[], metric: string) {
-  const values = posts.flatMap((p) => (p.metrics.has(metric) ? [p.metrics.get(metric)!.value] : []));
-  return { value: values.reduce((sum, n) => sum + n, 0), count: values.length };
-}
-// Compare only complete sets of counters observed on the same reporting day.
-// The caller passes a single channel, never a cross-platform pool.
-export function engagement(posts: Publication[]) {
-  let views = 0,
-    interactions = 0,
-    count = 0;
-  for (const { metrics } of posts) {
-    const plays = metrics.get("views");
-    const likes = metrics.get("likes") ?? metrics.get("reactions");
-    const comments = metrics.get("comments");
-    const shares = metrics.get("shares");
-    if (
-      !plays ||
-      plays.value <= 0 ||
-      !likes ||
-      !comments ||
-      !shares ||
-      [likes, comments, shares].some((p) => p.period !== plays.period)
-    )
-      continue;
-    views += plays.value;
-    interactions += likes.value + comments.value + shares.value;
-    count++;
-  }
-  return views ? { rate: interactions / views, count } : undefined;
 }
 export function compact(n: number, language: string) {
   return n.toLocaleString(language, {
     notation: Math.abs(n) >= 10000 ? "compact" : "standard",
-    maximumFractionDigits: 1,
+    maximumFractionDigits: Math.abs(n) >= 10000 || !Number.isInteger(n) ? 1 : 0,
   });
 }
+const cell = (value: string) =>
+  '"' + (/^[\s=+@-]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';
 export function csv(samples: Sample[], accounts: Account[]) {
-  const names = new Map(accounts.map((a) => [a.id, a]));
+  const channels = new Map(accounts.map((a) => [a.id, a]));
   const fields = [
     "period",
     "timezone",
@@ -192,12 +322,10 @@ export function csv(samples: Sample[], accounts: Account[]) {
     "collectedAt",
     "accountId",
   ] as const;
-  const cell = (value: string) =>
-    '"' + (/^[\s=+@-]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';
   return [
     [...fields, "network", "channel", "format", "title"].join(","),
     ...samples.map((p) => {
-      const account = names.get(p.accountId)!;
+      const account = channels.get(p.accountId)!;
       return [
         ...fields.map((k) => String(p[k])),
         account.network,
@@ -208,5 +336,27 @@ export function csv(samples: Sample[], accounts: Account[]) {
         .map(cell)
         .join(",");
     }),
+  ].join("\r\n");
+}
+// One row per post, ready for a spreadsheet.
+export function postsCsv(posts: Publication[]) {
+  return [
+    ["publishedAt", "network", "channel", "format", "title", "url", "remoteId", ...postMetrics].join(
+      ",",
+    ),
+    ...posts.map((post) =>
+      [
+        post.publishedAt,
+        post.account.network,
+        post.account.name,
+        post.format ?? "",
+        post.title,
+        post.url ?? "",
+        post.remoteId,
+        ...postMetrics.map((key) => String(post.metrics[key] ?? "")),
+      ]
+        .map(cell)
+        .join(","),
+    ),
   ].join("\r\n");
 }

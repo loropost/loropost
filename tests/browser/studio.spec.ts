@@ -184,6 +184,24 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
       final.targets.map((target) => [target.network, target.state, target.attempt]),
     );
     await page.getByRole("button", { name: "Close" }).click();
+    // The list keeps the same dates, shows a preview and plays the stored file.
+    await page.locator("main").getByRole("button", { name: "List", exact: true }).click();
+    const entry = page.locator(".agenda-day.is-today .agenda-row");
+    await expect(entry).toHaveCount(1);
+    await expect
+      .poll(() => entry.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
+    await capture("calendar-list");
+    await entry.getByRole("button", { name: "Play video" }).click();
+    await expect
+      .poll(() =>
+        page
+          .getByRole("dialog")
+          .locator("video")
+          .evaluate((video: HTMLVideoElement) => video.readyState),
+      )
+      .toBeGreaterThan(1);
+    await page.getByRole("button", { name: "Close" }).click();
     await page.getByRole("link", { name: "Overview" }).click();
     await page.locator(".page-title").getByRole("button", { name: "New post" }).click();
     await page.getByPlaceholder("Give your post a title").fill("Field notes");
@@ -210,7 +228,7 @@ test("owner to MCP calendar, cold worker restart, partial failure and targeted r
     await expect(page.getByText("second.mp4")).toBeVisible();
     await expect(page.locator(".media-tile img")).toHaveCount(2);
     await page.getByRole("link", { name: "Analytics" }).click();
-    await expect(page.getByRole("heading", { name: "Channel performance" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Channel by channel" })).toBeVisible();
     await capture("analytics");
     await page.getByRole("link", { name: "API & MCP" }).click();
     await expect(page.getByText("Test client")).toBeVisible();

@@ -142,6 +142,12 @@ async function sanitize(db: pg.Client) {
    END IF;
  END $purge$;
  DELETE FROM metric_samples WHERE source!='demo';
+ DO $$ BEGIN
+   IF to_regclass('remote_posts') IS NOT NULL THEN
+     DELETE FROM remote_posts p USING brands b WHERE b.id=p.brand_id AND NOT b.simulated;
+     UPDATE social_accounts a SET posts_from=NULL,posts_checked_at=NULL FROM brands b WHERE b.id=a.brand_id AND NOT b.simulated;
+   END IF;
+ END $$;
  UPDATE social_accounts a SET state='disconnected',remote_id='removed-'||a.id::text,name='Disconnected',grant_id=NULL,sync_error=NULL,next_sync_at=NULL,last_synced_at=NULL FROM brands b WHERE b.id=a.brand_id AND NOT b.simulated;
  DELETE FROM oauth_grants;
  DO $$ BEGIN

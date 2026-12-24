@@ -6,6 +6,8 @@ import { publishYoutube, recoveredOffset, uploadSession } from "../packages/prov
 import { publishTikTok, chunks, creatorInfo } from "../packages/providers/tiktok";
 import { verifyEvent } from "../packages/providers/webhooks";
 import { collectNetwork } from "../packages/providers/metrics";
+import { photoUrl, postUrl } from "../packages/providers/profile";
+import { beginning } from "../packages/core/analytics";
 import { parse, ProviderError, trustedUrl } from "../packages/providers/http";
 import { redeem } from "../packages/providers/accounts";
 import { connectionIssue } from "../packages/providers/tiktok-login";
@@ -366,6 +368,8 @@ test("Facebook reads aggregate post insights in one call and keeps available cou
       ["post", "reactions", 5],
       ["post", "comments", 0],
       ["post", "shares", 0],
+      ["second", "reactions", 0],
+      ["second", "comments", 0],
       ["second", "shares", 4],
       ["reel", "views", 70],
     ],
@@ -465,4 +469,120 @@ test("profile photos are bounded, re-encoded and fetched without account credent
     assert.equal(options.redirect, "manual");
     assert.equal(new Headers(options.headers).has("authorization"), false);
   }
+});
+
+const listed = (network: Network, deep = true) => ({
+  id: randomUUID(),
+  network,
+  remoteId: "account",
+  name: "Listed",
+  workspaceId: randomUUID(),
+  brandId: randomUUID(),
+  grantId: randomUUID(),
+  simulated: false,
+  state: "active",
+  deep,
+});
+test("post history follows cursors only, stops at the first page on quick passes and keeps earlier pages", async () => {
+  const item = (id: string, timestamp: string) => ({
+    id,
+    media_type: "VIDEO",
+    caption: "Clip " + id,
+    like_count: 2,
+    timestamp,
+    permalink: "https://www.instagram.com/reel/" + id + "/?utm_source=x",
+    insights: { data: [{ name: "saved", total_value: { value: 5 } }] },
+  });
+  const recent = new Date(Date.now() - 86400000).toISOString();
+  const older = new Date(Date.now() - 20 * 86400000).toISOString();
+  const first = {
+    data: [item("one", recent)],
+    paging: { next: "https://attacker.invalid/steal", cursors: { after: "CURSOR" } },
+  };
+  const calls = mock([{ followers_count: 1 }, first, { data: [item("two", older)] }]);
+  const full = await collectNetwork(listed("instagram"), token, []);
+  assert.equal(calls.length, 3);
+  assert(calls.every((call) => call.url.hostname === "graph.instagram.com"));
+  assert.equal(calls[2].url.searchParams.get("after"), "CURSOR");
+  assert.equal(full.listedFrom, beginning);
+  assert.deepEqual(
+    full.published?.map((post) => [post.id, post.publishedAt, post.url]),
+    [
+      ["one", recent, "https://www.instagram.com/reel/one/"],
+      ["two", older, "https://www.instagram.com/reel/two/"],
+    ],
+  );
+  assert(
+    full.samples.some((row) => row.remoteId === "two" && row.metric === "saves" && row.value === 5),
+  );
+  const quick = mock([{ followers_count: 1 }, first]);
+  const partial = await collectNetwork(listed("instagram", false), token, []);
+  assert.equal(quick.length, 2);
+  assert.equal(partial.listedFrom, undefined);
+  assert.equal(partial.published?.length, 1);
+  mock([{ followers_count: 1 }, first, new Response("{}", { status: 500 })]);
+  const broken = await collectNetwork(listed("instagram"), token, []);
+  assert.equal(broken.warning, "partial_metrics");
+  assert.equal(broken.listedFrom, undefined);
+  assert.equal(broken.published?.length, 1);
+});
+test("a Facebook Reel listed as a post and as a video is counted once under its video", async () => {
+  const time = "2026-02-01T10:00:00+0000";
+  mock([
+    { followers_count: 51 },
+    {
+      data: [
+        { id: "page_1", message: "By link", created_time: time, permalink_url: "/reel/111/" },
+        { id: "page_2", message: "By text", created_time: time },
+        { id: "page_3", message: "Photo", created_time: time, full_picture: "https://x.invalid/a.jpg" },
+      ],
+    },
+    {
+      data: [
+        { id: "111", views: 70, created_time: time },
+        { id: "222", views: 80, description: "By text", created_time: "2026-02-01T10:04:00+0000" },
+        { id: "333", views: 90, description: "Only a video", created_time: time },
+      ],
+    },
+  ]);
+  const result = await collectNetwork(listed("facebook"), token, []);
+  assert.deepEqual(result.merged, [
+    { from: "page_1", to: "111" },
+    { from: "page_2", to: "222" },
+  ]);
+  assert.deepEqual(
+    result.published?.map((post) => [post.id, post.format]),
+    [
+      ["111", "video"],
+      ["222", "video"],
+      ["page_3", "image"],
+      ["333", "video"],
+    ],
+  );
+  assert.equal(result.published?.[0].url, "https://www.facebook.com/reel/111/");
+  assert.deepEqual(
+    result.samples.filter((row) => row.metric === "views").map((row) => [row.remoteId, row.value]),
+    [
+      ["111", 70],
+      ["222", 80],
+      ["333", 90],
+    ],
+  );
+});
+test("post links and covers never leave the network they belong to", () => {
+  assert.equal(
+    postUrl("youtube", "https://www.youtube.com/watch?v=abc&utm_source=x#t=1"),
+    "https://www.youtube.com/watch?v=abc",
+  );
+  for (const url of [
+    "http://www.youtube.com/watch?v=abc",
+    "https://youtube.com.attacker.invalid/",
+    "https://user@www.youtube.com/",
+    "javascript:alert(1)",
+    "https://www.tiktok.com/@a",
+  ])
+    assert.equal(postUrl("youtube", url), undefined, url);
+  assert(photoUrl("youtube", "https://i.ytimg.com/vi/abc/mqdefault.jpg", true));
+  assert(!photoUrl("youtube", "https://i.ytimg.com/vi/abc/mqdefault.jpg"));
+  assert(!photoUrl("youtube", "https://attacker.invalid/a.jpg", true));
 });

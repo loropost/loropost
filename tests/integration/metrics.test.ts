@@ -2,27 +2,27 @@ import { test, after } from "node:test";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture";
-import { closeDb, pool, first } from "../../packages/db/index";
+import { closeDb, pool, first, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
-import { syncOne } from "../../packages/core/analytics";
+import { savePublished, syncOne, type Collection } from "../../packages/core/analytics";
 import { expireProviderData } from "../../packages/providers/tokens";
 import { ProviderError } from "../../packages/providers/http";
 import { Temporal } from "@js-temporal/polyfill";
 after(closeDb);
 
-async function channel() {
+async function channel(network: "youtube" | "facebook" = "youtube") {
   const context = await fixture();
   const previous = { ...process.env };
   const { actor, brandId, workspaceId } = context;
-  const accountId = await context.addAccount("success", "youtube");
+  const accountId = await context.addAccount("success", network);
   await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
   await pool().query(
     `WITH added AS (INSERT INTO oauth_grants(workspace_id,brand_id,provider,identity,credentials,scopes)
-      VALUES ($1,$2,'youtube','channel','fixture','{}') RETURNING id)
+      VALUES ($1,$2,$4,'channel','fixture','{}') RETURNING id)
     UPDATE social_accounts SET grant_id=(SELECT id FROM added),profile_checked_at=now() WHERE id=$3`,
-    [workspaceId, brandId, accountId],
+    [workspaceId, brandId, accountId, network],
   );
-  process.env.LIVE_PROVIDERS = "youtube";
+  process.env.LIVE_PROVIDERS = network;
   return {
     ...context,
     accountId,
@@ -197,14 +197,20 @@ test("dashboard filters channels inside a brand, snapshots once per post and com
        ('same','likes',0,3),('same','likes',1,1),('same','views',1,24),('older','views',7,25)) v(remote,metric,age,value)`,
       [workspaceId, brandId, id],
     );
+    await pool().query(
+      `INSERT INTO remote_posts(workspace_id,brand_id,account_id,remote_id,published_at,title)
+      VALUES ($1,$2,$3,'same',now()-interval '2 days','Recent'),($1,$2,$3,'older',now()-interval '9 days','Older'),
+       ($1,$2,$3,'ancient',now()-interval '40 days','Ancient')`,
+      [workspaceId, brandId, id],
+    );
   }
   const query = { brandId, days: 7 };
   const all = await execute(actor, "get_analytics_dashboard", query);
   assert.equal(all.items.length, 12);
-  assert.equal(all.posts.length, 6);
+  assert.equal(all.published.length, 6);
   const filtered = await execute(actor, "get_analytics_dashboard", { ...query, network: "instagram" });
   assert.deepEqual(
-    new Set(filtered.posts.map((row: { accountId: string }) => row.accountId)),
+    new Set(filtered.published.map((row: { accountId: string }) => row.accountId)),
     new Set([one, two]),
   );
   const single = await execute(actor, "get_analytics_dashboard", {
@@ -222,22 +228,35 @@ test("dashboard filters channels inside a brand, snapshots once per post and com
     ],
   );
   assert.deepEqual(
-    single.posts.map((row: { value: number }) => row.value),
-    [3, 24],
+    single.published.map((row: { title: string; metrics: object }) => [row.title, row.metrics]),
+    [
+      ["Recent", { likes: 3, views: 24 }],
+      ["Older", { views: 25 }],
+    ],
   );
+  // Likes rose from 1 to 3 today. A first reading counts only for a post from the last day.
+  const today = single.gains.filter((row: { period: string }) => row.period === single.end);
+  assert.deepEqual(
+    today.map((row: { metric: string; value: number }) => [row.metric, row.value]),
+    [["likes", 2]],
+  );
+  assert.equal(single.coverage.length, 1);
   const earlier = await execute(actor, "get_analytics_dashboard", {
     ...query,
     offsetDays: 7,
     accountId: one,
   });
-  assert.equal(earlier.posts[0].remoteId, "older");
+  assert.equal(
+    earlier.published.find((row: { title: string }) => row.title === "Older")?.remoteId,
+    "older",
+  );
   const history = await execute(actor, "get_analytics_dashboard", {
     ...query,
     accountId: two,
     remoteId: "same",
   });
   assert.equal(history.items.length, 3);
-  assert.equal(history.posts.length, 0);
+  assert.equal(history.published.length + history.gains.length + history.coverage.length, 0);
   const exported = await execute(actor, "export_analytics_dashboard", { ...query, accountId: one });
   assert.equal(exported.items.length, 2);
   for (const input of [
@@ -254,7 +273,7 @@ test("dashboard filters channels inside a brand, snapshots once per post and com
     /forbidden/,
   );
   await pool().query("UPDATE social_accounts SET state='disconnected' WHERE id=$1", [one]);
-  assert.equal((await execute(actor, "get_analytics_dashboard", query)).posts.length, 4);
+  assert.equal((await execute(actor, "get_analytics_dashboard", query)).published.length, 4);
 });
 
 test("dashboard uses completed Pacific dates and excludes live YouTube from mixed exports", async (t) => {
@@ -274,6 +293,7 @@ test("dashboard uses completed Pacific dates and excludes live YouTube from mixe
         value: i,
       })),
     ],
+    published: [{ id: "video", publishedAt: new Date().toISOString(), title: "Clip" }],
   }));
   const query = { brandId, days: 7 };
   const report = await execute(actor, "get_analytics_dashboard", query);
@@ -293,7 +313,10 @@ test("dashboard uses completed Pacific dates and excludes live YouTube from mixe
     report.items.map((row: { value: number }) => row.value),
     [7, 1, 93],
   );
-  assert.equal(report.posts.length, 1);
+  assert.deepEqual(
+    report.published.map((row: { metrics: object }) => row.metrics),
+    [{ views: 64 }],
+  );
   await assert.rejects(
     execute(actor, "export_analytics_dashboard", { ...query, accountId }),
     /export_restricted/,
@@ -305,10 +328,103 @@ test("dashboard uses completed Pacific dates and excludes live YouTube from mixe
   const csv = await execute(actor, "export_analytics_dashboard", query);
   assert.equal(csv.items.length, 1);
   assert.equal(csv.items[0].accountId, other);
-  assert.equal(csv.posts.length, 0);
+  assert.equal(csv.published.length + csv.gains.length, 0);
   await pool().query(
     "UPDATE metric_samples SET collected_at=now()-interval '30 days' WHERE account_id=$1",
     [accountId],
   );
-  assert.equal((await execute(actor, "get_analytics_dashboard", query)).items.length, 1);
+  const expired = await execute(actor, "get_analytics_dashboard", query);
+  assert.equal(expired.items.length, 1);
+  assert.deepEqual(expired.published[0].metrics, {});
+});
+
+test("published posts keep one identity, lose removed ones and give daily gains", async (t) => {
+  const ctx = await fixture();
+  t.after(ctx.dispose);
+  const { actor, brandId, workspaceId } = ctx;
+  const accountId = await ctx.addAccount("success", "facebook");
+  const account = {
+    id: accountId,
+    network: "facebook" as const,
+    name: "Page",
+    simulated: false,
+    workspaceId,
+    brandId,
+    remoteId: "page",
+    grantId: "",
+    state: "active",
+  };
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const post = (id: string, days: number) => ({ id, publishedAt: ago(days), title: "Post " + id });
+  const save = (report: Partial<Collection>) =>
+    transaction((db) => savePublished(db, account, { samples: [], ...report }));
+  const known = async () =>
+    (
+      await pool().query("SELECT remote_id FROM remote_posts WHERE account_id=$1 ORDER BY 1", [
+        accountId,
+      ])
+    ).rows.map((row) => row.remote_id);
+  // A partial listing never removes anything nor claims to be complete.
+  await save({ published: [post("a", 1), { ...post("b", 3), thumbnail: Buffer.from("image") }] });
+  await save({ published: [post("a", 1)] });
+  assert.deepEqual(await known(), ["a", "b"]);
+  const read = () => execute(actor, "get_analytics_dashboard", { brandId, days: 7 });
+  let report = await read();
+  assert.equal(report.coverage[0].listedFrom, null);
+  assert(report.published.find((row: { remoteId: string }) => row.remoteId === "b").thumbnail > 0);
+  // A complete one removes what is gone inside its range and keeps what is older.
+  await save({ published: [post("old", 30)] });
+  await save({ published: [post("a", 1)], listedFrom: ago(10) });
+  assert.deepEqual(await known(), ["a", "old"]);
+  assert((await read()).coverage[0].listedFrom);
+  await save({ published: [], listedFrom: ago(90) });
+  assert.deepEqual(await known(), ["a", "old"]);
+  // The first reading only counts as gained for a post from that day or the day before.
+  await pool().query(
+    `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,source)
+    SELECT $1,$2,$3,remote,'views',(now() AT TIME ZONE 'UTC')::date-age,value,'facebook' FROM
+     (VALUES ('a',1,40),('a',0,100),('old',2,5000),('old',0,5030)) v(remote,age,value)`,
+    [workspaceId, brandId, accountId],
+  );
+  report = await read();
+  assert.deepEqual(
+    report.gains.map((row: { value: number }) => row.value),
+    [40, 90],
+  );
+  assert.deepEqual(report.published[0].metrics, { views: 100 });
+});
+
+test("a Reel measured under its Page post moves to the video without losing or doubling readings", async (t) => {
+  const ctx = await channel("facebook");
+  t.after(ctx.dispose);
+  const { actor, brandId, accountId, workspaceId } = ctx;
+  await pool().query(
+    `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,source)
+    SELECT $1,$2,$3,remote,metric,current_date-age,value,'facebook' FROM
+     (VALUES ('page_1','views',2,10),('page_1','views',1,20),('page_1','reactions',1,3),('111','views',1,20)) v(remote,metric,age,value)`,
+    [workspaceId, brandId, accountId],
+  );
+  await pool().query(
+    `INSERT INTO remote_posts(workspace_id,brand_id,account_id,remote_id,published_at)
+    VALUES ($1,$2,$3,'page_1',now()-interval '2 days')`,
+    [workspaceId, brandId, accountId],
+  );
+  await syncOne(async () => ({
+    samples: [{ remoteId: "111", metric: "views", value: 35 }],
+    published: [{ id: "111", publishedAt: new Date(Date.now() - 2 * 86400000).toISOString() }],
+    merged: [{ from: "page_1", to: "111" }],
+  }));
+  const report = await execute(actor, "get_analytics_dashboard", { brandId, days: 7 });
+  assert.deepEqual(
+    report.published.map((row: { remoteId: string; metrics: object }) => [row.remoteId, row.metrics]),
+    [["111", { views: 35, reactions: 3 }]],
+  );
+  const { rows } = await pool().query(
+    "SELECT value::int AS value FROM metric_samples WHERE account_id=$1 AND metric='views' ORDER BY period",
+    [accountId],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.value),
+    [10, 20, 35],
+  );
 });

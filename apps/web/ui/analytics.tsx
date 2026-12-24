@@ -36,19 +36,23 @@ import {
   day,
   filterPosts,
   initialFilter,
+  postsCsv,
   publications,
+  ranges,
   seriesFor,
   shift,
+  within,
   type Dashboard,
   type Period,
-  type PostFilter,
   type Publication,
 } from "./analytics-data";
 import { MetricCard, Trend } from "./analytics-charts";
-import { Breakdown, PostFilters, PostList } from "./analytics-posts";
+import { PostFilters, PostHeader, PostList } from "./analytics-posts";
+import { Overview } from "./analytics-overview";
 import "./analytics.css";
 
-type Detail = { accountId: string; remoteId: string; title: string; metric: string };
+type Detail = { post: Publication; metric: string };
+const tabs = ["home", "posts", "channels"] as const;
 const today = () => new Date().toISOString().slice(0, 10);
 
 function Dates({ period, change }: { period: Period; change: (value: Period) => void }) {
@@ -147,7 +151,7 @@ function Dates({ period, change }: { period: Period; change: (value: Period) => 
   );
 }
 
-function ChannelStatus({ accounts, truncated }: { accounts: Account[]; truncated: string[] }) {
+function ChannelStatus({ accounts }: { accounts: Account[] }) {
   const { t, language, brand } = useStudio();
   return (
     <div className="ins-status">
@@ -166,7 +170,6 @@ function ChannelStatus({ accounts, truncated }: { accounts: Account[]; truncated
               </small>
             )}
             {warning && <small className="ins-warning">{t(warning)}</small>}
-            {truncated.includes(a.id) && <small className="ins-warning">{t("reportLimit")}</small>}
           </div>
         );
       })}
@@ -174,28 +177,19 @@ function ChannelStatus({ accounts, truncated }: { accounts: Account[]; truncated
   );
 }
 
+// Exact readings of a channel or one post over time.
 function Report({
   accounts,
   dashboard,
   days,
   detail,
-  tab,
-  filter,
-  change,
   select,
-  open,
-  showAll,
 }: {
   accounts: Account[];
   dashboard?: Dashboard;
   days: number;
   detail?: Detail;
-  tab: string;
-  filter: PostFilter;
-  change: (filter: PostFilter) => void;
   select: (id: string) => void;
-  open: (post: Publication, metric: string) => void;
-  showAll: (sort?: string) => void;
 }) {
   const { brand, t } = useStudio();
   const [metric, setMetric] = useState(detail?.metric ?? "");
@@ -205,95 +199,63 @@ function Report({
   const restricted = !brand.simulated && accounts[0].network === "youtube";
   const ids = new Set(accounts.map((a) => a.id));
   const items = dashboard.items.filter((p) => ids.has(p.accountId));
-  const posts = publications(accounts, dashboard.posts);
   const { keys, active, cards, lines } = seriesFor(accounts, items, metric, !!detail);
   const single = accounts[0];
   const endFor = (zone?: string) =>
     zone === "America/Los_Angeles" && restricted ? dashboard.pacificEnd : dashboard.end;
   const canCompare = !restricted && lines.some((s) => s.previous.length > 0);
-  const summary = !!detail || tab === "home";
-  const heading = detail ? "postMetrics" : multi ? "channelMetrics" : "accountMetrics";
   return (
     <section className="ins-report">
       <div className="ins-context">
         <div>
-          {!multi && <NetworkIcon network={single.network} size={22} />}
-          <h2>{t(heading)}</h2>
-          {!multi && (
+          {!multi && !detail && <NetworkIcon network={single.network} size={22} />}
+          <h2>{t(detail ? "postMetrics" : multi ? "channelMetrics" : "accountMetrics")}</h2>
+          {!multi && !detail && (
             <span className="truncate" dir="auto">
               {single.name}
             </span>
           )}
           {multi && <span className="ins-channel-count">{accounts.length}</span>}
         </div>
-        {summary && canCompare && (
+        {canCompare && (
           <label className="check">
             <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
             {t("comparePrevious")}
           </label>
         )}
       </div>
-      {detail && <h3 dir="auto">{detail.title || detail.remoteId}</h3>}
-      {summary && (
-        <>
-          {active && (
-            <div className="ins-stats">
-              {cards.map((s) => (
-                <MetricCard
-                  key={multi ? s.account.id : s.metric}
-                  series={s}
-                  days={days}
-                  channel={multi}
-                  active={active === s.metric}
-                  end={endFor(s.points[0]?.timezone)}
-                  compare={!restricted}
-                  choose={() => (multi ? select(s.account.id) : setMetric(s.metric))}
-                />
-              ))}
-            </div>
-          )}
-          <div className={"ins-visuals" + (detail ? " ins-full" : "")}>
-            {lines.length ? (
-              <Trend
-                key={active}
-                {...{ lines, cards, active, keys, days, restricted }}
-                pick={setMetric}
-                detail={!!detail}
-                end={endFor(lines[0].points[0].timezone)}
-                channel={multi}
-                compare={canCompare && compare}
-              />
-            ) : (
-              <div className="card ins-blank">
-                <Empty icon={<BarChart3 />} title={t("noData")} detail={t("noSeries")} />
-              </div>
-            )}
-            {!detail && (
-              <Breakdown
-                accounts={accounts}
-                posts={posts}
-                restricted={restricted}
-                select={select}
-                open={open}
-                pick={showAll}
-              />
-            )}
-          </div>
-        </>
+      {detail && <PostHeader post={detail.post} />}
+      {active && (
+        <div className="ins-stats">
+          {cards.map((s) => (
+            <MetricCard
+              key={multi ? s.account.id : s.metric}
+              series={s}
+              days={days}
+              channel={multi}
+              active={active === s.metric}
+              end={endFor(s.points[0]?.timezone)}
+              compare={!restricted}
+              choose={() => (multi ? select(s.account.id) : setMetric(s.metric))}
+            />
+          ))}
+        </div>
       )}
-      {!detail && (
-        <PostList
-          key={summary ? "summary" : JSON.stringify(filter)}
-          posts={posts}
-          filter={summary ? initialFilter : filter}
-          change={summary ? (f) => showAll(f.sort) : change}
-          open={open}
-          showAll={summary ? () => showAll() : undefined}
-          single={!multi}
-          restricted={restricted}
+      {lines.length ? (
+        <Trend
+          key={active}
+          {...{ lines, cards, active, keys, days, restricted }}
+          pick={setMetric}
+          detail={!!detail}
+          end={endFor(lines[0].points[0].timezone)}
+          channel={multi}
+          compare={canCompare && compare}
         />
+      ) : (
+        <div className="card ins-blank">
+          <Empty icon={<BarChart3 />} title={t("noData")} detail={t("noSeries")} />
+        </div>
       )}
-      <ChannelStatus accounts={accounts} truncated={dashboard.truncated} />
     </section>
   );
 }
@@ -303,19 +265,19 @@ export function Analytics() {
   const [network, setNetwork] = useState<Network>();
   const [channel, setChannel] = useState("");
   const [period, setPeriod] = useState<Period>({ days: 30, offsetDays: 0 });
-  const [tab, setTab] = useState("home");
+  const [tab, setTab] = useState<(typeof tabs)[number]>("home");
   const [filter, setFilter] = useState(initialFilter);
   const [detail, setDetail] = useState<Detail>();
   const [syncing, setSyncing] = useState(false);
   const { run, busy } = useAction();
   const options = accounts.filter((a) => !network || a.network === network);
-  const selected = options.find((a) => a.id === (detail?.accountId || channel));
+  const selected = options.find((a) => a.id === (detail?.post.account.id || channel));
   const visible = selected ? [selected] : options;
   const query = {
     brandId: brand.id,
     network,
     accountId: selected?.id,
-    remoteId: detail?.remoteId,
+    remoteId: detail?.post.remoteId,
     ...period,
   };
   const { data, error, refetch } = useQuery<Dashboard>(
@@ -328,27 +290,30 @@ export function Analytics() {
     unrestricted,
     ...visible.filter((a) => !brand.simulated && a.network === "youtube").map((a) => [a]),
   ].filter((list) => list.length);
-  const exportPosts = !detail && tab === "posts";
+  const latest = !period.through && !period.offsetDays;
+  // Posts of the chosen dates, in the time zone of the brand.
+  const postsIn = (report: Dashboard, list: Account[]) => {
+    const { current } = ranges(report.end, period.days);
+    return publications(list, report.published, brand.timezone).filter(
+      (p) => within(p.date, current) || (latest && p.date > current.end),
+    );
+  };
+  const exportPosts = !detail && tab !== "channels";
   const hasExport =
     !!data &&
     unrestricted.length > 0 &&
     (exportPosts
-      ? filterPosts(publications(unrestricted, data.posts), filter).length > 0
+      ? filterPosts(postsIn(data, unrestricted), filter).length > 0
       : data.items.some((p) => !p.previous && p.source !== "youtube"));
   const exportLabel = unrestricted.length < visible.length ? t("csvWithoutYoutube") : t("export");
   function exportData() {
     void run(async () => {
       const result = await api<Dashboard>("export_analytics_dashboard", query);
-      const samples = exportPosts
-        ? filterPosts(publications(unrestricted, result.posts), filter).flatMap((post) => [
-            ...post.metrics.values(),
-          ])
-        : result.items;
-      if (!samples.length) return notify(t("noData"), true);
+      const posts = exportPosts ? filterPosts(postsIn(result, unrestricted), filter) : [];
+      if (!(exportPosts ? posts : result.items).length) return notify(t("noData"), true);
+      const text = exportPosts ? postsCsv(posts) : csv(result.items, unrestricted);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(
-        new Blob([csv(samples, unrestricted)], { type: "text/csv;charset=utf-8" }),
-      );
+      a.href = URL.createObjectURL(new Blob(["\uFEFF" + text], { type: "text/csv;charset=utf-8" }));
       a.download = "loropost-" + (exportPosts ? "posts" : "analytics") + "-" + result.end + ".csv";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -396,7 +361,7 @@ export function Analytics() {
     jump();
   }
   function open(post: Publication, metric: string) {
-    setDetail({ accountId: post.account.id, remoteId: post.remoteId, title: post.title, metric });
+    setDetail({ post, metric });
     jump();
   }
   if (!accounts.length)
@@ -418,7 +383,7 @@ export function Analytics() {
         <div className="ins-heading">
           <h1>{t("analytics")}</h1>
           <div className="ins-tabs">
-            {["home", "posts"].map((key) => (
+            {tabs.map((key) => (
               <button
                 key={key}
                 aria-pressed={tab === key}
@@ -562,17 +527,58 @@ export function Analytics() {
           </button>
         </div>
       ) : (
-        groups.map((group) => (
-          <Report
-            key={group.map((a) => a.id).join() + "/" + (detail?.remoteId || "")}
-            dashboard={data}
-            accounts={group}
-            {...{ detail, tab, filter, open, showAll }}
-            days={period.days}
-            change={setFilter}
-            select={chooseChannel}
-          />
-        ))
+        <>
+          {detail ? (
+            <Report
+              key={detail.post.remoteId}
+              accounts={visible}
+              dashboard={data}
+              days={period.days}
+              detail={detail}
+              select={chooseChannel}
+            />
+          ) : tab === "home" ? (
+            <Overview
+              accounts={visible}
+              dashboard={data}
+              days={period.days}
+              latest={latest}
+              select={chooseChannel}
+              open={open}
+              showAll={showAll}
+              showChannels={() => {
+                setTab("channels");
+                jump();
+              }}
+            />
+          ) : (
+            groups.map((group) => {
+              const key = group.map((a) => a.id).join();
+              return tab === "posts" ? (
+                data ? (
+                  <PostList
+                    key={key + JSON.stringify(filter)}
+                    posts={postsIn(data, group)}
+                    filter={filter}
+                    change={setFilter}
+                    open={open}
+                  />
+                ) : (
+                  <Spinner key={key} />
+                )
+              ) : (
+                <Report
+                  key={key}
+                  accounts={group}
+                  dashboard={data}
+                  days={period.days}
+                  select={chooseChannel}
+                />
+              );
+            })
+          )}
+          <ChannelStatus accounts={visible} />
+        </>
       )}
     </div>
   );

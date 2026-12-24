@@ -626,6 +626,8 @@ export type Post = {
   timezone: string;
   createdAt: string;
   updatedAt: string;
+  // The first stored video of this revision, when it still exists.
+  videoId?: string | null;
   targets: Target[];
 };
 export function displayState(targets: { state: string }[], fallback = "draft") {
