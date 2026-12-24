@@ -55,7 +55,7 @@ A post can carry one shared `firstComment` and one shared `coverId`. Each accoun
 | LinkedIn | 1,250 characters | Included with posting access |
 | TikTok | Not available in its API | |
 
-Leave a network out of `ENGAGEMENT_PROVIDERS` until its app offers the permission. With a Meta login configuration, add the permission there too, or Meta omits it. Set the same list on Web and Worker, then reconnect each account. Existing connections keep publishing without comments in the meantime. The policy page should tell people that the app writes comments on their behalf.
+Leave a network out of `ENGAGEMENT_PROVIDERS` until its app offers the permission. With a Meta login configuration, add the permission there too, or Meta omits it. Set the same list on Web and Worker, then reconnect each account. Existing connections keep publishing without comments in the meantime. Until the network is on the list, LoroPost reports `comment_disabled` or `cover_disabled`. Afterwards it reports `comment_permission` or `cover_permission` until the account is reconnected. The policy page should tell people that the app writes comments on their behalf.
 
 ### Comments
 

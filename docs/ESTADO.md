@@ -8,7 +8,7 @@ First comments, shared covers, LinkedIn, queues, repeating posts, feeds, labels,
 
 | Suite | Passed | Coverage added |
 | --- | ---: | --- |
-| Unit | 55 | Daylight saving in queues, RSS and Atom parsing with hostile input and older encodings, outgoing addresses, webhook signatures, comment routes |
+| Unit | 56 | Daylight saving in queues, RSS and Atom parsing with hostile input and older encodings, outgoing addresses, webhook signatures, comment routes |
 | PostgreSQL and S3 integration | 64 | Free slots after revocation, receipts of public posts whose comment was abandoned, no open transaction while a network answers, a connection closed by the server, one post per repeating date, edits during a feed download, webhook retries, unconfirmed replies, quarantine of automations in a restored copy |
 | Chromium against the production build | 23 | Automation and Comments pages on desktop and mobile, a lost queue list and a lost answer when saving a series |
 

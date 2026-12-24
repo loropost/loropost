@@ -61,6 +61,14 @@ export function engagementNetworks() {
     .map((value) => value.trim())
     .filter(Boolean);
 }
+// Reconnecting only helps when the server asks for the permission. Otherwise the operator acts first.
+export function missingPermission(network: string, use: "comment" | "cover") {
+  const requested =
+    network === "linkedin" ||
+    engagementNetworks().includes(network) ||
+    (network === "youtube" && process.env.YOUTUBE_NATIVE_SCHEDULE === "true");
+  return use + (requested ? "_permission" : "_disabled");
+}
 export const demoEnabled = () => process.env.DEMO_ENABLED === "true";
 export function keys() {
   const versions = new Map<string, Buffer>();

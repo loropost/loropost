@@ -17,6 +17,7 @@ import {
   demoEnabled,
   AppError,
   type Actor,
+  missingPermission,
 } from "./security";
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { deliveryWarnings, findPost } from "./queries";
@@ -144,11 +145,11 @@ export async function validate(context: Context, content: Content, at?: Date) {
         else if (firstComment.length > longest) flag("comment_too_long");
         // YouTube turns comments off on videos made for kids.
         else if (account.network === "youtube" && target.madeForKids) flag("comment_for_kids");
-        else if (commentPermission === "missing") flag("comment_permission");
+        else if (commentPermission === "missing") flag(missingPermission(account.network, "comment"));
       }
       // A shared cover should not stop a Page that can still publish without it.
       if (coverId && coverPermission === "missing" && publishPermission === "granted")
-        (target.coverId ? flag : warn)("cover_permission");
+        (target.coverId ? flag : warn)(missingPermission(account.network, "cover"));
       switch (account.network) {
         case "instagram":
           if (!media.length) flag("media_required");

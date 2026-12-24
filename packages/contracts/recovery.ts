@@ -20,6 +20,7 @@ export function recoveryAction(code: string): Action | undefined {
     case "provider_disabled":
     case "permission_denied":
     case "comment_permission":
+    case "comment_disabled":
       return "review_permissions";
     case "body_too_large":
     case "invalid_input":

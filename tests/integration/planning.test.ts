@@ -677,6 +677,13 @@ test("comments respect account limits and never hide an unconfirmed reply", asyn
     execute(actor, "list_comments", { brandId, accountId: denied }),
     /comment_permission/,
   );
+  // Reconnecting would not help while the server does not ask for the permission.
+  process.env.ENGAGEMENT_PROVIDERS = "";
+  await assert.rejects(
+    execute(actor, "list_comments", { brandId, accountId: denied }),
+    /comment_disabled/,
+  );
+  process.env.ENGAGEMENT_PROVIDERS = "instagram";
   const limited = await machine(context, ["read", "draft", "schedule", "publish"], [denied]);
   await assert.rejects(
     execute(limited, "list_comments", { brandId, accountId: allowed }),

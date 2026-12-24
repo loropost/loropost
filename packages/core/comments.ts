@@ -10,7 +10,7 @@ import {
 } from "../providers/inbox";
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { accessToken } from "../providers/tokens";
-import { AppError, checkAccounts, ensure, limit, type Actor } from "./security";
+import { AppError, checkAccounts, ensure, limit, missingPermission, type Actor } from "./security";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
 type Account = PermissionSource & { id: string; name: string; grantId: string; remoteId: string };
@@ -34,7 +34,7 @@ async function open({ db, actor, brand }: Context, accountId: string) {
   if (!brand.simulated) {
     ensure(
       accountPermissions(account, false).commentPermission !== "missing",
-      "comment_permission",
+      missingPermission(account.network, "comment"),
       403,
     );
     await limit("comments:" + account.id, 30, 60, db);

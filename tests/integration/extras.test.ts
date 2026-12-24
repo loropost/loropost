@@ -81,6 +81,9 @@ test("the queue posts a first comment once and keeps the publication when its re
     });
     return { brandId, postId, revision: 1 };
   };
+  const disabled = await execute(actor, "preview_post", await draft(restricted));
+  assert.deepEqual(disabled.issues, [{ accountId: restricted, code: "comment_disabled" }]);
+  process.env.ENGAGEMENT_PROVIDERS = "instagram";
   const denied = await execute(actor, "preview_post", await draft(restricted));
   assert.deepEqual(denied.issues, [{ accountId: restricted, code: "comment_permission" }]);
   // No worker is running in this test, so the caller learns that nothing would be delivered.

@@ -11,6 +11,7 @@ import { collectNetwork } from "../packages/providers/metrics";
 import { renewalDeadline } from "../packages/providers/tokens";
 import { credentials, ProviderError, tokenResponse } from "../packages/providers/http";
 import { effectiveContent } from "../packages/contracts/index";
+import { missingPermission } from "../packages/core/security";
 import type { Checkpoint } from "../packages/providers/contract";
 
 const image = (id: string) => ({ id, mime: "image/jpeg", key: id, size: 900, durationMs: 0 });
@@ -448,4 +449,24 @@ test("renewal limits follow the provider and disappear when access renews itself
   assert(week && week.getTime() > Date.now() + 603000000);
   assert(read({ refresh_expires_in: 31536000 }, "tiktok"));
   assert.equal(read({ refresh_token: "r", expires_in: 3600 }, "youtube"), null);
+});
+
+test("a missing permission only asks to reconnect when the server requests it", (t) => {
+  const { ENGAGEMENT_PROVIDERS, YOUTUBE_NATIVE_SCHEDULE } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ ENGAGEMENT_PROVIDERS, YOUTUBE_NATIVE_SCHEDULE }))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  Object.assign(process.env, { ENGAGEMENT_PROVIDERS: "", YOUTUBE_NATIVE_SCHEDULE: "false" });
+  assert.equal(missingPermission("instagram", "comment"), "comment_disabled");
+  assert.equal(missingPermission("facebook", "cover"), "cover_disabled");
+  assert.equal(missingPermission("youtube", "comment"), "comment_disabled");
+  assert.equal(missingPermission("linkedin", "comment"), "comment_permission");
+  // Native scheduling already asks for the YouTube permission that comments use.
+  process.env.YOUTUBE_NATIVE_SCHEDULE = "true";
+  assert.equal(missingPermission("youtube", "comment"), "comment_permission");
+  process.env.ENGAGEMENT_PROVIDERS = "facebook";
+  assert.equal(missingPermission("facebook", "cover"), "cover_permission");
+  assert.equal(missingPermission("instagram", "comment"), "comment_disabled");
 });

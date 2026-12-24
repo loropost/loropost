@@ -975,6 +975,14 @@ export const messages = {
     "Reconnect this account and allow comments.",
     "Vuelve a conectar esta cuenta y permite los comentarios.",
   ],
+  comment_disabled: [
+    "Comments are not enabled for this network on this server yet. The operator must turn them on before this account is reconnected.",
+    "Los comentarios de esta red aún no están activados en este servidor. Quien lo administra debe activarlos antes de volver a conectar la cuenta.",
+  ],
+  cover_disabled: [
+    "Covers are not enabled for this network on this server yet. Remove this account's own cover. A shared cover is skipped.",
+    "Las portadas de esta red aún no están activadas en este servidor. Quita la portada propia de esta cuenta. Una portada común se omite.",
+  ],
   cover_permission: [
     "Reconnect this account with cover access or remove its own cover. A shared cover is skipped.",
     "Vuelve a conectar esta cuenta con permiso para portadas o quita su portada propia. Una portada común se omite.",
