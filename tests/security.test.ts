@@ -10,6 +10,7 @@ import {
   origin,
   checkAccounts,
   type Actor,
+  clientAddress,
 } from "../packages/core/security";
 import { resolveLocal, localTime } from "../packages/contracts/time";
 import { schemas } from "../packages/contracts/index";
@@ -64,4 +65,25 @@ test("strict contracts reject unknown authority and unqualified times", () => {
   assert(!schemas.schedule_post.safeParse(input).success);
   assert(!schemas.schedule_post.safeParse({ ...input, at: input.at + "Z", admin: true }).success);
   assert(schemas.schedule_post.safeParse({ ...input, at: input.at + "Z" }).success);
+});
+test("only the header named by the operator identifies a visitor", (t) => {
+  const before = process.env.CLIENT_IP_HEADER;
+  t.after(() => {
+    if (before === undefined) delete process.env.CLIENT_IP_HEADER;
+    else process.env.CLIENT_IP_HEADER = before;
+  });
+  const read = (value: string) => clientAddress(new Headers({ "x-real-ip": value }));
+  delete process.env.CLIENT_IP_HEADER;
+  assert.equal(read("203.0.113.7"), undefined);
+  process.env.CLIENT_IP_HEADER = "x-real-ip";
+  assert.equal(clientAddress(new Headers({ "x-forwarded-for": "203.0.113.7" })), undefined);
+  assert.equal(read(" 203.0.113.7 "), "203.0.113.7");
+  assert.equal(read("::ffff:203.0.113.7"), read("::FFFF:cb00:7107"));
+  assert.notEqual(read("::ffff:203.0.113.7"), read("::ffff:203.0.113.8"));
+  assert.equal(read("2001:db8:1:2::1"), "2001:db8:1:2");
+  assert.equal(read("2001:0db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2");
+  assert.notEqual(read("2001:db8:1:3::1"), "2001:db8:1:2");
+  assert.equal(read("::1"), "0:0:0:0");
+  for (const value of ["", "unknown", "203.0.113.7, 198.51.100.4", "203.0.113.7:443", "fe80::1%eth0"])
+    assert.equal(read(value), undefined);
 });

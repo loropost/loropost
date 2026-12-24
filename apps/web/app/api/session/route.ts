@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { first, pool, transaction } from "@loro/db/index";
-import { ensure, signIn, changePassword, audit, lockGrant } from "@loro/core/security";
+import { ensure, signIn, changePassword, audit, lockGrant, clientAddress } from "@loro/core/security";
 import { access, failure, json, reply, setSession, checkOrigin } from "../../../server/http";
 export async function GET(request: NextRequest) {
   try {
@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
       return setSession(reply({ ok: true }), "");
     }
     ensure(action === "setup" || action === "login", "invalid_input", 400);
-    const result = await signIn(input, action === "setup");
+    const result = await signIn(input, action === "setup", clientAddress(request.headers));
     return setSession(reply({ ok: true }), result.token);
   } catch (error) {
     return failure(error);

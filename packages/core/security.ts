@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
   scrypt,
 } from "node:crypto";
+import { isIP } from "node:net";
 import { z } from "zod";
 import { operatorPolicy, recordAcceptance } from "./policies";
 import { pool, first, transaction, type Db } from "../db/index";
@@ -225,6 +226,32 @@ export async function limit(key: string, max: number, seconds = 60, db: Db = poo
   if (!result || result.hits > max)
     throw new AppError("rate_limited", 429, undefined, result?.seconds ?? seconds);
 }
+// Trust only the header written by the operator's own proxy. Visitors can forge any other.
+export function clientAddress(headers: Headers) {
+  const name = process.env.CLIENT_IP_HEADER;
+  const value = (name && headers.get(name)?.trim()) || "";
+  if (isIP(value) === 4) return value;
+  if (isIP(value) !== 6 || value.includes("%")) return;
+  const [head, tail] = new URL(`http://[${value}]`).hostname.slice(1, -1).split("::");
+  const start = head ? head.split(":") : [];
+  const end = tail ? tail.split(":") : [];
+  const groups = [...start, ...Array(8 - start.length - end.length).fill("0"), ...end];
+  // One connection usually owns a whole /64. An IPv4 address written as IPv6 keeps its last groups.
+  return groups.slice(0, 6).join(":") === "0:0:0:0:0:ffff"
+    ? groups.slice(6).join(":")
+    : groups.slice(0, 4).join(":");
+}
+// Count each visitor apart, so one address cannot use up the attempts of everyone else.
+// The shared count still protects the server, and is the only one when the address is unknown.
+export async function limitVisitor(
+  key: string,
+  address: string | undefined,
+  each: number,
+  seconds = 60,
+) {
+  if (address) await limit(key + "@" + address, each, seconds);
+  await limit(key, address ? each * 10 : each, seconds);
+}
 export async function grant(
   db: Db,
   who: { workspaceId: string; userId: string },
@@ -282,12 +309,12 @@ const credentials = z.strictObject({
   code: z.string().max(256).optional(),
   factor: z.string().trim().max(64).optional(),
 });
-export async function signIn(input: unknown, setup: boolean) {
+export async function signIn(input: unknown, setup: boolean, address?: string) {
   const { email, password, code, factor, acceptedPolicy } = credentials.parse(input);
   const policy = operatorPolicy();
   ensure(acceptedPolicy === policy.fingerprint, "policy_consent_required", 422);
-  await limit("login", 30, 60);
-  await limit("login:" + email, 8, 300);
+  await limitVisitor("login", address, 30);
+  await limitVisitor("login:" + email, address, 8, 300);
   if (setup) {
     ensure(code && same(digest(code), required("BOOTSTRAP_HASH")), "invalid_credentials", 401);
     keys();

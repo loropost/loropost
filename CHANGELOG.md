@@ -24,6 +24,7 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Interfaces and operations
 
+- Sign-in and MCP token limits per visitor address with `CLIENT_IP_HEADER`, so one address cannot lock out the owner.
 - English and Spanish [setup guides](docs/providers.md#guided-setup) for Instagram, Facebook Pages, YouTube and TikTok, with saved progress, copyable callbacks, local checks and a live-brand handoff. Access is limited to the self-hosted installation owner. Set `DEPLOYMENT_MODE=cloud` to disable the guides and their server endpoint.
 - Light by default, with a persistent dark mode switch beside the language selector across sign-in, brand setup and the dashboard.
 

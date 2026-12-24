@@ -1,9 +1,9 @@
 import { exchange } from "../../../server/oauth";
 import { reply, failure, readBody } from "../../../server/http";
-import { ensure, limit } from "@loro/core/security";
+import { ensure, clientAddress, limitVisitor } from "@loro/core/security";
 export async function POST(request: Request) {
   try {
-    await limit("mcp-exchange", 60);
+    await limitVisitor("mcp-exchange", clientAddress(request.headers), 60);
     ensure(
       request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"),
       "invalid_request",

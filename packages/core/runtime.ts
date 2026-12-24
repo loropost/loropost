@@ -139,6 +139,7 @@ export function configurationIssues(service: Service = "all") {
   }
   if (service !== "worker") {
     optional("PUBLIC_SITE_URL", siteOrigins);
+    optional("CLIENT_IP_HEADER", (value) => /^[a-z][a-z0-9-]{0,63}$/i.test(value));
     optional("PUBLIC_TIKTOK_INBOX_POLICY", (value) => value === "true" || value === "false");
     optional("PUBLIC_INSTAGRAM_POLICY", (value) => value === "true" || value === "false");
     optional("PUBLIC_FACEBOOK_POLICY", (value) => value === "true" || value === "false");

@@ -141,3 +141,32 @@ test("failed owner sign-ins are auditable without submitted values and limits re
     return true;
   });
 });
+
+test("one address cannot use up the sign-in attempts of the others", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const { limitVisitor, hashPassword, signIn, nonce } = await import("../../packages/core/security");
+  const password = nonce();
+  await pool().query("UPDATE users SET password_hash=$1 WHERE id=$2", [
+    await hashPassword(password),
+    f.actor.userId,
+  ]);
+  const attempt = (secret: string, address: string) =>
+    signIn({ email: f.actor.email, password: secret }, false, address);
+  for (let index = 0; index < 8; index++)
+    await assert.rejects(attempt("wrong password " + index, "203.0.113.7"), /invalid_credentials/);
+  await assert.rejects(attempt(password, "203.0.113.7"), /rate_limited/);
+  assert.ok((await attempt(password, "198.51.100.4")).token);
+
+  const key = randomUUID();
+  for (let index = 0; index < 5; index++) {
+    await limitVisitor(key, "203.0.113.7", 2).catch(() => {});
+  }
+  for (let index = 0; index < 18; index++) await limitVisitor(key, "198.51.100." + index, 2);
+  await assert.rejects(limitVisitor(key, "192.0.2.1", 2), /rate_limited/);
+
+  const shared = randomUUID();
+  await limitVisitor(shared, undefined, 2);
+  await limitVisitor(shared, undefined, 2);
+  await assert.rejects(limitVisitor(shared, undefined, 2), /rate_limited/);
+});

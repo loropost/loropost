@@ -184,8 +184,10 @@ test("configuration checks reject unsafe resource limits and detect wrong servic
     S3_COPY_ON_VERIFY: "yes",
     TIKTOK_MODE: "automatic",
     SOURCE_URL: "http://bad.example.invalid",
+    CLIENT_IP_HEADER: "x-real-ip: 203.0.113.7",
   });
   assert.deepEqual(configurationIssues(), [
+    "CLIENT_IP_HEADER",
     "DB_POOL_SIZE",
     "MAX_PENDING_UPLOADS",
     "MAX_STORAGE_MB",
