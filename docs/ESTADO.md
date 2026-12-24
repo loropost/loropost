@@ -97,4 +97,4 @@ Open [the local dashboard](http://127.0.0.1:3410) and check [health](http://127.
 
 The four adapters use controlled provider responses in tests. Registration, real OAuth grants, review outcomes, quotas, live posts and comparisons with native analytics remain unverified. TikTok inbox delivery still requires creator action. Public Direct Post and unattended scheduling have separate conditions. YouTube native scheduling is optional. No public SaaS, hosted template or package-registry release is part of this verification.
 
-See the [Cloud launch backlog](backlog.md) for future account recovery. For the next phase, verify the [provider matrix](providers.md), complete [operator disclosures](operator-policies.md) and run a [controlled account pilot](pilot.md). Keep private credentials, account inventories and test evidence outside the public repository.
+Account recovery by email is still pending. For the next phase, verify the [provider matrix](providers.md), complete [operator disclosures](operator-policies.md) and run a [controlled account pilot](pilot.md). Keep private credentials, account inventories and test evidence outside the public repository.

@@ -65,7 +65,7 @@ Para un cliente local o para limitar el acceso a cuentas concretas, crea una cla
 
 Desde una terminal privada en el servidor, con las dependencias instaladas y la base de datos correcta, ejecuta `pnpm owner:reset-password`. Introduce dos veces la nueva contraseña sin escribirla en el comando. Para Docker o Railway, consulta los [pasos en el contenedor del publicador](docs/operations.md#reset-a-forgotten-owner-password).
 
-Se cierran las sesiones web del propietario. Conservas el segundo factor, las claves de API y MCP, las cuentas, las publicaciones y la programación. Si activaste el segundo factor, necesitarás el autenticador o un código de recuperación para entrar. La recuperación por correo queda [pendiente para LoroPost Cloud](docs/backlog.md).
+Se cierran las sesiones web del propietario. Conservas el segundo factor, las claves de API y MCP, las cuentas, las publicaciones y la programación. Si activaste el segundo factor, necesitarás el autenticador o un código de recuperación para entrar. La recuperación por correo queda pendiente para LoroPost Cloud.
 
 ## Mantener la instalación
 

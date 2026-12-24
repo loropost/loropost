@@ -10,6 +10,7 @@ dist/
 *.key
 /.local/
 /RETOMAR.md
+/BACKLOG.md
 /PLAN-SOCIAL.md
 /test-results/
 /playwright-report/
