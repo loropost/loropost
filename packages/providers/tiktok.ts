@@ -52,6 +52,12 @@ const status = z.object({
     uploaded_bytes: z.number().optional(),
   }),
 });
+// The reference shows one upload host but does not say it is fixed. Accept any TikTok API host.
+// The request carries no account token.
+export function uploadUrl(input: string) {
+  const host = URL.canParse(input) ? new URL(input).hostname : "";
+  return trustedUrl(input, /^([a-z0-9-]+\.)+tiktokapis\.com$/.test(host) ? [host] : []);
+}
 const waiting = (checkpoint: Checkpoint, waitSeconds = 15): Receipt => ({
   state: "processing",
   checkpoint,
@@ -109,12 +115,13 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
       tiktok(direct ? "post/publish/video/init" : "post/publish/inbox/video/init"),
       payload(body, token),
     );
-    const session = trustedUrl(result.data.upload_url, ["open-upload.tiktokapis.com"]);
-    ensure(
-      session.pathname === "/video/" && session.searchParams.has("upload_id"),
-      "invalid_provider_url",
-      400,
-    );
+    let session: URL;
+    try {
+      session = uploadUrl(result.data.upload_url);
+    } catch {
+      // No bytes were sent, so nothing can reach the creator and a new attempt is safe.
+      return { state: "failed", reason: "upload_address" };
+    }
     current = { step: "uploading", id: result.data.publish_id, session: session.href, offset: 0 };
     await task.save(current);
   } else {
@@ -153,8 +160,9 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
       end = index === count - 1 ? file.size - 1 : begin + chunkSize - 1;
     const stream = await streamRange(file.key, begin, end);
     try {
+      const session = uploadUrl(current.session!);
       const response = await remote(
-        current.session!,
+        session,
         {
           method: "PUT",
           ...stream,
@@ -165,7 +173,7 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
           },
         },
         120000,
-        ["open-upload.tiktokapis.com"],
+        [session.hostname],
       );
       await response.body?.cancel();
       if (response.status !== (index === count - 1 ? 201 : 206)) return waiting(current, 20);

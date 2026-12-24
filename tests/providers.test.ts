@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID, createHmac } from "node:crypto";
 import { instagram, facebook } from "../packages/providers/meta";
 import { publishYoutube, recoveredOffset, uploadSession } from "../packages/providers/youtube";
-import { publishTikTok, chunks, creatorInfo } from "../packages/providers/tiktok";
+import { publishTikTok, chunks, creatorInfo, uploadUrl } from "../packages/providers/tiktok";
 import { verifyEvent } from "../packages/providers/webhooks";
 import { collectNetwork } from "../packages/providers/metrics";
 import { photoUrl, postUrl } from "../packages/providers/profile";
@@ -139,6 +139,27 @@ test("TikTok keeps an inbox draft pending, preserves 64-bit IDs, honors creator 
   assert.equal((await publishTikTok(changed, token)).state, "action_required");
   assert.equal(calls.length, 0);
   process.env.TIKTOK_MODE = "inbox";
+});
+test("TikTok uploads go to any TikTok host and an unknown address fails before sending", async () => {
+  const query = "?upload_id=1&upload_token=a";
+  for (const base of ["open-upload.tiktokapis.com/video/", "upload.us.tiktokapis.com/upload"])
+    assert.equal(uploadUrl("https://" + base + query).href, "https://" + base + query);
+  for (const input of [
+    "http://open-upload.tiktokapis.com/video/",
+    "https://tiktokapis.com.example.invalid/video/",
+    "https://eviltiktokapis.com/video/",
+    "https://user@open-upload.tiktokapis.com/video/",
+    "https://open-upload.tiktokapis.com:444/video/",
+    "not a url",
+  ])
+    assert.throws(() => uploadUrl(input), input);
+  const calls = mock([
+    { data: { publish_id: "p", upload_url: "https://example.invalid/video/" }, error: { code: "ok" } },
+  ]);
+  const fresh = task("tiktok");
+  fresh.creatorMode = "inbox";
+  assert.deepEqual(await publishTikTok(fresh, token), { state: "failed", reason: "upload_address" });
+  assert.equal(calls.length, 1);
 });
 test("TikTok's web exchange checks identity, preserves the code and only returns known errors", async () => {
   const code = "once+only/*=&%";

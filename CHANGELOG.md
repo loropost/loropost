@@ -9,7 +9,7 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - Calendar and media searches with filters, blocked delivery reasons per destination, evenly spaced batches and conflict review at confirmation.
 - English and Spanish dashboard for multiple brands with a calendar, private media library, per-account variants, saved previews, explicit review and CSV imports.
 - Durable PostgreSQL delivery queue with independent targets, revision approvals, request IDs, receipt reconciliation, operator pause, bounded retries and late delivery review.
-- Instagram Professional, Facebook Pages, YouTube and TikTok adapters with provider-specific checks. Optional native YouTube scheduling. TikTok defaults to creator inbox transfer.
+- Instagram Professional, Facebook Pages, YouTube and TikTok adapters with provider-specific checks. Optional native YouTube scheduling. TikTok defaults to creator inbox transfer and accepts any TikTok upload host.
 - Account and post observations with source and date, history, rankings, permission states and restricted exports.
 - An analytics overview with views, likes, comments, shares and saves for the posts of a period or for everything gained in it, compared with the period before. It adds bars per day or week by network, one row per channel, the best time to post and top posts with their cover. YouTube stays separate, as its policies require.
 - Post history with publication date, link and cover for up to 185 days, including posts created outside LoroPost. A Facebook Reel listed twice is counted once.

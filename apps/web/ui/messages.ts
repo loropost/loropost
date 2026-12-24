@@ -1036,6 +1036,10 @@ export const messages = {
     "La programación remota ha cambiado. Revisa el vídeo en YouTube.",
   ],
   provider_rejected: ["The network rejected the request.", "La red rechazó la solicitud."],
+  upload_address: [
+    "The network returned an upload address LoroPost does not recognize. Nothing was sent.",
+    "La red devolvió una dirección de subida que LoroPost no reconoce. No se envió nada.",
+  ],
   container_failed: [
     "The provider could not process this file.",
     "La red no pudo procesar el archivo.",
