@@ -92,6 +92,7 @@ function Tile({
   label,
   icon,
   figure,
+  from = [],
   tube,
   show,
   children,
@@ -101,6 +102,8 @@ function Tile({
   label: string;
   icon: ReactNode;
   figure: Figure;
+  // Networks counted in the main figure, named when YouTube is shown apart.
+  from?: Network[];
   // YouTube figures stay next to the others and are never added to them.
   tube?: Figure;
   show?: (value: number) => string;
@@ -123,6 +126,11 @@ function Tile({
         <b title={exact(figure.value)}>{figure.value === undefined ? "—" : print(figure.value)}</b>
         <Change value={figure.change} />
       </span>
+      {from.length > 0 && (
+        <span className="ins-from">
+          {new Intl.ListFormat(language).format(from.map((n) => networkLabels[n]))}
+        </span>
+      )}
       {tube && (
         <span className="ins-tube">
           <NetworkIcon network="youtube" size={16} />
@@ -627,6 +635,12 @@ export function Overview({
   };
   const primary = figures(main);
   const secondary = side && figures(side);
+  const parts = (side ? networks : []).flatMap((network) => {
+    const group = main.filter((a) => a.network === network);
+    return group.length ? [{ network, figures: figures(group) }] : [];
+  });
+  const from = (key: string) =>
+    parts.flatMap((part) => (part.figures[key].value ? [part.network] : []));
   const byWeek = weekly ?? days > 45;
   const periods = buckets(current, byWeek);
   const value = (fact: Fact, key: Measure) =>
@@ -716,6 +730,7 @@ export function Overview({
             label={t(key)}
             icon={<MetricIcon metric={key} />}
             figure={primary[key]}
+            from={from(key)}
             tube={secondary?.[key].value === undefined ? undefined : secondary[key]}
             active={measure === key}
             choose={() => setMeasure(key)}
@@ -729,6 +744,7 @@ export function Overview({
           label={t("interactions")}
           icon={<MousePointerClick size={16} />}
           figure={primary.interactions}
+          from={from("interactions")}
           tube={secondary?.interactions}
           active={measure === "interactions"}
           choose={() => setMeasure("interactions")}
@@ -738,6 +754,7 @@ export function Overview({
             label={t("engagementRate")}
             icon={<Percent size={15} />}
             figure={primary.rate}
+            from={from("rate")}
             show={percent}
           />
         )}
@@ -745,6 +762,7 @@ export function Overview({
           label={t(mode === "published" ? "viewsPerPost" : "viewsPerDay")}
           icon={<Eye size={16} />}
           figure={primary.average}
+          from={from("average")}
           tube={secondary?.average}
           show={(n) => compact(Math.round(n), language)}
         />
@@ -752,6 +770,7 @@ export function Overview({
           label={t("posts")}
           icon={<Layers3 size={16} />}
           figure={primary.posts}
+          from={from("posts")}
           tube={secondary?.posts}
           active={measure === "posts"}
           choose={() => setMeasure("posts")}
@@ -760,6 +779,7 @@ export function Overview({
           label={t("followers")}
           icon={<UsersRound size={16} />}
           figure={primary.followers}
+          from={from("followers")}
           tube={secondary?.followers}
           choose={showChannels}
         >

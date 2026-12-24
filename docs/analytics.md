@@ -15,7 +15,7 @@ Choose what the totals count:
 
 Percentages compare with the preceding period of equal length. They appear only when both periods are completely known for every channel in the total. Likes include Facebook reactions, and views include LinkedIn impressions. The engagement rate divides likes, comments, shares and saves by views, using only entries that report both.
 
-YouTube figures are never added to those of other networks, as its [developer policies](https://developers.google.com/youtube/terms/developer-policies) require. They have their own line, bar and list, without an engagement rate.
+YouTube figures are never added to those of other networks, as its [developer policies](https://developers.google.com/youtube/terms/developer-policies) require. They have their own line, bar and list, without an engagement rate. Each card names the networks counted in its main figure.
 
 **Best time to post** groups posts by publication time in three-hour blocks of the brand's time zone and compares the median views. It leaves out the last two days and suggests a block only when at least two have three or more posts.
 

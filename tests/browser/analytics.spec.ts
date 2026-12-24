@@ -41,6 +41,7 @@ test("analytics filters by platform then channel, compares dates and inspects po
     // Ten totals: five counters and five derived figures. YouTube keeps its own line.
     await expect(page.locator(".ins-stat")).toHaveCount(10);
     await expect(page.locator(".ins-tube").first()).toContainText("YouTube");
+    await expect(page.locator(".ins-from").first()).toHaveText("Instagram, Facebook, and TikTok");
     await expect(page.locator(".ins-band")).toHaveCount(30);
     await expect(page.locator(".ins-platforms tbody tr")).toHaveCount(4);
     await expect(page.locator(".ins-gallery")).toHaveCount(2);
@@ -84,6 +85,7 @@ test("analytics filters by platform then channel, compares dates and inspects po
     await button("YouTube").click();
     await expect(page.locator(".ins-stat")).toHaveCount(9);
     await expect(page.locator(".ins-tube")).toHaveCount(0);
+    await expect(page.locator(".ins-from")).toHaveCount(0);
     await button("Todas las plataformas").click();
     await page.locator(".ins-platforms").getByRole("button", { name: "@palmatlas" }).click();
     await expect(channel.locator("option:checked")).toContainText("@palmatlas");

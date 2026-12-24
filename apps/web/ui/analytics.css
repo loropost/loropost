@@ -825,6 +825,11 @@
   background: var(--surface);
   box-shadow: var(--ins-panel);
 }
+.ins-from {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
 .ins-tube {
   display: flex;
   align-items: center;
