@@ -1,5 +1,13 @@
 # Product backlog
 
+## Priority
+
+The first live posts on YouTube, Instagram and Facebook went out on 24 December 2026, including one scheduled and moved to a new time. These gaps come before anything else in this file.
+
+- [ ] **Turn on first comments** for Instagram, Facebook Pages and YouTube. The code is ready, but the connected accounts have not granted the permission, so a post cannot carry its sources or links in a comment. Add the [permissions](providers.md#first-comments-and-covers) to each provider app and to the Meta login configurations, set `ENGAGEMENT_PROVIDERS` on Web and Worker, review the public policy text, change `POLICY_VERSION` and reconnect each account. Then confirm one real comment on each network.
+- [ ] **Turn on covers for Facebook Reels.** They need the same Facebook permissions and the same reconnection. Until then a Reel is published without the chosen cover. Confirm the result on the Page.
+- [ ] **Test TikTok with a real video.** Send one to the inbox of a connected account, finish it in the app and record what the creator has to add by hand.
+
 ## LoroPost Cloud launch
 
 LoroPost runs today as an installation with a single owner. This list collects what a hosted service open to the public still needs. Nothing here is scheduled, and self-hosted installations do not depend on it. Provider rules were checked on 24 December 2026. Check them again before acting on them.
