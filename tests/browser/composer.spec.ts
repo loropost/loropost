@@ -158,12 +158,18 @@ test("mobile composer protects pending media, reviews the persisted variants and
     await expect(fold).toHaveValue("later");
     await expect(modal.locator(".instant")).toContainText(day + " 01:30");
     await modal.locator('input[type="datetime-local"]').fill(day + "T04:00");
+    // A slow refresh must not leave the buttons working on the previous revision.
+    await page.route("**/api/v1/get_post_results", async (route) => {
+      await new Promise((done) => setTimeout(done, 700));
+      await route.continue().catch(() => {});
+    });
     await button("Confirm").click();
     await expect.poll(async () => (await calendar(brandId)).revision).toBe(2);
     await expect(button("Cancel schedule")).toBeVisible();
     page.once("dialog", (dialog) => dialog.accept());
     await button("Cancel schedule").click();
     await expect.poll(async () => (await calendar(brandId)).status).toBe("cancelled");
+    await page.unroute("**/api/v1/get_post_results");
     await expect(modal.locator(".delivery .state.cancelled")).toHaveCount(2);
     await button("Edit").click();
     await button("Review").click();

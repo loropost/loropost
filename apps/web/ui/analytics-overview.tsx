@@ -438,7 +438,7 @@ function BestTimes({ posts }: { posts: Publication[] }) {
                 <b>
                   {clock(best.from)} – {clock(best.from + 3)}
                 </b>{" "}
-                {t("bestTimeResult").replace("{views}", compact(best.median, language))}
+                {t("bestTimeResult").replace("{views}", compact(Math.round(best.median), language))}
               </>
             ) : (
               t("bestTimeMore")
@@ -448,7 +448,9 @@ function BestTimes({ posts }: { posts: Publication[] }) {
             {times.map((slot) => (
               <div
                 key={slot.from}
-                className={slot === best && solid.length > 1 ? "is-best" : ""}
+                className={
+                  slot === best && solid.length > 1 ? "is-best" : solid.includes(slot) ? "" : "is-thin"
+                }
                 title={
                   clock(slot.from) +
                   " – " +
@@ -456,14 +458,14 @@ function BestTimes({ posts }: { posts: Publication[] }) {
                   " · " +
                   t("typicalViews") +
                   " " +
-                  slot.median.toLocaleString(language) +
+                  Math.round(slot.median).toLocaleString(language) +
                   " · " +
                   t("posts") +
                   " " +
                   slot.posts
                 }
               >
-                <span>{slot.posts ? compact(slot.median, language) : ""}</span>
+                <span>{slot.posts ? compact(Math.round(slot.median), language) : ""}</span>
                 <i>
                   <span
                     style={{
@@ -478,6 +480,7 @@ function BestTimes({ posts }: { posts: Publication[] }) {
           </div>
           <small>
             {t("bestTimeHelp")} {brand.timezone}.
+            {times.some((slot) => slot.posts && !solid.includes(slot)) && " " + t("bestTimeThin")}
           </small>
         </>
       )}

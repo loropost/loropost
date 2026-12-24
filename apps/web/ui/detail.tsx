@@ -36,7 +36,11 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
   const query = { brandId: brand.id, postId: id };
   const { data: post, error, refetch } = useQuery<Post>("get_post_results", query);
   const waitingFor = useRef("");
-  const { busy, run } = useAction();
+  const { busy: acting, run } = useAction();
+  const shown = useRef<Post>(undefined);
+  const [outdated, setOutdated] = useState<Post>();
+  // A change can raise the revision. Keep the buttons off until the new one is on screen.
+  const busy = acting || (!!post && post === outdated);
   const [moving, setMoving] = useState(false),
     [timing, setTiming] = useState(() => initialTime(brand.timezone));
   const [resolve, setResolve] = useState<Target>(),
@@ -44,6 +48,9 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
   const [issue, setIssue] = useState(""),
     // The version on screen when the form opened. Later changes must not be approved unseen.
     [repeating, setRepeating] = useState<Post>();
+  useEffect(() => {
+    shown.current = post;
+  }, [post]);
   useEffect(() => {
     if (!post) return;
     const pending = post.targets.filter(({ state }) =>
@@ -75,6 +82,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
       setIssue("");
       try {
         if ((await work()) === false) return;
+        setOutdated(shown.current);
         refresh();
         setResolve(undefined);
         setMoving(false);

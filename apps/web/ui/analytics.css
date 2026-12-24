@@ -1024,6 +1024,9 @@
 .ins-hours .is-best i span {
   opacity: 1;
 }
+.ins-hours .is-thin i span {
+  opacity: 0.16;
+}
 .ins-hours small {
   font-size: 11px;
   white-space: nowrap;

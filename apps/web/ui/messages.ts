@@ -1540,6 +1540,10 @@ export const messages = {
     "Median views by publication time, without the last two days. Time zone:",
     "Mediana de vistas según la hora de publicación, sin contar los dos últimos días. Zona horaria:",
   ],
+  bestTimeThin: [
+    "Faint bars have fewer than three posts and are left out of the comparison.",
+    "Las barras tenues tienen menos de tres publicaciones y no entran en la comparación.",
+  ],
   typicalViews: ["Median views", "Mediana de vistas"],
   publicationDate: ["Published", "Publicado"],
   noPostsInDates: ["No posts in these dates", "No hay publicaciones en estas fechas"],
