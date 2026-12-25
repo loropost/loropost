@@ -50,24 +50,36 @@ const unavailable = (step: "owner" | "permissions" | "profiles") => (error: unkn
   throw new InstagramLoginError("accounts");
 };
 
-// Meta can leave out the portfolio. Only the system user is needed, to match later removals.
-async function systemUser(options: RequestInit) {
-  const read = (fields: string) =>
-    request(
-      z.object({ id: identifier, client_business_id: identifier.optional().catch(undefined) }),
-      query(graph("facebook", "me"), { fields }),
-      options,
-    );
-  const owner = await read("id,client_business_id").catch((error: unknown) => {
+// With some logins Meta answers /me without the system user, the portfolio or both.
+const optionalId = z
+  .union([identifier, z.number().transform(String)])
+  .optional()
+  .catch(undefined);
+
+// The system user matches later removals sent by Meta, so look it up in the token itself if needed.
+async function systemUser(app: { client_id: string; client_secret: string }, token: string) {
+  const me = await request(
+    z.object({ id: optionalId, client_business_id: optionalId }),
+    query(graph("facebook", "me"), { fields: "id,client_business_id" }),
+    { headers: bearer(token) },
+  ).catch((error: unknown) => {
     if (
       error instanceof ProviderError &&
-      ["provider_rejected", "permission_denied"].includes(error.kind)
+      ["provider_rejected", "permission_denied", "invalid_response"].includes(error.kind)
     )
-      return read("id");
+      return { id: undefined, client_business_id: undefined };
     throw error;
   });
-  if (!owner.client_business_id) console.warn("Instagram login", "portfolio_missing");
-  return owner;
+  if (!me.client_business_id) console.warn("Instagram login", "portfolio_missing");
+  if (me.id) return me;
+  const { data } = await request(
+    z.object({ data: z.object({ app_id: optionalId, is_valid: z.boolean(), user_id: optionalId }) }),
+    query(graph("facebook", "debug_token"), { input_token: token }),
+    { headers: bearer(app.client_id + "|" + app.client_secret) },
+  );
+  if (!data.is_valid || data.app_id !== app.client_id) throw new ProviderError("reconnect");
+  if (!data.user_id) console.warn("Instagram login", "subject_missing");
+  return { ...me, id: data.user_id };
 }
 
 // A business integration system user can share more than one Instagram
@@ -89,7 +101,7 @@ export async function redeemUnifiedInstagram(
   const auth = credentials(token, requested);
   auth.expires = Math.min(auth.expires ?? Infinity, started + maximumLifetime);
   const [owner, permissions] = await Promise.all([
-    systemUser(options).catch(unavailable("owner")),
+    systemUser(fields, token.access_token).catch(unavailable("owner")),
     auth.scopesVerified
       ? undefined
       : request(
