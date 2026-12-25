@@ -1,7 +1,16 @@
-import { AppError, ensure, origin, authenticate, limit, publicError } from "@loro/core/security";
+import {
+  AppError,
+  authenticate,
+  browserSeconds,
+  ensure,
+  limit,
+  origin,
+  publicError,
+} from "@loro/core/security";
 import { recoveryAction } from "@loro/contracts/recovery";
 import { NextRequest, NextResponse } from "next/server";
 export const cookieName = () => (origin().startsWith("https://") ? "__Host-loropost" : "loropost");
+export const browserCookie = () => cookieName() + "-browser";
 export function reply(value: unknown, status = 200) {
   return NextResponse.json(value, { status, headers: { "Cache-Control": "private, no-store" } });
 }
@@ -62,13 +71,18 @@ export async function access(request: NextRequest, channel: "web" | "mcp" | "api
   await limit("access:" + actor.grantId, session ? 600 : 240);
   return actor;
 }
-export function setSession(response: NextResponse, token: string) {
+export function setSession(response: NextResponse, token: string, browser?: string) {
+  const options = { httpOnly: true, secure: origin().startsWith("https://"), path: "/" };
   response.cookies.set(cookieName(), token, {
-    httpOnly: true,
-    secure: origin().startsWith("https://"),
+    ...options,
     sameSite: "lax",
-    path: "/",
     maxAge: token ? 43200 : 0,
   });
+  if (browser)
+    response.cookies.set(browserCookie(), browser, {
+      ...options,
+      sameSite: "strict",
+      maxAge: browserSeconds,
+    });
   return response;
 }

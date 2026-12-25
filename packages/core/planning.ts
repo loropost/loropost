@@ -3,7 +3,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import type { Brand, Content, Input } from "../contracts/index";
 import { first, transaction, type Db } from "../db/index";
 import { localDate, slots, type Cadence } from "./cadence";
-import { saveDraft, schedule, slotOccupied, validate } from "./posts";
+import { leadMs, saveDraft, schedule, slotOccupied, validate } from "./posts";
 import { findPost } from "./queries";
 import { AppError, checkAccounts, ensure, type Actor } from "./security";
 
@@ -21,6 +21,7 @@ export async function listLabels({ db, actor, brand }: Context) {
   return { items: rows };
 }
 export async function saveLabel({ db, actor, brand }: Context, input: Input<"save_label">) {
+  if (input.labelId) checkShared(actor);
   const values = [actor.workspaceId, brand.id, input.name, input.color];
   const row = input.labelId
     ? await first(
@@ -38,6 +39,7 @@ export async function saveLabel({ db, actor, brand }: Context, input: Input<"sav
   return { id: row.id, name: input.name, color: input.color };
 }
 export async function deleteLabel({ db, actor, brand }: Context, input: Input<"delete_label">) {
+  checkShared(actor);
   const row = await first(
     db,
     "DELETE FROM labels WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 RETURNING id",
@@ -59,6 +61,9 @@ export async function labelPost({ db, actor, brand }: Context, input: Input<"set
   return { postId: post.id, labelIds: labels };
 }
 
+// Labels and queues belong to the whole brand. A client limited to some accounts may add its
+// own, but changing or deleting one would reach posts of accounts it cannot see.
+const checkShared = (actor: Actor) => ensure(!actor.accountIds, "account_forbidden", 403);
 const queueColumns = `id,name,timezone,days,times,spread_minutes AS "spreadMinutes"`;
 async function findQueue({ db, actor, brand }: Context, id: string) {
   const row = await first<Queue>(
@@ -76,8 +81,8 @@ async function takenSlots(db: Db, queueId: string) {
   );
   return new Set(rows.map((row) => row.slot.getTime()));
 }
-// Leave time to upload and to cancel. The random delay is added after this check.
-const soonest = () => new Date(Date.now() + 5 * 60000);
+// The random delay is added after this check.
+const soonest = () => new Date(Date.now() + leadMs);
 export async function listQueues(context: Context) {
   const { db, actor, brand } = context;
   const { rows } = await db.query<Queue>(
@@ -97,6 +102,7 @@ export async function listQueues(context: Context) {
   return { items };
 }
 export async function saveQueue({ db, actor, brand }: Context, input: Input<"save_queue">) {
+  if (input.queueId) checkShared(actor);
   const days = [...new Set(input.days)].sort();
   const times = [...new Set(input.times)].sort();
   const values = [actor.workspaceId, brand.id, input.name, input.timezone, days, times];
@@ -117,6 +123,7 @@ export async function saveQueue({ db, actor, brand }: Context, input: Input<"sav
   return { id: row.id };
 }
 export async function deleteQueue({ db, actor, brand }: Context, input: Input<"delete_queue">) {
+  checkShared(actor);
   // Posts already scheduled from this queue keep their approved time.
   await db.query(
     "UPDATE posts SET queue_slot=NULL WHERE queue_id=$3 AND queue_slot IS NOT NULL AND workspace_id=$1 AND brand_id=$2",

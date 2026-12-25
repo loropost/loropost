@@ -5,6 +5,8 @@ const config = {
   poweredByHeader: false,
   devIndicators: false,
   turbopack: { root },
+  // Nothing uses the optimizer. Turning it off also removes its public resizing endpoint.
+  images: { unoptimized: true },
   outputFileTracingRoot: root,
   serverExternalPackages: [
     "pg",

@@ -547,6 +547,39 @@ test("post history follows cursors only, stops at the first page on quick passes
   assert.equal(broken.listedFrom, undefined);
   assert.equal(broken.published?.length, 1);
 });
+test("a listing that never ends stops, and a caption cut inside an emoji stays valid", async () => {
+  let pages = 0;
+  mock([{ followers_count: 1 }]);
+  const profile = globalThis.fetch;
+  globalThis.fetch = async (input, options) => {
+    if (!String(input).includes("/media")) return profile(input, options);
+    pages++;
+    assert(pages < 100, "the listing does not stop");
+    return Response.json({
+      data: [],
+      paging: { next: "https://graph.instagram.com/next", cursors: { after: "C" + pages } },
+    });
+  };
+  const endless = await collectNetwork(listed("instagram"), token, []);
+  assert.equal(pages, 30);
+  assert.equal(endless.listedFrom, undefined, "an unfinished listing never claims to be complete");
+  mock([
+    { followers_count: 1 },
+    {
+      data: [
+        {
+          id: "one",
+          media_type: "VIDEO",
+          caption: "a".repeat(199) + "😀",
+          like_count: 2,
+          timestamp: new Date(Date.now() - 86400000).toISOString(),
+        },
+      ],
+    },
+  ]);
+  const { samples } = await collectNetwork(listed("instagram"), token, []);
+  assert.equal(samples.find((row) => row.remoteId === "one")?.remoteTitle, "a".repeat(199));
+});
 test("a Facebook Reel listed as a post and as a video is counted once under its video", async () => {
   const time = "2026-02-01T10:00:00+0000";
   mock([

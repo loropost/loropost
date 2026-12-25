@@ -106,7 +106,7 @@ export function renderPolicy(path: PolicyPath, site: URL, app: URL, identity: Op
   <div class="mast"><div class="container">
     <p>${es ? "Instalación privada" : "Private installation"} · YouTube${identity.tiktokInbox ? " · TikTok" : ""}${identity.instagram ? " · Instagram" : ""}${identity.facebook ? " · Facebook" : ""}</p>
     <h1>${title}</h1>
-    <div>${operator} <span aria-hidden="true">·</span> <time datetime="2026-12-21">${es ? "21 de diciembre de 2026" : "December 21, 2026"}</time></div>
+    <div>${operator} <span aria-hidden="true">·</span> <time datetime="2026-12-25">${es ? "25 de diciembre de 2026" : "December 25, 2026"}</time></div>
   </div></div>
   <div class="reading container">
     <nav aria-label="${es ? "En esta página" : "On this page"}">

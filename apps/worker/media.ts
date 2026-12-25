@@ -145,6 +145,9 @@ export async function workMedia() {
     const input = [
       "-v",
       "error",
+      // Any other decoder stays closed, so a file cannot choose which one reads it.
+      "-codec_whitelist",
+      video ? "h264,aac" : row.mime === "image/jpeg" ? "mjpeg" : "png",
       "-max_alloc",
       "134217728",
       "-protocol_whitelist",
@@ -166,7 +169,11 @@ export async function workMedia() {
         "stream=codec_name,codec_type,width,height:format=duration",
       ],
       options,
-    );
+    ).catch((error) => {
+      if (String(error?.stderr).includes("not on whitelist"))
+        throw new AppError("unsupported_codec", 422);
+      throw error;
+    });
     const info = JSON.parse(stdout);
     const stream = info.streams?.find((item: { codec_type: string }) => item.codec_type === "video");
     const codec = stream?.codec_name,

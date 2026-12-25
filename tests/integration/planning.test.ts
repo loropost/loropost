@@ -4,7 +4,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { fixture } from "./fixture";
 import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
-import { authenticate, grant, nonce, seal } from "../../packages/core/security";
+import { authenticate, digest, grant, nonce, seal } from "../../packages/core/security";
 import { sendAlert, warnExpiring } from "../../packages/core/alerts";
 import { readFeed } from "../../packages/core/feeds";
 import type { Reply, Transport } from "../../packages/core/outgoing";
@@ -81,6 +81,18 @@ test("labels organize posts without touching their content or their access limit
   // The failed replacement did not remove the previous label.
   const { items } = await execute(actor, "list_labels", { brandId });
   assert.deepEqual(items, [{ id: label.id, name: "Sueño", color: "green", posts: 1 }]);
+  // It can add its own label, but changing one of the brand would reach posts it cannot see.
+  const own = await execute(limited, "save_label", { brandId, ...key(), name: "Playa" });
+  for (const labelId of [label.id, own.id]) {
+    await assert.rejects(
+      execute(limited, "save_label", { brandId, ...key(), labelId, name: "Otra" }),
+      /account_forbidden/,
+    );
+    await assert.rejects(
+      execute(limited, "delete_label", { brandId, ...key(), labelId }),
+      /account_forbidden/,
+    );
+  }
   await execute(actor, "delete_label", { brandId, ...key(), labelId: label.id });
   assert.deepEqual((await execute(actor, "get_post", { brandId, postId })).labels, []);
 });
@@ -164,9 +176,61 @@ test("a queue gives each post its own slot, skips busy times and frees edited on
     }),
     /forbidden/,
   );
+  const limited = await machine(context, ["schedule"], [await context.addAccount()]);
+  const weekly = { brandId, name: "Mía", timezone: "UTC", days: everyDay, times: ["10:00"] };
+  assert.ok((await execute(limited, "save_queue", { ...weekly, ...key() })).id);
+  await assert.rejects(
+    execute(limited, "save_queue", { ...weekly, ...key(), queueId: queue.id }),
+    /account_forbidden/,
+  );
+  await assert.rejects(
+    execute(limited, "delete_queue", { brandId, ...key(), queueId: queue.id }),
+    /account_forbidden/,
+  );
   await execute(actor, "delete_queue", { brandId, ...key(), queueId: queue.id });
   const kept = (await execute(actor, "get_post", { brandId, postId: third })) as Post;
   assert.equal(kept.status, "scheduled");
+});
+
+test("scheduling a moment ahead needs the permission to publish", async (t) => {
+  const context = await fixture();
+  t.after(context.dispose);
+  const { actor, brandId } = context;
+  const accountId = await context.addAccount();
+  const [scheduler, publisher] = [
+    await machine(context, ["read", "schedule"]),
+    await machine(context, ["read", "schedule", "publish"]),
+  ];
+  const row = async (minutes: number) => ({
+    postId: await draft(context, [accountId]),
+    revision: 1,
+    at: new Date(Date.now() + minutes * 60000).toISOString(),
+    timezone: "UTC",
+  });
+  const soon = await row(4);
+  const single = (user: typeof actor, item: typeof soon) =>
+    execute(user, "schedule_post", { brandId, ...key(), ...item });
+  await assert.rejects(single(scheduler, soon), /invalid_time/);
+  await assert.rejects(
+    execute(scheduler, "bulk_schedule", { brandId, ...key(), rows: [await row(60), soon] }),
+    /invalid_batch/,
+  );
+  const preview = await execute(scheduler, "preview_bulk", { brandId, rows: [await row(60), soon] });
+  assert.deepEqual(
+    preview.rows.map((item: { valid: boolean; code?: string }) => [item.valid, item.code]),
+    [
+      [true, undefined],
+      [false, "invalid_time"],
+    ],
+  );
+  const later = await row(6);
+  await single(scheduler, later);
+  await assert.rejects(
+    execute(scheduler, "reschedule_post", { brandId, ...key(), ...later, at: soon.at }),
+    /invalid_time/,
+  );
+  await single(publisher, soon);
+  await single(actor, await row(1));
 });
 
 test("a repeating post publishes the approved revision until its approval ends", async (t) => {
@@ -531,7 +595,19 @@ test("a feed turns only new entries into drafts or approved queue slots", async 
   };
   const assistant = await machine(context, ["read", "draft"]);
   await assert.rejects(execute(assistant, "save_feed", { ...automatic, ...key() }), /forbidden/);
+  // The address of a private feed is a secret. A client that only reads gets its site.
+  const visible = async (user: typeof actor) =>
+    (await execute(user, "list_feeds", { brandId })).items[0].url;
+  assert.equal(await visible(assistant), automatic.url);
+  assert.equal(await visible(await machine(context, ["read"])), "https://blog.test.com/");
   await execute(actor, "save_feed", { ...automatic, ...key() });
+  // Once it publishes on its own, a client limited to drafts cannot change, stop or remove it.
+  for (const [operation, change] of [
+    ["save_feed", { ...automatic, queueId: undefined }],
+    ["pause_feed", { brandId, feedId: feed.id, paused: true }],
+    ["delete_feed", { brandId, feedId: feed.id }],
+  ] as const)
+    await assert.rejects(execute(assistant, operation, { ...change, ...key() }), /forbidden/);
   entries.push("cuatro", "cinco");
   const busy = await check();
   assert.deepEqual([busy.posts, busy.lastError], [3, null]);
@@ -691,6 +767,20 @@ test("comments respect account limits and never hide an unconfirmed reply", asyn
   );
   const reply = { brandId, accountId: allowed, commentId: "21", text: "Gracias" };
   const reader = await machine(context, ["read"]);
+  // A client has its own limits, so it cannot use up the daily quota or block the owner.
+  const list = (user: typeof actor) => execute(user, "list_comments", { brandId, accountId: allowed });
+  for (let index = 0; index < 30; index++) await list(reader);
+  await assert.rejects(list(reader), /rate_limited/);
+  const { rowCount } = await pool().query(
+    "UPDATE rate_limits SET hits=300 WHERE bucket=$1 AND reset_at>now()+interval '23 hours'",
+    [digest("comments-day:" + allowed + "/" + reader.grantId)],
+  );
+  assert.equal(rowCount, 1);
+  await pool().query("DELETE FROM rate_limits WHERE bucket=$1", [
+    digest("comments:" + allowed + "/" + reader.grantId),
+  ]);
+  await assert.rejects(list(reader), /rate_limited/);
+  assert.equal((await list(actor)).items.length, 1);
   await assert.rejects(execute(reader, "reply_to_comment", { ...reply, ...key() }), /forbidden/);
   const once = { ...reply, ...key() };
   assert.equal((await execute(actor, "reply_to_comment", once)).replyId, "99");

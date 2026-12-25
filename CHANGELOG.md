@@ -43,6 +43,16 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 
 ### Reliability and security
 
+- Security review before the public launch. The base image moves to Node.js 24.24.0, which includes five security releases, and the worker to FFmpeg 9.1.
+- A browser that has already signed in keeps its own sign-in limit, so other people's attempts cannot lock the owner out.
+- API and MCP clients without `publish` must schedule at least five minutes ahead. A feed that fills a queue needs `schedule` to be changed, paused or deleted. Keys limited to some accounts cannot change or delete the queues and labels of the brand. Each key has its own limit for reading comments.
+- `list_feeds` returns only the site of a feed to clients that cannot edit it, because a private address can contain a password.
+- Refused token requests no longer use up the renewals of a connected assistant.
+- The worker opens only H.264, AAC, JPEG and PNG decoders. The unused public image optimizer is closed.
+- Disconnecting TikTok renews an expired token first, so the access is really revoked.
+- Rejected requests and replay records expire after 90 days. New installations start with a 20 GB cap for media.
+- A caption cut in the middle of an emoji no longer stops the analytics of an account, and a listing that never ends stops after 30 pages.
+
 - Retry a send after a network failure when the provider had not reached a publishing step. Anything that may have been published still waits for reconciliation.
 - Save the public link as soon as a post is live. Losing an approval or an account while its first comment is pending no longer leaves the delivery uncertain.
 - A database connection closed by the server fails its own transaction instead of stopping the process.

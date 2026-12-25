@@ -11,6 +11,7 @@ import { configurationIssues, deliveryWindowMs } from "../../packages/core/runti
 import { demoEnabled, liveNetworks } from "../../packages/core/security";
 import { workMedia, purgeIncoming, purgeStaging } from "./media";
 import { deliverOne } from "./queue";
+import { cleanup, prune } from "./retention";
 import { live } from "../../packages/providers/live";
 import { collect } from "../../packages/providers/metrics";
 const id = randomUUID(),
@@ -47,21 +48,13 @@ async function heartbeat() {
     await writeFile(process.env.WORKER_HEARTBEAT_PATH, id, { mode: 0o600 });
   return false;
 }
-async function cleanup() {
-  await pool().query("DELETE FROM auth_flows WHERE expires_at<now()");
-  await pool().query(`DELETE FROM mcp_refresh_tokens t USING access_grants g
-    WHERE t.grant_id=g.id AND (g.revoked_at IS NOT NULL OR g.refresh_until<=now())`);
-  await pool().query("DELETE FROM rate_limits WHERE reset_at<now()");
-  await pool().query("DELETE FROM worker_heartbeats WHERE last_seen_at<now()-interval '1 day'");
-  await pool().query("DELETE FROM webhook_events WHERE received_at<now()-interval '30 days'");
-  return false;
-}
 await heartbeat();
 console.info("LoroPost worker ready");
 try {
   await Promise.all([
     tick("heartbeat", heartbeat, 12000),
     tick("cleanup", cleanup, 60000),
+    tick("prune", prune, 3600000),
     tick("retention", expireProviderData, 3600000),
     tick("revoke", retryRevocation, 60000),
     tick("media", workMedia, 1300),

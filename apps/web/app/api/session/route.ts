@@ -1,7 +1,15 @@
 import type { NextRequest } from "next/server";
 import { first, pool, transaction } from "@loro/db/index";
 import { ensure, signIn, changePassword, audit, lockGrant, clientAddress } from "@loro/core/security";
-import { access, failure, json, reply, setSession, checkOrigin } from "../../../server/http";
+import {
+  access,
+  browserCookie,
+  checkOrigin,
+  failure,
+  json,
+  reply,
+  setSession,
+} from "../../../server/http";
 export async function GET(request: NextRequest) {
   try {
     if (!(await first(pool(), "SELECT 1 FROM installation"))) return reply({ setup: true });
@@ -32,8 +40,13 @@ export async function POST(request: NextRequest) {
       return setSession(reply({ ok: true }), "");
     }
     ensure(action === "setup" || action === "login", "invalid_input", 400);
-    const result = await signIn(input, action === "setup", clientAddress(request.headers));
-    return setSession(reply({ ok: true }), result.token);
+    const result = await signIn(
+      input,
+      action === "setup",
+      clientAddress(request.headers),
+      request.cookies.get(browserCookie())?.value,
+    );
+    return setSession(reply({ ok: true }), result.token, result.browser);
   } catch (error) {
     return failure(error);
   }

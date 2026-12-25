@@ -22,6 +22,7 @@ import {
 import { beginUpload, completeUpload, deleteMedia, listMedia, uploadUrl } from "./storage";
 import { accountList, calendar, overview, postDetail } from "./queries";
 import {
+  checkLead,
   saveDraft,
   deleteDraft,
   duplicate,
@@ -163,9 +164,11 @@ const handlers: Handlers = {
     );
   },
   async schedule_post(context, input) {
+    checkLead(context.actor, input);
     return schedule(context, input);
   },
   async reschedule_post(context, input) {
+    checkLead(context.actor, input);
     return schedule(context, input, true);
   },
   async preview_bulk(context, input) {

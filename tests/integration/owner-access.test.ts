@@ -4,6 +4,10 @@ import { randomUUID } from "node:crypto";
 import { closeDb, pool } from "../../packages/db/index";
 import { grant, authenticate } from "../../packages/core/security";
 import { execute } from "../../packages/core/operations";
+import { prune } from "../../apps/worker/retention";
+import { POST as exchangeToken } from "../../apps/web/app/oauth/token/route";
+import { enableRefresh } from "../../apps/web/server/assistant-oauth";
+import { assistants } from "../../apps/web/assistants";
 import { fixture } from "./fixture";
 after(closeDb);
 
@@ -165,8 +169,98 @@ test("one address cannot use up the sign-in attempts of the others", async (t) =
   for (let index = 0; index < 18; index++) await limitVisitor(key, "198.51.100." + index, 2);
   await assert.rejects(limitVisitor(key, "192.0.2.1", 2), /rate_limited/);
 
+  // Once the shared attempts are gone, only a browser that signed in before still gets through.
+  const { browser } = await attempt(password, "198.51.100.5");
+  const other = await fixture();
+  t.after(other.dispose);
+  for (let index = 0; index < 80; index++)
+    await limitVisitor("login:" + f.actor.email, "192.0.2." + index, 8, 300).catch(() => {});
+  await assert.rejects(attempt(password, "198.51.100.6"), /rate_limited/);
+  const returning = (secret: string, value: string, email = f.actor.email) =>
+    signIn({ email, password: secret }, false, "198.51.100.6", value);
+  await assert.rejects(returning(password, browser.slice(0, -2) + "AA"), /rate_limited/);
+  await assert.rejects(returning(password, "1.a.b"), /rate_limited/);
+  await assert.rejects(returning("wrong password", browser), /invalid_credentials/);
+  const back = await returning(password, browser);
+  assert.notEqual(back.browser, browser);
+  assert(!back.browser.includes(f.actor.userId) && !browser.includes(back.token));
+  // It belongs to one account, opens nothing by itself and has its own limit.
+  for (let index = 0; index < 80; index++)
+    await limitVisitor("login:" + other.actor.email, "192.0.2." + index, 8, 300);
+  await assert.rejects(returning(password, browser, other.actor.email), /rate_limited/);
+  await assert.rejects(authenticate(browser, "web"), /unauthorized/);
+  for (let index = 0; index < 6; index++)
+    await assert.rejects(returning("wrong password", browser), /invalid_credentials/);
+  await assert.rejects(returning(password, browser), /rate_limited/);
+
   const shared = randomUUID();
   await limitVisitor(shared, undefined, 2);
   await limitVisitor(shared, undefined, 2);
   await assert.rejects(limitVisitor(shared, undefined, 2), /rate_limited/);
+});
+
+test("old rejections and replay records expire while the history of real actions stays", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const { actor, brandId } = f;
+  const label = { brandId, name: "Verano", color: "green" } as const;
+  await execute(actor, "save_label", { ...label, requestId: randomUUID() });
+  await assert.rejects(execute(actor, "end_session", { grantId: actor.grantId }), /invalid_input/);
+  await pool().query(
+    "INSERT INTO audit_events(workspace_id,grant_id,action,outcome) VALUES($1,$2,'mcp_refresh_reuse','revoked')",
+    [actor.workspaceId, actor.grantId],
+  );
+  const count = async () =>
+    (
+      await pool().query(
+        `SELECT (SELECT array_agg(outcome ORDER BY id) FROM audit_events WHERE workspace_id=$1) AS outcomes,
+        (SELECT count(*)::int FROM request_keys WHERE grant_id=$2) AS keys`,
+        [actor.workspaceId, actor.grantId],
+      )
+    ).rows[0];
+  const before = await count();
+  assert.deepEqual(before, { outcomes: ["success", "invalid_input", "revoked"], keys: 1 });
+  await prune();
+  assert.deepEqual(await count(), before);
+  for (const [table, column] of [
+    ["audit_events", "workspace_id"],
+    ["request_keys", "grant_id"],
+  ])
+    await pool().query(`UPDATE ${table} SET created_at=now()-interval '91 days' WHERE ${column}=$1`, [
+      column === "grant_id" ? actor.grantId : actor.workspaceId,
+    ]);
+  // A long backlog goes in batches, so each statement stays short.
+  await pool().query(
+    `INSERT INTO audit_events(workspace_id,grant_id,action,outcome,created_at)
+     SELECT $1,$2,'save_label','rate_limited',now()-interval '91 days' FROM generate_series(1,5000)`,
+    [actor.workspaceId, actor.grantId],
+  );
+  assert.equal(await prune(), true);
+  assert.equal(await prune(), false);
+  assert.deepEqual(await count(), { outcomes: ["success", "revoked"], keys: 0 });
+});
+
+test("invalid codes never use up the renewals of a connected assistant", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const send = (body: Record<string, string>) =>
+    exchangeToken(
+      new Request("http://127.0.0.1/oauth/token", { method: "POST", body: new URLSearchParams(body) }),
+    );
+  for (let index = 0; index < 60; index++) assert.equal((await send({ code: "x" })).status, 400);
+  assert.equal((await send({ code: "x" })).status, 429);
+  const issued = await grant(pool(), f.actor, {
+    kind: "oauth",
+    label: "Claude",
+    audience: "mcp",
+    brandId: f.brandId,
+    scopes: ["read"],
+    seconds: 3600,
+  });
+  const renewed = await send({
+    grant_type: "refresh_token",
+    client_id: assistants.claude.clientId,
+    refresh_token: await enableRefresh(pool(), issued.id, "claude"),
+  });
+  assert.equal(renewed.status, 200);
 });

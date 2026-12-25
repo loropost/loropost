@@ -348,8 +348,8 @@ export const messages = {
     "Claude y ChatGPT necesitan una URL HTTPS pública. Para clientes locales puedes usar las claves de abajo.",
   ],
   consentHelp: [
-    "Select the permissions to grant. You can revoke access at any time in API & MCP.",
-    "Elige los permisos que quieres conceder. Podrás revocar el acceso en API y MCP.",
+    "Allow access only if you just started this connection from your own assistant. Select the permissions to grant. You can revoke access at any time in API & MCP.",
+    "Permite el acceso solo si acabas de iniciar esta conexión desde tu propio asistente. Elige los permisos que quieres conceder. Podrás revocar el acceso en API y MCP.",
   ],
   oauthDuration: [
     "Access renews automatically for up to 30 days.",

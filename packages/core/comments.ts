@@ -37,7 +37,11 @@ async function open({ db, actor, brand }: Context, accountId: string) {
       missingPermission(account.network, "comment"),
       403,
     );
-    await limit("comments:" + account.id, 30, 60, db);
+    // Every call reads the network live and spends a daily quota shared with metrics and
+    // delivery checks. A client counts apart, so it can neither use it up nor block the owner.
+    const client = actor.kind === "session" ? "" : "/" + actor.grantId;
+    await limit("comments:" + account.id + client, 30, 60, db);
+    if (client) await limit("comments-day:" + account.id + client, 300, 86400, db);
   }
   const token = () =>
     accessToken({

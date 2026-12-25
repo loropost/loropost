@@ -373,6 +373,19 @@ export function checkDate(row: Pick<ScheduleRow, "at">) {
     422,
   );
 }
+// Leave time to upload, to notice and to cancel.
+export const leadMs = 5 * 60000;
+// Scheduling a few seconds ahead is publishing now, which needs its own permission.
+export function checkLead(actor: Actor, row: Pick<ScheduleRow, "at">) {
+  ensure(
+    actor.kind === "session" ||
+      actor.scopes.includes("publish") ||
+      new Date(row.at).getTime() >= Date.now() + leadMs,
+    "invalid_time",
+    422,
+    { minimumMinutes: leadMs / 60000 },
+  );
+}
 async function inspectSchedule(
   context: Context,
   row: ScheduleRow,
@@ -462,6 +475,7 @@ export async function batch(
     try {
       ensure(!seen.has(row.postId), "duplicate_post", 422);
       seen.add(row.postId);
+      checkLead(context.actor, row);
       const post = await inspectSchedule(context, row);
       const conflicts = post.content.targets.filter((target) => {
         const slot = target.accountId + "/" + new Date(row.at).valueOf();

@@ -12,6 +12,7 @@ import {
   requireScope,
   type Actor,
 } from "./security";
+import { cut } from "./text";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
 export type Entry = { key: string; title: string; link: string; summary: string };
@@ -25,7 +26,6 @@ const decode = (text: string) =>
     const valid = code > 31 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
     return valid ? String.fromCodePoint(code) : " ";
   });
-const cut = (text: string, length: number) => text.slice(0, length).replace(/[\ud800-\udbff]$/, "");
 // ASCII only. A full Unicode conversion can change the length and shift every offset.
 const lowercase = (text: string) => text.replace(/[A-Z]+/g, (part) => part.toLowerCase());
 // Linear scans over a bounded document. No entities are expanded and no markup is kept.
@@ -111,7 +111,11 @@ export async function listFeeds({ db, actor, brand }: Context) {
      ORDER BY created_at,id`,
     [actor.workspaceId, brand.id, actor.accountIds],
   );
-  return { items: rows };
+  // A private feed keeps its password in the address. Only who can edit the feed needs it whole.
+  const whole = actor.kind === "session" || actor.scopes.includes("draft");
+  return {
+    items: whole ? rows : rows.map((row) => ({ ...row, url: new URL("/", row.url).href })),
+  };
 }
 export async function saveFeed({ db, actor, brand }: Context, input: Input<"save_feed">) {
   const url = externalUrl(input.url).href;
@@ -145,13 +149,7 @@ export async function saveFeed({ db, actor, brand }: Context, input: Input<"save
     input.queueId ?? null,
   ];
   if (input.feedId) {
-    const previous = await first<{ url: string; accountIds: string[] }>(
-      db,
-      `SELECT url,account_ids AS "accountIds" FROM rss_feeds WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE`,
-      [actor.workspaceId, brand.id, input.feedId],
-    );
-    ensure(previous);
-    checkAccounts(actor, previous.accountIds);
+    const previous = await ownFeed({ db, actor, brand }, input.feedId);
     // A different address starts over, so its backlog is not turned into posts.
     if (previous.url !== url) await db.query("DELETE FROM rss_items WHERE feed_id=$1", [input.feedId]);
     // A paused feed stays paused. Only resuming it approves new publications.
@@ -175,22 +173,24 @@ export async function saveFeed({ db, actor, brand }: Context, input: Input<"save
 async function ownFeed({ db, actor, brand }: Context, id: string) {
   const row = await first<{
     id: string;
+    url: string;
     accountIds: string[];
     queueId: string | null;
     state: string;
   }>(
     db,
-    `SELECT id,account_ids AS "accountIds",queue_id AS "queueId",state FROM rss_feeds
+    `SELECT id,url,account_ids AS "accountIds",queue_id AS "queueId",state FROM rss_feeds
      WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE`,
     [actor.workspaceId, brand.id, id],
   );
   ensure(row);
   checkAccounts(actor, row.accountIds);
+  // A feed with a queue publishes on its own. Changing or stopping it is a scheduling decision.
+  if (row.queueId) requireScope(actor, "schedule");
   return row;
 }
 export async function pauseFeed(context: Context, input: Input<"pause_feed">) {
   const row = await ownFeed(context, input.feedId);
-  if (!input.paused && row.queueId) requireScope(context.actor, "schedule");
   const state = input.paused ? "paused" : "active";
   // What appeared during the pause is never published on its own, like a missed repeating date.
   const skip = !input.paused && row.state === "paused" && !!row.queueId;

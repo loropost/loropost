@@ -5,7 +5,7 @@ import { routeByHost } from "./site/routes";
 export function proxy(request: NextRequest) {
   const routed = routeByHost(request);
   if (routed) return routed;
-  if (/^\/(?:_next\/(?:static\/|image$)|favicon\.ico$|icon\.svg$)/.test(request.nextUrl.pathname))
+  if (/^\/(?:_next\/static\/|favicon\.ico$|icon\.svg$)/.test(request.nextUrl.pathname))
     return NextResponse.next();
   const nonce = randomBytes(18).toString("base64");
   const production = process.env.NODE_ENV === "production";

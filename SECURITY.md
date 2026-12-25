@@ -1,7 +1,11 @@
 # Security policy
 
-LoroPost is in development. Keep the installation on loopback or behind a trusted private network until the release checks are complete. Never use live credentials in tests.
+LoroPost is a development preview. Security fixes land on `main`, so run its latest revision. A public installation needs HTTPS, a private database and bucket, and its own secrets. Follow the [operations guide](docs/operations.md) and enable two-step verification for the owner. Keep the bundled Compose ports on loopback. Never use live credentials in tests.
 
-Please use [GitHub private vulnerability reporting](https://github.com/loropost/loropost/security/advisories/new) if available. If unavailable, open an issue requesting a private contact channel without disclosing sensitive details. Do not post credentials, signed media links, personal information or exploit details in public issues.
+## Report a vulnerability
 
-Report the affected commit, expected and observed behavior, impact and a minimal reproduction with synthetic data. Revoke exposed keys at their issuer and remove compromised credentials from service configuration immediately.
+Use [GitHub private vulnerability reporting](https://github.com/loropost/loropost/security/advisories/new). Do not open a public issue and do not include credentials, signed media links or personal information.
+
+Report the affected commit, expected and observed behavior, impact and a minimal reproduction with synthetic data. Test only on your own installation. Other people's installations, including loropost.com, and the social networks behind them are out of scope for testing.
+
+If a key was exposed, revoke it at its issuer and remove it from the service configuration immediately.

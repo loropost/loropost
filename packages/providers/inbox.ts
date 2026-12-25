@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { excerpt } from "../core/text";
 import type { Network } from "./contract";
 import { bearer, form, graph, payload, ProviderError, query, remote, request, youtube } from "./http";
 
@@ -178,8 +179,8 @@ export async function readComments(account: CommentAccount, token: string) {
   return found
     .map((item) => ({
       ...item,
-      text: item.text.slice(0, 10000),
-      post: item.post?.slice(0, 160) ?? null,
+      text: excerpt(item.text, 10000),
+      post: item.post ? excerpt(item.post, 160) : null,
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

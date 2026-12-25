@@ -25,6 +25,12 @@ pnpm run up
 curl --fail --silent http://127.0.0.1:3410/api/health
 ```
 
+Docker reuses the FFmpeg layer until the base image in `Dockerfile` changes. To install its latest security fixes between releases, rebuild the worker without the cache and run `pnpm run up` again.
+
+```sh
+docker compose -f compose.yaml -f infra/compose-app.yaml --profile app build --no-cache worker
+```
+
 The migration service runs before the packaged worker and web server. The migrator takes a PostgreSQL advisory lock, verifies earlier migration digests and applies new files transactionally. A second run with the same files leaves the schema unchanged. If a digest differs, inspect the release history and restore the original migration file. Deliver changes through a new numbered migration. For Railway, follow [the service deployment order](railway.md) and prevent old workers from claiming work during the change.
 
 ## Verify and resume

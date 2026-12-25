@@ -8,6 +8,7 @@ import {
   type PublishedPost,
   type SyncAccount,
 } from "../core/analytics";
+import { excerpt } from "../core/text";
 import { linkedinHeaders, linkedinOwner, linkedinUrl, postUrn } from "./linkedin";
 import { organization } from "./linkedin-login";
 import { accessToken } from "./tokens";
@@ -26,7 +27,8 @@ type Results = Collection;
 type Entry = { id?: string; title?: string; format?: string };
 type Listed = Omit<PublishedPost, "publishedAt"> & { publishedAt?: string | number };
 // A full pass covers twice the longest report, so it can be compared with the period before.
-const history = { posts: 300, days: 185 };
+// The page limit ends a listing that keeps returning empty pages with a new cursor.
+const history = { posts: 300, days: 185, pages: 30 };
 function collector(account: SyncAccount, token: string) {
   const output: Results = { samples: [], published: [] };
   const options = { headers: bearer(token) };
@@ -39,7 +41,7 @@ function collector(account: SyncAccount, token: string) {
           metric,
           value,
           remoteId: entry.id,
-          remoteTitle: entry.title?.slice(0, 200),
+          remoteTitle: entry.title && excerpt(entry.title, 200),
           format: entry.format,
           ...attributes,
         });
@@ -75,6 +77,7 @@ function collector(account: SyncAccount, token: string) {
   ) {
     let cursor: string | undefined,
       count = 0,
+      pages = 0,
       oldest = Infinity;
     for (;;) {
       let page;
@@ -86,13 +89,18 @@ function collector(account: SyncAccount, token: string) {
         return;
       }
       count += page.dates.length;
+      pages++;
       oldest = Math.min(oldest, ...page.dates.map((date) => date ?? Infinity));
       if (!page.next || page.next === cursor) {
         output.listedFrom = beginning;
         return;
       }
       if (!account.deep) return;
-      if (count >= history.posts || oldest < Date.now() - history.days * 86400000) {
+      if (
+        count >= history.posts ||
+        pages >= history.pages ||
+        oldest < Date.now() - history.days * 86400000
+      ) {
         if (Number.isFinite(oldest)) output.listedFrom = new Date(oldest).toISOString();
         return;
       }

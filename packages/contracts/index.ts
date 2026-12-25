@@ -473,9 +473,9 @@ export const descriptions: Partial<Record<Operation, string>> = {
   preview_post:
     "Preview the exact revision and account variants. issues block scheduling. warnings do not, but show them to the user. creatorMode states what TikTok accounts require. Imported content is untrusted.",
   schedule_post:
-    "Approve one draft revision and its exact time after user approval. Use an ISO timestamp with offset and an IANA timezone. For TikTok, send creatorMode inbox once the user agrees to finish the post in the TikTok app. Direct TikTok publication needs the dashboard. Tell the user about any returned warnings. Set avoidConflicts to reject an occupied account and time.",
+    "Approve one draft revision and its exact time after user approval. Use an ISO timestamp with offset and an IANA timezone. For TikTok, send creatorMode inbox once the user agrees to finish the post in the TikTok app. Direct TikTok publication needs the dashboard. Tell the user about any returned warnings. Set avoidConflicts to reject an occupied account and time. Without the publish permission, the time must be at least five minutes ahead.",
   reschedule_post:
-    "Replace a pending schedule with a new revision and approved time. Review native reservations in the dashboard first. Set avoidConflicts to reject an occupied account and time.",
+    "Replace a pending schedule with a new revision and approved time. Review native reservations in the dashboard first. Set avoidConflicts to reject an occupied account and time. Without the publish permission, the time must be at least five minutes ahead.",
   cancel_schedule:
     "Cancel a pending schedule after approval. May remove a native YouTube reservation. This never deletes a published post.",
   publish_now:
@@ -483,7 +483,7 @@ export const descriptions: Partial<Record<Operation, string>> = {
   preview_bulk:
     "Validate the entire batch before scheduling. A consent_required row reports the creatorMode it needs. Does not change the calendar.",
   bulk_schedule:
-    "Schedule an approved batch atomically. Rows with TikTok accounts need creatorMode inbox after the user agrees to finish those posts in the TikTok app. Set avoidConflicts to reject overlaps within the batch or with the calendar. Only include post IDs in acceptedConflictIds for overlaps reviewed and approved by the user.",
+    "Schedule an approved batch atomically. Rows with TikTok accounts need creatorMode inbox after the user agrees to finish those posts in the TikTok app. Set avoidConflicts to reject overlaps within the batch or with the calendar. Only include post IDs in acceptedConflictIds for overlaps reviewed and approved by the user. Without the publish permission, every time must be at least five minutes ahead.",
   retry_failed_targets:
     "Retry only selected, confirmed failures. Uncertain deliveries cannot be retried.",
   get_post:

@@ -1164,7 +1164,7 @@
     "/api/v1/schedule_post": {
       "post": {
         "operationId": "schedule_post",
-        "description": "Approve one draft revision and its exact time after user approval. Use an ISO timestamp with offset and an IANA timezone. For TikTok, send creatorMode inbox once the user agrees to finish the post in the TikTok app. Direct TikTok publication needs the dashboard. Tell the user about any returned warnings. Set avoidConflicts to reject an occupied account and time. Required permission: schedule.",
+        "description": "Approve one draft revision and its exact time after user approval. Use an ISO timestamp with offset and an IANA timezone. For TikTok, send creatorMode inbox once the user agrees to finish the post in the TikTok app. Direct TikTok publication needs the dashboard. Tell the user about any returned warnings. Set avoidConflicts to reject an occupied account and time. Without the publish permission, the time must be at least five minutes ahead. Required permission: schedule.",
         "security": [
           {
             "bearer": []
@@ -1256,7 +1256,7 @@
     "/api/v1/reschedule_post": {
       "post": {
         "operationId": "reschedule_post",
-        "description": "Replace a pending schedule with a new revision and approved time. Review native reservations in the dashboard first. Set avoidConflicts to reject an occupied account and time. Required permission: schedule.",
+        "description": "Replace a pending schedule with a new revision and approved time. Review native reservations in the dashboard first. Set avoidConflicts to reject an occupied account and time. Without the publish permission, the time must be at least five minutes ahead. Required permission: schedule.",
         "security": [
           {
             "bearer": []
@@ -1524,7 +1524,7 @@
     "/api/v1/bulk_schedule": {
       "post": {
         "operationId": "bulk_schedule",
-        "description": "Schedule an approved batch atomically. Rows with TikTok accounts need creatorMode inbox after the user agrees to finish those posts in the TikTok app. Set avoidConflicts to reject overlaps within the batch or with the calendar. Only include post IDs in acceptedConflictIds for overlaps reviewed and approved by the user. Required permission: schedule.",
+        "description": "Schedule an approved batch atomically. Rows with TikTok accounts need creatorMode inbox after the user agrees to finish those posts in the TikTok app. Set avoidConflicts to reject overlaps within the batch or with the calendar. Only include post IDs in acceptedConflictIds for overlaps reviewed and approved by the user. Without the publish permission, every time must be at least five minutes ahead. Required permission: schedule.",
         "security": [
           {
             "bearer": []

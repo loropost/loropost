@@ -6,6 +6,7 @@ import {
   generateRandomState,
 } from "oauth4webapi";
 import { network, type Network } from "../contracts/index";
+import { excerpt } from "../core/text";
 import { facebookConfigId } from "../core/meta-config";
 import { acceptedCurrentPolicy, operatorPolicy, recordAcceptance } from "../core/policies";
 import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
@@ -599,7 +600,7 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
         grantId,
         provider,
         chosen.id,
-        chosen.name.slice(0, 128),
+        excerpt(chosen.name, 128),
         chosen.handle ?? null,
         chosen.avatar ? Buffer.from(chosen.avatar, "base64") : null,
       ],

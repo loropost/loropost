@@ -16,7 +16,7 @@ The platform uses [AGPL-3.0-only](LICENSE). The independently authored [JavaScri
 
 Run `pnpm licenses list --prod` on every target architecture. The platform-specific libvips package supplied with Sharp declares LGPL-3.0-or-later. Inspect the corresponding [Sharp distribution](https://github.com/lovell/sharp-libvips) for bundled libraries. The [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk), AWS SDK, PostgreSQL driver and other JavaScript dependencies have separate upstream notices. The web notices are a subset for browser assets.
 
-The worker launches FFmpeg and FFprobe as separate executables. The Alpine worker checked for this preview reported FFmpeg 8.0.1 and GPL version 3 or later through `ffmpeg -L`. See the [FFmpeg distribution guidance](https://ffmpeg.org/legal.html). Check the actual binary, libraries, build flags and package sources again on every rebuild. The web image does not install these tools.
+The worker launches FFmpeg and FFprobe as separate executables. The Alpine worker checked for this preview reported FFmpeg 9.1 and GPL version 3 or later through `ffmpeg -L`. See the [FFmpeg distribution guidance](https://ffmpeg.org/legal.html). Check the actual binary, libraries, build flags and package sources again on every rebuild. The web image does not install these tools.
 
 PostgreSQL and SeaweedFS are separate services pinned in [compose.yaml](compose.yaml). Refer to their [PostgreSQL license](https://www.postgresql.org/about/licence/) and [SeaweedFS license](https://github.com/seaweedfs/seaweedfs/blob/master/LICENSE). The base operating system, Node.js and container packages have additional notices.
 

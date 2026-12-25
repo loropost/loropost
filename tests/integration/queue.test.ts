@@ -287,7 +287,7 @@ test("slow destinations poll a single receipt and revoked scheduling credentials
     postId: secondDraft.postId,
     revision: 1,
     requestId: randomUUID(),
-    at: new Date(Date.now() + 60000).toISOString(),
+    at: new Date(Date.now() + 600000).toISOString(),
     timezone: "UTC",
   });
   await pool().query("UPDATE access_grants SET expires_at=now()-interval '1 minute' WHERE id=$1", [

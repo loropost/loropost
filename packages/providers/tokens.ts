@@ -124,6 +124,9 @@ export async function accessToken(
   }
   return auth.token;
 }
+// TikTok only revokes with a token that still works.
+const lapsed = (network: Network, auth: Credentials) =>
+  network === "tiktok" && !!auth.expires && auth.expires - Date.now() < 60000;
 async function revoke(network: Network, auth: Credentials) {
   if (network === "youtube") {
     const res = await remote(
@@ -142,7 +145,8 @@ async function revoke(network: Network, auth: Credentials) {
       form({ client_key: app.id, client_secret: app.secret, token: auth.token }),
       8000,
     );
-    return res.ok;
+    // A refusal is only described in the body. A success leaves it empty.
+    return res.ok && !(await res.json().catch(() => null))?.error;
   }
   return true;
 }
@@ -163,7 +167,8 @@ export async function disconnect(db: Db, id: string, external = false) {
     if (grant) {
       if (!external && ["youtube", "tiktok"].includes(row.network)) {
         const auth = unseal<Credentials>(grant.credentials, "grant:" + row.grant_id);
-        pending = !(await revoke(row.network, auth).catch(() => false));
+        // The worker renews an expired token first, outside this transaction.
+        pending = lapsed(row.network, auth) || !(await revoke(row.network, auth).catch(() => false));
         if (pending)
           await db.query(
             "INSERT INTO pending_revocations(grant_id,provider,credentials) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
@@ -212,9 +217,25 @@ export async function retryRevocation() {
  UPDATE pending_revocations r SET attempts=attempts+1,next_attempt=now()+least(60,1+attempts*5)*interval '1 minute' FROM claim WHERE claim.grant_id=r.grant_id RETURNING r.*`,
   );
   if (!row) return false;
-  const auth = unseal<Credentials>(row.credentials, "revoke:" + row.grant_id);
-  if (await revoke(row.provider, auth))
-    await pool().query("DELETE FROM pending_revocations WHERE grant_id=$1", [row.grant_id]);
+  const context = "revoke:" + row.grant_id;
+  let auth = unseal<Credentials>(row.credentials, context);
+  let done = false;
+  try {
+    if (lapsed(row.provider, auth)) {
+      auth = await freshCredentials(row.provider, auth);
+      // The network replaces the refresh token too. Without it, a later attempt could not continue.
+      await pool().query("UPDATE pending_revocations SET credentials=$2 WHERE grant_id=$1", [
+        row.grant_id,
+        seal(auth, context),
+      ]);
+    }
+    done = await revoke(row.provider, auth);
+  } catch (error) {
+    // The network no longer accepts this grant, so there is nothing left to revoke.
+    if (!(error instanceof ProviderError) || error.oauthIssue !== "grant") throw error;
+    done = true;
+  }
+  if (done) await pool().query("DELETE FROM pending_revocations WHERE grant_id=$1", [row.grant_id]);
   return true;
 }
 export async function expireProviderData() {

@@ -33,6 +33,18 @@ test("the owner can enroll locally, sign in with a single recovery code and remo
     });
     expect(another.status).toBe(200);
     const cookie = another.headers.get("set-cookie")!.split(";")[0];
+    expect(
+      (await page.context().cookies())
+        .filter((item) => item.name.startsWith("loropost"))
+        .map(({ name, httpOnly, sameSite }) => [name, httpOnly, sameSite])
+        .sort(),
+    ).toEqual([
+      ["loropost", true, "Lax"],
+      ["loropost-browser", true, "Strict"],
+    ]);
+    // Anonymous visitors cannot make the server resize pictures.
+    const optimizer = await fetch(root + "/_next/image?url=%2Fwebsite%2Fhome-en-wide.png&w=3840&q=75");
+    expect(optimizer.status).toBe(404);
     await page.goto("/#settings");
     await page.getByRole("button", { name: "Sessions", exact: true }).click();
     await expect(page.locator(".session-entry")).toHaveCount(2);

@@ -19,6 +19,10 @@ test("record encryption binds the key version, purpose and identifier", () => {
   const encrypted = seal({ token: "private" }, "account:1");
   assert(!encrypted.includes("private"));
   assert.throws(() => unseal(encrypted, "account:2"));
+  // A tag cut to four bytes would be far easier to guess.
+  const [version, iv, body, tag] = encrypted.split(".");
+  const short = Buffer.from(tag, "base64url").subarray(0, 4).toString("base64url");
+  assert.throws(() => unseal([version, iv, body, short].join("."), "account:1"));
   process.env.TOKEN_KEYS = "2:" + nonce() + "," + process.env.TOKEN_KEYS;
   assert.deepEqual(unseal(encrypted, "account:1"), { token: "private" });
   assert(seal({}, "account:1").startsWith("2."));

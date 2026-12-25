@@ -176,7 +176,7 @@ for (const client of assistantIds) {
         revision: 1,
         requestId: randomUUID(),
         timezone: "UTC",
-        at: new Date(Date.now() + 60000).toISOString(),
+        at: new Date(Date.now() + 600000).toISOString(),
       };
       await execute(scheduler, "schedule_post", scheduled);
       const next = await exchange(await consent());
@@ -191,7 +191,7 @@ for (const client of assistantIds) {
       await assert.rejects(refresh(scheduling.refresh_token!), /invalid_grant/);
       await assert.rejects(authenticate(current.access_token, "mcp"), /unauthorized/);
       assert.equal(
-        await drain(1, { workspaceId: f.workspaceId, now: new Date(Date.now() + 65000) }),
+        await drain(1, { workspaceId: f.workspaceId, now: new Date(Date.now() + 605000) }),
         0,
       );
       const cancelled = await execute(actor, "get_post", { brandId, postId: draft.postId });

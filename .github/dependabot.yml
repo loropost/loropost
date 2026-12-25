@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # The base image is pinned by digest, so its security fixes only arrive with a new digest.
+  # The Railway files are generated from Dockerfile and must change together.
+  - package-ecosystem: docker
+    directories: ["/", "/infra/railway"]
+    schedule:
+      interval: weekly
+    groups:
+      base-image:
+        patterns: ["*"]
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

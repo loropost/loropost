@@ -2,6 +2,20 @@
 
 Development preview. These checks use isolated data and simulated destinations. They make no changes to live social accounts.
 
+## Security review on 2026-12-25
+
+Two separate reviews covered identity and permissions, and the worker, connectors, media, feeds, images and browser code. The [changelog](../CHANGELOG.md) lists the fixes, each checked with simulated accounts and controlled provider responses. None was tested against a live network. TypeScript, formatting, generated OpenAPI, Railway files and license notices passed. `pnpm audit` reported no known vulnerabilities.
+
+| Suite | Passed | Coverage added |
+| --- | ---: | --- |
+| Unit | 67 | Shortened encryption tags, a listing that never ends, captions cut inside an emoji |
+| PostgreSQL and S3 integration | 72 | Sign-in from a known browser under attack, scheduling without permission to publish, brand queues and labels, private feed addresses, comment limits, refused token requests, TikTok revocation, other codecs, expiry of old records |
+| Chromium against the production build | 23 | Attributes of the new cookie, closed image optimizer |
+| Same scenarios against both Railway Dockerfiles on local Docker | 23 | Node.js 24.24.0 and FFmpeg 9.1 |
+| Administrative reset against the worker image | 2 | |
+
+Two local worker processes delivered 1,000 simulated targets with 1,000 receipts and zero duplicate sends.
+
 ## Local verification on 2026-12-24
 
 First comments, shared covers, LinkedIn, queues, repeating posts, feeds, labels, alerts and comments were checked with simulated accounts and controlled provider responses. None of them has been tested against a live network. The optimized build, TypeScript, formatting and generated OpenAPI passed.

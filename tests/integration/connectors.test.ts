@@ -2,12 +2,12 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, createHmac } from "node:crypto";
 import { fixture } from "./fixture";
-import { first, pool, closeDb } from "../../packages/db/index";
+import { first, pool, closeDb, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { nonce, seal, unseal } from "../../packages/core/security";
 import { startConnection, callback, selectConnection } from "../../packages/providers/accounts";
 import sharp from "sharp";
-import { accessToken } from "../../packages/providers/tokens";
+import { accessToken, disconnect, retryRevocation } from "../../packages/providers/tokens";
 import { live } from "../../packages/providers/live";
 import { receiveEvent } from "../../packages/providers/webhooks";
 import { graph, type Credentials } from "../../packages/providers/http";
@@ -382,6 +382,70 @@ test("OAuth state is single use, encrypted refreshes serialize and disconnect re
   assert.notEqual(row?.remote_id, "account");
   assert.equal(row?.grant_id, null);
   await assert.rejects(accessToken(who), /reconnect/);
+});
+test("disconnecting TikTok renews an expired token before revoking it and keeps the new pair", async (t) => {
+  const context = await fixture();
+  const environment = { ...process.env },
+    originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    process.env = environment;
+    await context.dispose();
+  });
+  Object.assign(process.env, { TIKTOK_CLIENT_ID: "example", TIKTOK_CLIENT_SECRET: nonce() });
+  const connect = async (expires: number) => {
+    const accountId = await context.addAccount("success", "tiktok");
+    const grantId = randomUUID();
+    const saved = { token: "old-access", refresh: "old-refresh", scopes: [], expires };
+    await pool().query(
+      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes)
+       VALUES($1,$2,$3,'tiktok',$4,$5,'{}')`,
+      [grantId, context.workspaceId, context.brandId, nonce(), seal(saved, "grant:" + grantId)],
+    );
+    await pool().query("UPDATE social_accounts SET grant_id=$1 WHERE id=$2", [grantId, accountId]);
+    const leave = () => transaction((db) => disconnect(db, accountId));
+    const pending = () =>
+      first(pool(), "SELECT credentials FROM pending_revocations WHERE grant_id=$1", [grantId]);
+    return { grantId, leave, pending };
+  };
+  const calls: string[][] = [];
+  let answers: Response[] = [];
+  globalThis.fetch = async (input, options) => {
+    const body = new URLSearchParams(String(options?.body));
+    const sent = body.get("token") ?? body.get("refresh_token") ?? "";
+    calls.push([new URL(String(input)).pathname, sent]);
+    return answers.shift()!;
+  };
+  const lapsed = await connect(Date.now() - 1000);
+  assert.equal((await lapsed.leave()).revocationPending, true);
+  assert.deepEqual(calls, [], "nothing is sent inside the transaction");
+  answers = [
+    Response.json({ access_token: "new-access", refresh_token: "new-refresh", expires_in: 7200 }),
+    // TikTok explains a refusal only in the body.
+    Response.json({ error: "invalid_request" }),
+    Response.json({}),
+  ];
+  assert.equal(await retryRevocation(), true);
+  const { credentials } = (await lapsed.pending())!;
+  const kept = unseal<Credentials>(credentials, "revoke:" + lapsed.grantId);
+  assert.deepEqual([kept.token, kept.refresh], ["new-access", "new-refresh"]);
+  await pool().query("UPDATE pending_revocations SET next_attempt=now()");
+  await retryRevocation();
+  assert.equal(await lapsed.pending(), undefined);
+  assert.deepEqual(calls, [
+    ["/v2/oauth/token/", "old-refresh"],
+    ["/v2/oauth/revoke/", "new-access"],
+    ["/v2/oauth/revoke/", "new-access"],
+  ]);
+  // A valid token is revoked at once. A grant already removed at TikTok needs nothing else.
+  const valid = await connect(Date.now() + 3600000);
+  answers = [new Response("")];
+  assert.equal((await valid.leave()).revocationPending, false);
+  const gone = await connect(Date.now() - 1000);
+  await gone.leave();
+  answers = [Response.json({ error: "invalid_grant" }, { status: 400 })];
+  await retryRevocation();
+  assert.equal(await gone.pending(), undefined);
 });
 test("a real adapter with mock transport checkpoints a page receipt without retrying its feed", async (t) => {
   const context = await fixture(),

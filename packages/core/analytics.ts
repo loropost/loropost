@@ -1,6 +1,7 @@
 import type { Input } from "../contracts/index";
 import { pool, transaction, first, type Db } from "../db/index";
 import { checkAccounts, ensure, liveNetworks, demoEnabled, type Actor } from "./security";
+import { excerpt } from "./text";
 import type { Network } from "../providers/contract";
 export type Observation = {
   metric: string;
@@ -109,7 +110,7 @@ export async function savePublished(db: Db, account: SyncAccount, report: Collec
           posts.map(({ id, publishedAt, title, format, url, thumbnail }) => ({
             id,
             publishedAt,
-            title: title?.slice(0, 200),
+            title: title && excerpt(title, 200),
             format,
             url,
             picture: thumbnail?.toString("base64"),
@@ -221,7 +222,7 @@ export async function syncOne(collect?: Collect) {
              WHERE id=$1`,
             [
               account.id,
-              report.profileName?.trim().slice(0, 128) || null,
+              excerpt(report.profileName?.trim() ?? "", 128) || null,
               report.profileHandle ?? null,
               report.profileImage !== undefined,
               report.profileImage ?? null,

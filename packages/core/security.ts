@@ -107,7 +107,10 @@ export function unseal<T>(value: string, context: string): T {
   const [version, iv, body, tag] = value.split("."),
     key = keys().get(version);
   ensure(key, "missing_key", 503);
-  const cipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+  const cipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"), {
+    // Without this, Node also accepts a shortened tag.
+    authTagLength: 16,
+  });
   cipher.setAAD(Buffer.from(context));
   cipher.setAuthTag(Buffer.from(tag, "base64url"));
   return JSON.parse(
@@ -309,12 +312,38 @@ const credentials = z.strictObject({
   code: z.string().max(256).optional(),
   factor: z.string().trim().max(64).optional(),
 });
-export async function signIn(input: unknown, setup: boolean, address?: string) {
+// A browser that has completed a sign-in keeps its own attempts, so strangers who use up the
+// shared ones cannot lock the owner out. This value alone never opens a session.
+export const browserSeconds = 31536000;
+const browserContext = (userId: string) => "browser:" + userId;
+const rememberBrowser = (userId: string) =>
+  seal({ id: nonce(), until: Date.now() + browserSeconds * 1000 }, browserContext(userId));
+function knownBrowser(userId?: string, value?: string) {
+  if (!userId || !value || value.length > 512) return;
+  try {
+    const { id, until } = unseal<{ id: string; until: number }>(value, browserContext(userId));
+    return until > Date.now() ? id : undefined;
+  } catch {
+    return;
+  }
+}
+export async function signIn(input: unknown, setup: boolean, address?: string, browser?: string) {
   const { email, password, code, factor, acceptedPolicy } = credentials.parse(input);
   const policy = operatorPolicy();
   ensure(acceptedPolicy === policy.fingerprint, "policy_consent_required", 422);
-  await limitVisitor("login", address, 30);
-  await limitVisitor("login:" + email, address, 8, 300);
+  const row = setup
+    ? undefined
+    : await first(
+        pool(),
+        "SELECT u.id,u.password_hash,m.workspace_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1 AND m.role='owner'",
+        [email],
+      );
+  const known = knownBrowser(row?.id, browser);
+  if (known) await limit("login-browser:" + known, 8, 300);
+  else {
+    await limitVisitor("login", address, 30);
+    await limitVisitor("login:" + email, address, 8, 300);
+  }
   if (setup) {
     ensure(code && same(digest(code), required("BOOTSTRAP_HASH")), "invalid_credentials", 401);
     keys();
@@ -334,14 +363,10 @@ export async function signIn(input: unknown, setup: boolean, address?: string) {
         user!.id,
       ]);
       await recordAcceptance(db, user!.id, acceptedPolicy);
-      return session(db, workspace!.id, user!.id);
+      const created = await session(db, workspace!.id, user!.id);
+      return { ...created, browser: rememberBrowser(user!.id) };
     });
   }
-  const row = await first(
-    pool(),
-    "SELECT u.id,u.password_hash,m.workspace_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1 AND m.role='owner'",
-    [email],
-  );
   try {
     ensure((await verifyPassword(password, row?.password_hash)) && row, "invalid_credentials", 401);
     return await transaction(async (db) => {
@@ -357,7 +382,7 @@ export async function signIn(input: unknown, setup: boolean, address?: string) {
         "INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome) VALUES ($1,$2,$3,$4,'success')",
         [row.workspace_id, created.id, "sign_in_" + (method ?? "password"), row.id],
       );
-      return created;
+      return { ...created, browser: rememberBrowser(row.id) };
     });
   } catch (error) {
     // The failed attempt has no session. Use the same query for unknown addresses,

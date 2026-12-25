@@ -366,7 +366,8 @@ test("published posts keep one identity, lose removed ones and give daily gains"
     ).rows.map((row) => row.remote_id);
   // A partial listing never removes anything nor claims to be complete.
   await save({ published: [post("a", 1), { ...post("b", 3), thumbnail: Buffer.from("image") }] });
-  await save({ published: [post("a", 1)] });
+  // PostgreSQL rejects half an emoji and NUL. One such caption used to undo the whole save.
+  await save({ published: [{ ...post("a", 1), title: "\0" + "a".repeat(199) + "😀" }] });
   assert.deepEqual(await known(), ["a", "b"]);
   const read = () => execute(actor, "get_analytics_dashboard", { brandId, days: 7 });
   let report = await read();

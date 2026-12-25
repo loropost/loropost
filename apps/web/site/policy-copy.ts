@@ -153,7 +153,7 @@ export function policyCopy(
         ],
         [
           "Cookies y almacenamiento del navegador",
-          `El panel utiliza una cookie de sesión de hasta 12 horas y, si eliges idioma o tema, cookies de preferencias de hasta un año. El navegador recuerda la última marca en almacenamiento local hasta que cambies de marca o borres esos datos. La web pública no necesita la cookie de sesión. Esta instalación no incorpora publicidad de terceros.`,
+          `El panel utiliza una cookie de sesión de hasta 12 horas y otra de hasta un año que reconoce el navegador en el que ya iniciaste sesión, para que los intentos de terceros no te bloqueen el acceso. Si eliges idioma o tema, guarda cookies de preferencias de hasta un año. El navegador recuerda la última marca en almacenamiento local hasta que cambies de marca o borres esos datos. La web pública no necesita la cookie de sesión. Esta instalación no incorpora publicidad de terceros.`,
         ],
         [
           "Cuánto tiempo conservamos los datos",
@@ -215,7 +215,7 @@ export function policyCopy(
       ],
       [
         "Cookies and browser storage",
-        `The dashboard uses a session cookie lasting up to 12 hours. If selected, language and theme preferences use cookies lasting up to one year. Local storage remembers the last brand until you switch brands or clear that data. The public website does not need your session cookie. This installation does not serve third-party ads.`,
+        `The dashboard uses a session cookie lasting up to 12 hours and another lasting up to one year that recognizes a browser you have already signed in with, so other people's attempts cannot lock you out. If selected, language and theme preferences use cookies lasting up to one year. Local storage remembers the last brand until you switch brands or clear that data. The public website does not need your session cookie. This installation does not serve third-party ads.`,
       ],
       [
         "How long we keep data",

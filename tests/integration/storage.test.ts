@@ -152,6 +152,26 @@ test("disguised files never reach the verified library, expired and invalid uplo
   );
   assert.equal(await workMedia(), true);
 });
+test("a video with another codec is refused before any decoder reads it", async (t) => {
+  const context = await fixture();
+  t.after(context.dispose);
+  const { actor, brandId } = context;
+  const command =
+    "-v error -f lavfi -i testsrc2=s=320x240:r=10:d=1 -c:v mpeg4 -movflags frag_keyframe+empty_moov -f mp4 pipe:1";
+  const bytes = execFileSync("ffmpeg", command.split(" "));
+  const { mediaId, url, headers } = await execute(actor, "create_upload", {
+    brandId,
+    requestId: randomUUID(),
+    mime: "video/mp4",
+    name: "old.mp4",
+    size: bytes.length,
+  });
+  assert((await fetch(url, { method: "PUT", body: new Uint8Array(bytes), headers })).ok);
+  await execute(actor, "complete_upload", { brandId, mediaId, requestId: randomUUID() });
+  await workMedia();
+  const row = await first(pool(), "SELECT status,error_code FROM media_assets WHERE id=$1", [mediaId]);
+  assert.deepEqual({ ...row }, { status: "invalid", error_code: "unsupported_codec" });
+});
 test("an interrupted verification leaves only its own private copies eligible for cleanup", async (t) => {
   const context = await fixture();
   t.after(context.dispose);
