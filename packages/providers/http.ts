@@ -197,7 +197,7 @@ export const tokenResponse = z.object({
 });
 export type Credentials = {
   token: string;
-  instagram?: { configId: string; businessId: string; appId: string };
+  instagram?: { configId: string; businessId?: string; appId: string };
   refresh?: string;
   subject?: string;
   scopes: string[];

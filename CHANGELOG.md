@@ -52,6 +52,7 @@ LoroPost is a development preview. Live provider approval, deployment and cutove
 - Disconnecting TikTok renews an expired token first, so the access is really revoked.
 - Rejected requests and replay records expire after 90 days. New installations start with a 20 GB cap for media.
 - A caption cut in the middle of an emoji no longer stops the analytics of an account, and a listing that never ends stops after 30 pages.
+- Instagram connects even when Meta leaves out the business portfolio or cannot list the permissions. If a connection fails, the server log names the step without keeping Meta's message.
 
 - Retry a send after a network failure when the provider had not reached a publishing step. Anything that may have been published still waits for reconciliation.
 - Save the public link as soon as a post is live. Losing an approval or an account while its first comment is pending no longer leaves the delivery uncertain.

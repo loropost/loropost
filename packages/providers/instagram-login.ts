@@ -44,6 +44,32 @@ const assigned = z.object({
 });
 const maximumLifetime = 60 * 86400 * 1000;
 
+// Several calls share one message in the dashboard. Log which one failed, never Meta's own text.
+const unavailable = (step: "owner" | "permissions" | "profiles") => (error: unknown) => {
+  console.error("Instagram login", step, error instanceof ProviderError ? error.kind : "unknown");
+  throw new InstagramLoginError("accounts");
+};
+
+// Meta can leave out the portfolio. Only the system user is needed, to match later removals.
+async function systemUser(options: RequestInit) {
+  const read = (fields: string) =>
+    request(
+      z.object({ id: identifier, client_business_id: identifier.optional().catch(undefined) }),
+      query(graph("facebook", "me"), { fields }),
+      options,
+    );
+  const owner = await read("id,client_business_id").catch((error: unknown) => {
+    if (
+      error instanceof ProviderError &&
+      ["provider_rejected", "permission_denied"].includes(error.kind)
+    )
+      return read("id");
+    throw error;
+  });
+  if (!owner.client_business_id) console.warn("Instagram login", "portfolio_missing");
+  return owner;
+}
+
 // A business integration system user can share more than one Instagram
 // profile. Only the account subsequently selected by the owner gets a grant.
 export async function redeemUnifiedInstagram(
@@ -63,11 +89,7 @@ export async function redeemUnifiedInstagram(
   const auth = credentials(token, requested);
   auth.expires = Math.min(auth.expires ?? Infinity, started + maximumLifetime);
   const [owner, permissions] = await Promise.all([
-    request(
-      z.object({ id: identifier, client_business_id: identifier }),
-      query(graph("facebook", "me"), { fields: "id,client_business_id" }),
-      options,
-    ),
+    systemUser(options).catch(unavailable("owner")),
     auth.scopesVerified
       ? undefined
       : request(
@@ -77,16 +99,11 @@ export async function redeemUnifiedInstagram(
         ).catch((error: unknown) => {
           // Some system users do not expose this edge. Never claim verified
           // permissions solely because they appeared in the login configuration.
-          if (
-            error instanceof ProviderError &&
-            ["provider_rejected", "permission_denied"].includes(error.kind)
-          )
+          if (error instanceof ProviderError && !["reconnect", "rate_limited"].includes(error.kind))
             return;
-          throw error;
+          return unavailable("permissions")(error);
         }),
-  ]).catch(() => {
-    throw new InstagramLoginError("accounts");
-  });
+  ]);
   if (permissions?.data.length) {
     auth.scopes = permissions.data
       .filter((item) => item.status === "granted")
@@ -113,9 +130,7 @@ export async function redeemUnifiedInstagram(
         ...(after ? { after } : {}),
       }),
       options,
-    ).catch(() => {
-      throw new InstagramLoginError("accounts");
-    });
+    ).catch(unavailable("profiles"));
     for (const account of result.data) profiles.set(account.id, account);
     // Never follow arbitrary paging links or store their query strings.
     const cursor = result.paging?.cursors?.after;
