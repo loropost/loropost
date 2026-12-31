@@ -38,32 +38,15 @@ async function remoteUsage(remoteId: string, token: string, at: Date) {
 // Include later bookings when inserting into an earlier gap. Every window
 // that changes must contain the candidate. A point exactly one period away
 // is outside the window. Rows with equal timestamps all count.
-type Point = { at: number; subject: string; count: number };
-function checkWindows(
-  points: Point[],
-  at: number,
-  span: number,
-  limit: number,
-  code: string,
-  distinct = false,
-) {
-  const active = new Map<string, number>();
+type Point = { at: number; count: number };
+function checkWindows(points: Point[], at: number, span: number, limit: number, code: string) {
   let total = 0,
     start = 0;
   points.sort((a, b) => a.at - b.at);
   for (const point of points) {
-    while (point.at - points[start].at >= span) {
-      const first = points[start++];
-      total -= first.count;
-      if (distinct) {
-        const left = active.get(first.subject)! - first.count;
-        if (left) active.set(first.subject, left);
-        else active.delete(first.subject);
-      }
-    }
+    while (point.at - points[start].at >= span) total -= points[start++].count;
     total += point.count;
-    if (distinct) active.set(point.subject, (active.get(point.subject) ?? 0) + point.count);
-    if (point.at >= at) ensure((distinct ? active.size : total) <= limit, code, 409);
+    if (point.at >= at) ensure(total <= limit, code, 409);
   }
 }
 
@@ -106,24 +89,31 @@ function creatorCap() {
 }
 
 async function creatorWindow(db: Db, subject: string, at: number) {
-  const max = creatorCap();
-  // Only the closest post on either side can change whether this creator
-  // is present in any candidate window. Count repeat posters just once.
-  const rows = await db.query<{ subject: string; before: Date | null; after: Date | null }>(
-    `SELECT subject,before,after FROM (
-       SELECT subject,max(slot_at) FILTER(WHERE slot_at<=$1) AS before,
-       min(slot_at) FILTER(WHERE slot_at>$1) AS after,count(*) OVER() AS creators
-       FROM cloud_provider_slots WHERE network='tiktok' AND subject<>$2 AND slot_at>$3 AND slot_at<$4
-       GROUP BY subject
-     ) candidates WHERE creators>=$5`,
-    [new Date(at), subject, new Date(at - day), new Date(at + day), max],
+  // A new creator is active throughout [at, at + 24 h). Exclude its other
+  // posts. For everyone else the last earlier post and the first later post
+  // suffice. Overlapping intervals for the same creator count just once.
+  // Compute the peak in PostgreSQL so only a boolean crosses the network.
+  const row = await first<{ available: boolean }>(
+    db,
+    `WITH creators AS (
+    SELECT max(slot_at) FILTER(WHERE slot_at<=$1) + interval '24 hours' AS leaves,
+           min(slot_at) FILTER(WHERE slot_at>$1) AS enters
+    FROM cloud_provider_slots
+    WHERE network='tiktok' AND subject<>$2 AND slot_at>$3 AND slot_at<$4
+    GROUP BY subject
+  ), summary AS (
+    SELECT count(leaves) AS active, count(*) AS total FROM creators
+  ), changes AS (
+    SELECT sum(change) OVER(ORDER BY moment RANGE UNBOUNDED PRECEDING) AS delta
+    FROM creators CROSS JOIN LATERAL (VALUES (leaves,-1),(enters,1)) event(moment,change)
+    WHERE moment IS NOT NULL AND (leaves IS NULL OR enters IS NULL OR leaves<enters)
+  )
+  SELECT CASE WHEN total<$5 THEN true WHEN active>=$5 THEN false
+    ELSE active + (SELECT greatest(0,max(delta)) FROM changes)<$5 END AS available
+  FROM summary`,
+    [new Date(at), subject, new Date(at - day), new Date(at + day), creatorCap()],
   );
-  if (rows.rows.length < max) return;
-  const points = [{ at, subject, count: 1 }];
-  for (const row of rows.rows)
-    for (const slot of [row.before, row.after])
-      if (slot) points.push({ at: slot.getTime(), subject: row.subject, count: 1 });
-  checkWindows(points, at, day, max, "tiktok_creator_capacity", true);
+  ensure(row?.available, "tiktok_creator_capacity", 409);
 }
 
 async function rolling(db: Db, network: Network, subject: string, at: number, ig?: Reading) {
@@ -136,17 +126,17 @@ async function rolling(db: Db, network: Network, subject: string, at: number, ig
      WHERE network=$1 AND subject=$2 AND slot_at>$3 AND slot_at<$4`,
     [network, subject, new Date(at - span), new Date(at + span)],
   );
-  const points = [{ at, subject, count: 1 }];
+  const points = [{ at, count: 1 }];
   let confirmed = 0;
   for (const row of history.rows) {
     const timestamp = row.slot_at.getTime();
     if (ig && row.confirmed && timestamp >= ig.since && timestamp < ig.observed) confirmed++;
-    points.push({ at: timestamp, subject, count: 1 });
+    points.push({ at: timestamp, count: 1 });
   }
   // The provider includes our acknowledged writes. Leave unknown attempts
   // charged locally and assume any other historical posts happened recently.
   if (ig && ig.usage > confirmed && ig.observed > at - span)
-    points.push({ at: Math.min(at, ig.observed), subject, count: ig.usage - confirmed });
+    points.push({ at: Math.min(at, ig.observed), count: ig.usage - confirmed });
   checkWindows(points, at, span, limit, network + "_capacity");
   if (network === "tiktok" && direct) await creatorWindow(db, subject, at);
 }

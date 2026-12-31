@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { fixture, localOnly } from "./fixture";
 import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
-import { nonce, seal } from "../../packages/core/security";
+import { nonce, seal, digest } from "../../packages/core/security";
 import { reserveProviderSlots, type Destination } from "../../packages/core/cloud/provider-capacity";
 import { instagramCapacity } from "../../packages/providers/instagram-capacity";
 import { live } from "../../packages/providers/live";
@@ -123,6 +123,59 @@ test("TikTok enforces distinct rolling creators across both sides of a booking a
   process.env.TIKTOK_AUDITED = "true";
   await book(slot("tiktok", base));
 });
+test("the SQL creator peak matches all candidate windows across aliases, gaps and tied events", async () => {
+  process.env.TIKTOK_AUDITED = "true";
+  process.env.CLOUD_TIKTOK_POSTS = "100";
+  let seed = 19315;
+  function choose(max: number) {
+    seed = (1664525 * seed + 1013904223) >>> 0;
+    return seed % max;
+  }
+  for (let n = 0; n < 40; n++) {
+    const at = base + (n + 1) * 96 * hour;
+    const offsets = [-24, -23, -16, -12, -8, -4, -1, 0, 1, 4, 8, 12, 16, 23, 24];
+    const proposed = slot("tiktok", at, "same");
+    const rows = Array.from({ length: 6 + choose(24) }, () =>
+      slot(
+        "tiktok",
+        at + hour * offsets[choose(offsets.length)],
+        ["same", "a", "b", "c", "d", "e", "f", "g"][choose(8)],
+      ),
+    );
+    await pool().query(
+      `INSERT INTO cloud_provider_slots(target_id,subject,network,slot_at)
+       SELECT id,subject,'tiktok',instant FROM jsonb_to_recordset($1::jsonb) AS r(id uuid,subject text,instant timestamptz)`,
+      [
+        JSON.stringify(
+          rows.map((r) => ({ id: r.id, subject: digest("tiktok:" + r.remoteId), instant: r.runAt })),
+        ),
+      ],
+    );
+    // Independent reference: enumerate every possible right endpoint in the
+    // newly covered day and count unique profiles in its trailing 24 hours.
+    const all = [proposed, ...rows];
+    const peak = Math.max(
+      ...all
+        .map((r) => r.runAt.getTime())
+        .filter((end) => end >= at && end < at + 24 * hour)
+        .map(
+          (end) =>
+            new Set(
+              all
+                .filter((r) => r.runAt.getTime() <= end && r.runAt.getTime() > end - 24 * hour)
+                .map((r) => r.remoteId),
+            ).size,
+        ),
+    );
+    if (peak > 1) {
+      process.env.CLOUD_TIKTOK_CREATOR_LIMIT = String(peak - 1);
+      await assert.rejects(book(proposed), /tiktok_creator_capacity/);
+    }
+    process.env.CLOUD_TIKTOK_CREATOR_LIMIT = String(peak);
+    await book(proposed);
+  }
+});
+
 test("Instagram validates both documented field names, adaptive periods and missing data", async () => {
   const requests: URL[] = [];
   globalThis.fetch = async (input, params) => {

@@ -4,12 +4,14 @@ Development preview. These checks use isolated data and simulated destinations. 
 
 ## Closed Cloud preview on 2026-12-31
 
-[Cloud](cloud.md) uses a separate database, passwordless sign-in and a closed registration gate. [Review preparation](cloud-review.md) covers the evidence to collect before turning on each network. The [portability rehearsal](cloud-migration.md) exercises the actual images with a temporary PostgreSQL cluster on an isolated network.
+[Cloud](cloud.md) uses a separate database, passwordless sign-in and a closed registration gate. [Review preparation](cloud-review.md) covers the evidence to collect before turning on each network. The [portability rehearsal](cloud-migration.md) exercises the actual images and restores a custom-format archive to a second isolated PostgreSQL cluster.
 
-- Local checks passed for TypeScript, formatting, generated contracts, license notices, Dockerfile generation, 74 unit tests and 88 integration tests. All 26 browser cases passed against the production build and again against the two Docker images. The separate portable stack applied migrations twice and verified restricted logins, no bootstrap, an inactive delivery loop and distinct host routing.
+- TypeScript, formatting, generated contracts, license notices and Dockerfile generation passed. The release rehearsal included 74 unit tests and 96 integration tests. All 27 browser cases ran against the production build and the two Docker images. Repeated migrations, restricted roles, disabled delivery, closed access, host separation and a matching post-restore inventory passed with synthetic data.
+- Browser writes are tied to the session that rendered the page. Switching workspace in a different tab prevents a stale page from acting on the new workspace. A member can revoke their own other sessions across workspaces. The storage probe verified direct signed transfers, byte ranges, private access, allowed origins and a stable, uncached copy after a second upload to the original URL.
 - The Stripe suite uses the official SDK, signed test events and controlled responses. It covers late events, a lost session response, duplicate subscription prevention, recovery offers, trial limits across UTC month boundaries, inclusive prices and withdrawal receipts. It does not prove a merchant is enrolled or that a real checkout succeeds.
 - The TikTok suite covers manual visibility, commercial disclosures, consent, retry authorization and transfer of the exact approved media. Browser tests use a fictional profile. Only a genuine provider sandbox recording can establish review evidence.
-- A local run of `BENCH_CLOUD_BATCH=1000 pnpm bench:cloud` sampled 1,000 simulated deliveries at each scale. With 10,000 active workspaces it measured 254.6/s and a 19 ms p95. With 30,000 active workspaces it measured 237.6/s and a 22 ms p95. Neither sample produced duplicates. These measurements cover the local queue, not simultaneous users, external API throughput, media processing or a production capacity guarantee.
+- A local run of `BENCH_CLOUD_BATCH=1000 pnpm bench:cloud` sampled 1,000 simulated deliveries at each scale. With 10,000 active workspaces it measured 321.1/s and a 15 ms p95. With 30,000 active workspaces it measured 321.5/s and a 16 ms p95. Neither sample produced duplicates. The test measures local queue throughput. Actual capacity also depends on concurrent users, media processing and external API limits.
+- A separate creator-capacity test used hypothetical limits of 12,500 and 37,500 and calendars of 21,875 and 65,625 bookings. Four writers submitted 48 requests for the remaining 24 slots. Both runs admitted exactly 24 requests, with p95 reservation latency of 95 ms and 279 ms respectively. These figures are local measurements. The operator must obtain the actual cap from TikTok. Integration tests compare the database result with a reference count across 40 calendars including overlapping profiles, boundaries and gaps.
 - The separate simulation drained 1,000 targets with 1,000 receipts. A local HTTP test using four concurrent requests over 2,000 historical posts measured 306 requests/s over 160 requests. Recheck resource use and provider quotas on production-like infrastructure before increasing actual enrollment.
 
 ## Security review on 2026-12-25
@@ -108,6 +110,7 @@ git diff --exit-code -- docs/openapi.json
 pnpm test
 pnpm test:integration
 pnpm bench
+BENCH_CLOUD_BATCH=1000 pnpm bench:cloud
 pnpm build
 pnpm bench:http
 pnpm test:browser

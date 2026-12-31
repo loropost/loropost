@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { AppError } from "../packages/core/security";
+import { reserveProviderSlots } from "../packages/core/cloud/provider-capacity";
 import { pool, transaction, first, closeDb } from "../packages/db/index";
 import { localOnly } from "./integration/fixture";
 import { deliverOne } from "../apps/worker/queue";
@@ -79,11 +82,85 @@ async function run(spaces: number) {
     }),
   );
 }
+// Model a hypothetical approved cap for the local reservation query only.
+// No credentials, account lookup, creator info or publish calls are involved.
+async function creatorBurst(spaces: number) {
+  localOnly();
+  const cap = spaces * 1.25,
+    requests = 48,
+    remaining = requests / 2,
+    existing = cap - remaining;
+  const at = new Date(spaces === 10000 ? "2030-01-03T00:00:00Z" : "2030-01-10T00:00:00Z");
+  const rows = Math.floor(cap * 1.75);
+  Object.assign(process.env, {
+    TIKTOK_MODE: "direct",
+    TIKTOK_AUDITED: "true",
+    CLOUD_TIKTOK_CREATOR_LIMIT: String(cap),
+  });
+  // One new subject enters just as another one leaves. The same number
+  // of distinct creators remains present until the final expiry.
+  await pool().query(
+    `INSERT INTO cloud_provider_slots(target_id,subject,network,slot_at)
+    SELECT gen_random_uuid(),repeat(md5(i::text),2),'tiktok',
+    $1::timestamptz+((i/$2::int)-1)*interval '24 hours'+((i%$2::int)+1)*interval '1 second'
+    FROM generate_series(0,$3::int-1) i`,
+    [at, existing, rows],
+  );
+  await pool().query("ANALYZE cloud_provider_slots");
+  const latencies: number[] = [];
+  let next = 0,
+    admitted = 0;
+  const start = performance.now();
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (next++ < requests) {
+        const began = performance.now();
+        try {
+          await transaction((db) =>
+            reserveProviderSlots(db, [
+              {
+                id: randomUUID(),
+                remoteId: randomUUID(),
+                network: "tiktok",
+                workspaceId: randomUUID(),
+                accountId: randomUUID(),
+                brandId: randomUUID(),
+                runAt: at,
+                simulated: false,
+                grantId: randomUUID(),
+              },
+            ]),
+          );
+          admitted++;
+        } catch (error) {
+          if (!(error instanceof AppError) || error.code !== "tiktok_creator_capacity") throw error;
+        }
+        latencies.push(performance.now() - began);
+      }
+    }),
+  );
+  assert.equal(admitted, remaining);
+  latencies.sort((a, b) => a - b);
+  console.log(
+    JSON.stringify({
+      activeWorkspaces: spaces,
+      hypotheticalCreatorCap: cap,
+      calendarRows: rows,
+      requests,
+      admitted,
+      refused: requests - admitted,
+      perSecond: +((requests * 1000) / (performance.now() - start)).toFixed(1),
+      p95Ms: Math.round(latencies[Math.floor(requests * 0.95)]),
+    }),
+  );
+}
 try {
   await seed(1, 10000);
   await run(10000);
   await seed(10001, 30000);
   await run(30000);
+  await creatorBurst(10000);
+  await creatorBurst(30000);
 } finally {
   await closeDb();
 }
