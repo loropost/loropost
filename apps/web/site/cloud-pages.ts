@@ -43,8 +43,15 @@ function contents(es: boolean, app: string, config: PublicCloud): Record<Page, S
     l("Withdraw from contract here", "Desistir del contrato aquí"),
   );
   const google = link(
-    "https://myaccount.google.com/permissions",
+    "https://security.google.com/settings/security/permissions",
     l("Google permissions", "Permisos de Google"),
+  );
+  const googleData = link(
+    "https://developers.google.com/terms/api-services-user-data-policy",
+    l(
+      "Google API Services User Data Policy",
+      "Política de Datos de Usuario de los Servicios de API de Google",
+    ),
   );
   const terms = link(
     "https://www.youtube.com/t/terms",
@@ -237,8 +244,16 @@ function contents(es: boolean, app: string, config: PublicCloud): Record<Page, S
         "youtube",
         "Google · YouTube",
         l(
-          `Google sign-in uses your verified email and identifier. YouTube API Services are authorized separately to list channels, upload videos and show analytics. Additional permissions enable scheduling and comment management when available. Use ${google} to revoke authorization and the ${deletion} to request erasure. See the ${policy} and ${terms}.`,
-          `El acceso con Google usa el correo verificado y el identificador. Los servicios de la API de YouTube se autorizan por separado para listar canales, subir vídeos y mostrar analíticas. Los permisos adicionales permiten la programación y la gestión de comentarios cuando están disponibles. Revoca el acceso en ${google} y solicita el borrado en la ${deletion}. Consulta la ${policy} y las ${terms}.`,
+          `When you sign in with Google we store your verified email and account identifier to recognize you. Connecting a channel is a separate choice. With your permission, we use YouTube API Services to identify the channel, list videos, upload the videos you approve and show publication status and analytics. Native scheduling and comment management require additional permissions. See the ${policy} and ${terms}.`,
+          `Al iniciar sesión con Google guardamos tu correo verificado y el identificador de tu cuenta para reconocerte. Tú decides por separado si conectas un canal. Con tu permiso usamos los servicios de la API de YouTube para identificar el canal, listar vídeos, subir los que apruebes y mostrar su estado y estadísticas. La programación nativa y la gestión de comentarios requieren permisos adicionales. Consulta la ${policy} y las ${terms}.`,
+        ),
+        l(
+          `We encrypt channel access and refresh tokens. People with access to the brand can see the connected channel and results according to their role. We limit our use and sharing of Google data to the purposes allowed by the ${googleData}, including its Limited Use requirements. We do not use Google data for advertising or to train AI models. We will ask for your consent before using these data for a new purpose.`,
+          `Ciframos las credenciales de acceso y renovación del canal. Las personas con acceso a la marca ven el canal y los resultados según su función. Limitamos el uso y la comunicación de datos de Google a los fines permitidos por la ${googleData}, incluidas sus condiciones de uso limitado. No usamos estos datos para publicidad ni para entrenar modelos de IA. Te pediremos permiso antes de usarlos para un fin nuevo.`,
+        ),
+        l(
+          `We refresh channel data while connected. After 29 days without a refresh or confirmation we remove stale YouTube metrics, thumbnails and links to published videos. A report can cover older dates if YouTube supplies the data again. Disconnect in Connections, revoke access in ${google} or follow the ${deletion} to request removal.`,
+          `Actualizamos los datos del canal mientras esté conectado. Tras 29 días sin actualización o confirmación eliminamos las estadísticas, miniaturas y enlaces a vídeos publicados de YouTube que hayan quedado desactualizados. Un informe puede abarcar fechas anteriores si YouTube vuelve a facilitar esos datos. Desconecta el canal en Conexiones, revoca el acceso en ${google} o solicita el borrado mediante la ${deletion}.`,
         ),
       ],
       [
@@ -253,8 +268,8 @@ function contents(es: boolean, app: string, config: PublicCloud): Record<Page, S
         "retention",
         l("Retention and cookies", "Conservación y cookies"),
         l(
-          "Sign-in links last ten minutes. Sessions last up to twelve hours. Cookies keep the session, sign-in challenge, theme and language. This site uses no advertising cookies. We retain your content while the workspace exists. Closing it starts deletion. Legal records, security evidence and restricted backups follow separate retention periods. Network copies remain subject to each network's rules.",
-          "Los enlaces de acceso duran diez minutos y las sesiones hasta doce horas. Las cookies conservan la sesión, verificación, tema e idioma. Esta web no usa cookies publicitarias. El contenido se mantiene mientras exista el espacio. El cierre inicia el borrado. Los registros legales, pruebas de seguridad y copias restringidas tienen plazos independientes. Las copias en redes se rigen por cada proveedor.",
+          "Sign-in links last ten minutes. Sessions last up to twelve hours. Cookies keep the session, sign-in challenge, theme and language. The browser remembers your selected brand in local storage. This site uses no advertising cookies. We retain your own content until you delete it or close the workspace. Closing it starts deletion. Legal records, security evidence and restricted backups follow separate retention periods. Network copies remain subject to each network's rules.",
+          "Los enlaces de acceso duran diez minutos y las sesiones hasta doce horas. Las cookies conservan la sesión, verificación, tema e idioma. El navegador recuerda la marca seleccionada en el almacenamiento local. Esta web no usa cookies publicitarias. Conservamos tu contenido hasta que lo elimines o cierres el espacio. El cierre inicia el borrado. Los registros legales, pruebas de seguridad y copias restringidas tienen plazos independientes. Las copias en redes se rigen por cada proveedor.",
         ),
       ],
       [
@@ -273,6 +288,18 @@ function contents(es: boolean, app: string, config: PublicCloud): Record<Page, S
         l(
           `Open Connections, choose the correct brand and disconnect the profile. Revoke LoroPost in the network's authorized applications. For YouTube, use ${google}. Delete posts already published from the network itself.`,
           `En Conexiones elige la marca y desconecta el perfil. Revoca LoroPost en las aplicaciones autorizadas de la red. Para YouTube usa ${google}. Elimina desde la propia red las publicaciones que ya recibió.`,
+        ),
+      ],
+      [
+        "youtube",
+        l("YouTube data deletion", "Borrado de datos de YouTube"),
+        l(
+          "Disconnecting a channel removes its synchronized profile and metrics from the workspace. We delete the associated YouTube API data as soon as possible, within 7 calendar days of disconnection or a deletion request. If you revoke access directly through Google, the deadline is 30 calendar days from revocation.",
+          "Al desconectar el canal se retiran del espacio el perfil y las estadísticas sincronizadas. Eliminamos los datos asociados de la API de YouTube lo antes posible y en un máximo de 7 días naturales desde la desconexión o la solicitud de borrado. Si revocas el acceso directamente en Google, el plazo máximo es de 30 días naturales desde la revocación.",
+        ),
+        l(
+          "Removing data from LoroPost leaves videos and schedules on YouTube. Manage them in YouTube Studio. You can delete the original files you uploaded to LoroPost separately in the media library.",
+          "Borrar datos en LoroPost conserva los vídeos y las programaciones que ya recibió YouTube. Para modificarlos o eliminarlos usa YouTube Studio. Puedes borrar por separado los archivos originales que subiste a la biblioteca de LoroPost.",
         ),
       ],
       [

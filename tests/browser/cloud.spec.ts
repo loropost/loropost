@@ -51,6 +51,26 @@ test("Cloud public pages show actual availability, clear prices and both languag
         ).toBe(true);
         if (name === "legal")
           await expect(page.locator(".mast")).toContainText(es ? "En preparación" : "Prelaunch");
+        if (name === "privacy" || name === "deletion") {
+          const google = "https://security.google.com/settings/security/permissions";
+          await expect(page.locator(`article a[href="${google}"]`)).toBeVisible();
+          const section = page.locator("article #youtube");
+          if (name === "privacy") {
+            for (const href of [
+              "https://policies.google.com/privacy",
+              "https://developers.google.com/terms/api-services-user-data-policy",
+              "https://www.youtube.com/t/terms",
+              es ? "/es/deletion" : "/deletion",
+            ])
+              await expect(section.locator(`a[href="${href}"]`)).toBeVisible();
+            await expect(section).toContainText(es ? "29 días" : "29 days");
+            await expect(section).toContainText(es ? "uso limitado" : "Limited Use");
+          } else {
+            for (const days of [7, 30])
+              await expect(section).toContainText(days + (es ? " días naturales" : " calendar days"));
+            await expect(section).toContainText("YouTube Studio");
+          }
+        }
       }
       await page.setViewportSize({ width: 375, height: 790 });
     }
