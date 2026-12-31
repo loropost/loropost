@@ -11,7 +11,9 @@ docker compose -f compose.yaml -f infra/compose-app.yaml --profile app build web
 pnpm test:cloud-stack
 ```
 
-The rehearsal creates a unique Compose project and a private network. Its PostgreSQL data is on temporary storage. It applies the migrations twice, verifies separate low-privilege users, checks the worker heartbeat, closed signup, a Spanish public page and denial of a session endpoint on the public host. Cleanup touches only the generated project. The rehearsal makes no provider calls and does not restore production data.
+The rehearsal creates a unique Compose project with a private network and two temporary PostgreSQL clusters. It applies the migrations twice and checks the worker heartbeat, closed signup, a Spanish public page and denial of a session endpoint on the public host. It then stops Web and Worker, writes synthetic records and restores a custom-format archive into the second empty cluster. The check compares schema digests, the Cloud marker, erasure records, webhook receipts, usage, publishing attempts and suspended access. A fresh migration provisions new runtime credentials and verifies restricted permissions on both clusters. Cleanup touches only the generated project. Production data and external providers stay outside this test.
+
+Test real storage and external integrations separately. The repository's local recovery commands target the development Compose services only. Use the private migration procedure below for an authorized managed deployment.
 
 ## Install on another host
 

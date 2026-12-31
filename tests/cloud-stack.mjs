@@ -88,10 +88,15 @@ try {
   });
   write("worker.env", { ...common, DATABASE_URL: url("loro_worker", worker), WORKER_CONCURRENCY: "1" });
   write("db.env", { POSTGRES_DB: "loropost", POSTGRES_PASSWORD: admin });
+  write("destination.env", {
+    DATABASE_URL: url("postgres", admin).replace("@db:", "@destination:"),
+    CLOUD_WEB_DB_PASSWORD: key(),
+    CLOUD_WORKER_DB_PASSWORD: key(),
+  });
   save(
     "test.yaml",
     `services:
-  db:
+  db: &temporary-db
     image: ${db[1]}
     env_file: ${JSON.stringify(path("db.env"))}
     tmpfs:
@@ -101,6 +106,19 @@ try {
       interval: 1s
       timeout: 5s
       retries: 25
+  destination:
+    <<: *temporary-db
+  reprovision:
+    image: loropost-worker:local
+    pull_policy: never
+    profiles: [restore]
+    env_file: ${JSON.stringify(path("destination.env"))}
+    environment:
+      DEPLOYMENT_MODE: cloud
+    command: ["node", "--import", "tsx", "scripts/migrate.ts"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
   migrate:
     depends_on:
       db:
@@ -117,13 +135,15 @@ networks:
   stage = "second migration";
   compose("run", "--rm", "--no-deps", "migrate");
   stage = "role and isolation checks";
-  const sql = (statement) =>
+  const sql = (statement, service = "db") =>
     compose(
       "exec",
       "-T",
-      "db",
+      service,
       "psql",
       "-X",
+      "-v",
+      "ON_ERROR_STOP=1",
       "-At",
       "-U",
       "postgres",
@@ -164,8 +184,63 @@ networks:
   await delay(800);
   const logs = compose("logs", "--no-color", "worker");
   assert(logs.includes("LoroPost worker ready") && !logs.includes("Worker operation failed"));
+  stage = "freeze and synthetic recovery inventory";
+  compose("stop", "web", "worker");
+  sql(`WITH staging AS (INSERT INTO workspaces(name,paused) VALUES('Recovery sample',true) RETURNING id)
+    INSERT INTO cloud_workspaces(workspace_id,status,suspended_at) SELECT id,'internal',now() FROM staging;
+    INSERT INTO cloud_erased(workspace_id) VALUES(gen_random_uuid());
+    INSERT INTO cloud_events(id) VALUES('sample_received');
+    INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes)
+      SELECT workspace_id,gen_random_uuid(),current_date,'delivery',128 FROM cloud_workspaces;
+    INSERT INTO cloud_provider_slots(network,subject,slot_at,spent,confirmed)
+      VALUES('youtube','synthetic',now(),true,true);`);
+  const inventory = `SELECT
+    (SELECT string_agg(name||digest,',' ORDER BY name) FROM migrations),
+    (SELECT registered_at FROM cloud_installation),
+    (SELECT workspace_id FROM cloud_erased),
+    (SELECT id FROM cloud_events),
+    (SELECT item_id||'/'||bytes FROM cloud_usage),
+    (SELECT id FROM cloud_provider_slots WHERE spent AND confirmed),
+    (SELECT workspace_id FROM cloud_workspaces WHERE suspended_at IS NOT NULL AND NOT workspace_available(workspace_id,true))`;
+  const source = sql(inventory);
+  assert(source.split("|").length === 7 && source.split("|").every(Boolean));
+  stage = "custom PostgreSQL archive to a separate empty cluster";
+  assert.equal(sql("SELECT to_regclass('public.migrations') IS NULL", "destination"), "t");
+  compose(
+    "exec",
+    "-T",
+    "db",
+    "sh",
+    "-ceu",
+    `
+    umask 077
+    archive=/var/lib/postgresql/fixture.dump
+    pg_dump --username=postgres --format=custom --no-owner --no-acl --file="$archive" loropost
+    PGPASSWORD="$POSTGRES_PASSWORD" pg_restore --host=destination --username=postgres --exit-on-error --single-transaction --no-owner --no-acl --dbname=loropost "$archive"
+  `,
+  );
+  assert.equal(sql(inventory, "destination"), source);
+  stage = "destination credentials and least privilege";
+  assert.equal(
+    sql("SELECT count(*) FROM pg_roles WHERE rolname IN ('loro_web','loro_worker')", "destination"),
+    "0",
+  );
+  compose("run", "--rm", "--no-deps", "reprovision");
+  assert.equal(sql(inventory, "destination"), source);
+  const permissions = `SELECT
+    has_table_privilege('loro_web','cloud_provider_slots','INSERT')
+    AND has_table_privilege('loro_worker','cloud_provider_slots','DELETE')
+    AND NOT has_table_privilege('loro_worker','cloud_identities','SELECT')
+    AND NOT has_column_privilege('loro_worker','cloud_workspaces','status','UPDATE')
+    AND NOT has_column_privilege('loro_worker','memberships','role','UPDATE')
+    AND NOT has_table_privilege('loro_web','cloud_erased','DELETE')
+    AND NOT has_table_privilege('loro_web','migrations','UPDATE')
+    AND NOT has_schema_privilege('loro_worker','public','CREATE')
+    AND NOT has_schema_privilege('loro_web','public','CREATE')`;
+  for (const service of ["db", "destination"]) assert.equal(sql(permissions, service), "t");
+  assert.equal(sql("SELECT count(*) FROM installation", "destination"), "0");
   console.log(
-    "Portable stack passed. Private database, repeat migrations, both restricted roles, no delivery, closed access and distinct public origin.",
+    "Portable stack passed. Closed access, no delivery, separate origins, database restored to a fresh cluster, matching inventories and restricted roles on both clusters.",
   );
 } catch {
   console.error("Cloud rehearsal stopped at " + stage + ". No secrets or service logs are printed.");
@@ -173,7 +248,7 @@ networks:
 } finally {
   if (started) {
     try {
-      compose("down", "--timeout", "15");
+      compose("--profile", "restore", "down", "--timeout", "15");
     } catch {
       console.error("Check temporary compose project " + project);
       process.exitCode = 1;
