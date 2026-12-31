@@ -194,8 +194,25 @@ test("queues, repeating posts, feeds, labels, alerts and comments work from the 
     await page.getByRole("link", { name: "Calendar" }).click();
     await main.getByRole("button", { name: "List" }).click();
     await main.getByLabel("Label").selectOption({ label: "Series" });
+    // The last slot of the month may have passed, even while the list still shows this month.
+    const queued = await owner("/api/v1/get_calendar", { brandId, search: "Harbour walk" });
+    expect(queued.items).toHaveLength(1);
+    const scheduledAt = queued.items[0].scheduledAt;
+    const month = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/Madrid",
+      month: "long",
+      year: "numeric",
+    }).format(new Date(scheduledAt));
+    const heading = main.locator(".calendar .section-head h2");
+    if ((await heading.innerText()) !== month)
+      await main.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(heading).toHaveText(month);
     await expect(main.locator(".agenda-row")).toHaveCount(1);
     await expect(main.locator(".agenda-row")).toContainText("Harbour walk");
+    await expect(main.locator(".agenda-row time")).toHaveAttribute("datetime", scheduledAt);
+    await main.getByRole("button", { name: "All dates", exact: true }).click();
+    await expect(main.locator(".agenda-row")).toHaveCount(1);
+    await expect(main.locator(".agenda-row time")).toHaveAttribute("datetime", scheduledAt);
     await capture("calendar");
 
     await page.getByRole("link", { name: "Comments" }).click();
