@@ -8,6 +8,7 @@ export function approvedNetworks() {
   return liveNetworks().filter(
     (network) =>
       reviewed.includes(network) &&
+      (network !== "linkedin" || process.env.CLOUD_LINKEDIN_SCHEDULING_APPROVED === "true") &&
       (network !== "tiktok" ||
         process.env.TIKTOK_MODE !== "direct" ||
         process.env.TIKTOK_AUDITED === "true"),

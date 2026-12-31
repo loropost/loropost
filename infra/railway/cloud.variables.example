@@ -24,6 +24,8 @@ TIKTOK_MODE=direct
 TIKTOK_AUDITED=false
 TIKTOK_PULL_PREFIX=https://app.example.org/api/transfers/tiktok/
 LINKEDIN_PAGES=false
+# Only for an agreement that specifically permits scheduled publishing.
+CLOUD_LINKEDIN_SCHEDULING_APPROVED=false
 MAX_UPLOAD_MB=512
 MAX_PENDING_UPLOADS=16
 MAX_STORAGE_MB=0

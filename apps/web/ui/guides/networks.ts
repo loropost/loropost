@@ -480,9 +480,15 @@ export function guideContent(
           {
             title: text("For your personal profile", "Para tu perfil personal"),
             body: text(
-              "Under Products, add Share on LinkedIn and Sign In with LinkedIn using OpenID Connect. LinkedIn grants both immediately. Leave LINKEDIN_PAGES unset.",
-              "En Products, añade Share on LinkedIn y Sign In with LinkedIn using OpenID Connect. LinkedIn concede ambos al momento. Deja LINKEDIN_PAGES sin definir.",
+              "In Products, request Share on LinkedIn and Sign In with LinkedIn using OpenID Connect. Leave LINKEDIN_PAGES unset. Confirm that your agreement permits scheduled posts before enabling deliveries.",
+              "En Products, solicita Share on LinkedIn y Sign In with LinkedIn using OpenID Connect. Deja LINKEDIN_PAGES sin definir. Antes de activar los envíos, confirma que tu acuerdo permite programar publicaciones.",
             ),
+            links: [
+              {
+                label: text("LinkedIn API terms", "Condiciones de la API de LinkedIn"),
+                href: "https://www.linkedin.com/legal/l/api-terms-of-use",
+              },
+            ],
           },
           {
             title: text("For company Pages", "Para páginas de empresa"),

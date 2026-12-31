@@ -12,6 +12,7 @@ test("Cloud public pages show actual availability, clear prices and both languag
       const es = path === "/es";
       const response = await page.goto(site + path);
       expect(response?.status()).toBe(200);
+      expect(response?.headers()["x-robots-tag"]).toBe("noindex, nofollow");
       expect(response?.headers()["set-cookie"]).toBeUndefined();
       await expect(page.locator("script")).toHaveCount(0);
       await expect(page.locator(".cloud-tiers article")).toHaveCount(3);
@@ -43,6 +44,7 @@ test("Cloud public pages show actual availability, clear prices and both languag
         const slug = (es ? "/es/" : "/") + name;
         const res = await page.goto(site + slug);
         expect(res?.status()).toBe(200);
+        expect(res?.headers()["x-robots-tag"]).toBe("noindex, nofollow");
         await expect(page.locator("html")).toHaveAttribute("lang", es ? "es" : "en");
         await expect(page.locator("link[rel=canonical]")).toHaveAttribute("href", site + slug);
         await expect(page.locator("article section")).not.toHaveCount(0);
@@ -76,7 +78,10 @@ test("Cloud public pages show actual availability, clear prices and both languag
     }
     expect((await request.get(site + "/api/cloud/auth")).status()).toBe(404);
     expect((await request.get(site + "/mcp")).status()).toBe(404);
-    expect(await (await request.get(site + "/sitemap.xml")).text()).toContain("/es/privacy");
+    const sitemap = await request.get(site + "/sitemap.xml");
+    expect(await sitemap.text()).toContain("/es/privacy");
+    expect(sitemap.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+    expect(await (await request.get(site + "/robots.txt")).text()).not.toContain("Sitemap:");
   } finally {
     await app.close();
   }

@@ -128,6 +128,14 @@ export function configurationIssues(service: Service = "all", options: { launch?
   if (process.env.TIKTOK_PULL_PREFIX || (cloud() && live.includes("tiktok")))
     check("TIKTOK_PULL_PREFIX", pullPrefix);
   if (cloud()) {
+    // Permission to share as a member does not establish a right to automate posts.
+    // Keep connection testing possible with deliveries explicitly paused.
+    optional("CLOUD_LINKEDIN_SCHEDULING_APPROVED", (value) => value === "true" || value === "false");
+    if (live.includes("linkedin") && process.env.DISABLE_DELIVERIES !== "true")
+      check(
+        "CLOUD_LINKEDIN_SCHEDULING_APPROVED",
+        () => process.env.CLOUD_LINKEDIN_SCHEDULING_APPROVED === "true",
+      );
     optional("CLOUD_PUBLISH_LEGAL", (value) => value === "true" || value === "false");
     if (service !== "worker" && process.env.CLOUD_PUBLISH_LEGAL === "true")
       check("CLOUD_PUBLISH_LEGAL", legalIdentity);

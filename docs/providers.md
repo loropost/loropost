@@ -138,6 +138,8 @@ Check [content sharing requirements](https://developers.tiktok.com/doc/content-s
 
 ## LinkedIn
 
+Check [LinkedIn's API terms](https://www.linkedin.com/legal/l/api-terms-of-use) and any applicable partner agreement. The standard terms restrict automated posting. A member's consent to share and a successful OAuth connection do not establish permission to schedule posts. Keep LinkedIn out of live delivery until your use case is authorized.
+
 1. Create an app in the [LinkedIn developer portal](https://www.linkedin.com/developers/apps). LinkedIn requires a company Page to associate with it. Add **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**. Both are self-service and cover publishing to the profile of the member who signs in.
 2. Under Auth, register the exact `/api/connect/callback/linkedin` URL. Set `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` on Web and Worker, and add `linkedin` to `LIVE_PROVIDERS` on both.
 3. To publish as a Page, request the [Community Management API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview). LinkedIn reviews the request and only accepts registered organizations. Use a separate app if LinkedIn asks for it to be the only product. Once approved, set `LINKEDIN_PAGES=true` on both services and reconnect with a Page administrator.

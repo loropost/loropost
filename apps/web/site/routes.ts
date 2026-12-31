@@ -58,6 +58,9 @@ export function routeByHost(request: NextRequest) {
   }
   const operator = publicYouTubeOperator();
   const managed = publicCloud();
+  // Reviewers must be able to fetch the pages and see the noindex directive.
+  // Pausing registration on the live site must not deindex existing content.
+  const preview = managed && (!managed.legal || process.env.CLOUD_BILLING_MODE !== "live");
   let response: NextResponse;
   if (request.method !== "GET" && request.method !== "HEAD") {
     response = respond("Method not allowed", "text/plain", 405);
@@ -74,7 +77,9 @@ export function routeByHost(request: NextRequest) {
   } else if (operator && isPolicyPath(path)) {
     response = respond(renderPolicy(path, site, app, operator), "text/html");
   } else if (path === "/robots.txt") {
-    response = respond(`User-agent: *\nAllow: /\nSitemap: ${site.origin}/sitemap.xml\n`);
+    response = respond(
+      "User-agent: *\nAllow: /\n" + (preview ? "" : `Sitemap: ${site.origin}/sitemap.xml\n`),
+    );
   } else if (path === "/sitemap.xml") {
     response = respond(
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -96,6 +101,7 @@ export function routeByHost(request: NextRequest) {
     response = respond("Not found", "text/plain", 404);
   }
   if (site.protocol === "https:") response.headers.set("Strict-Transport-Security", "max-age=31536000");
+  if (preview) response.headers.set("X-Robots-Tag", "noindex, nofollow");
   response.headers.set("Content-Security-Policy", policy);
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "no-referrer");

@@ -2,6 +2,8 @@ import { test, type TestContext } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { nonce } from "../packages/core/security";
+import { billingReady, catalog, priceKey } from "../packages/core/cloud/catalog";
+import { approvedNetworks } from "../packages/core/cloud/networks";
 import {
   chatgptPluginId,
   configurationIssues,
@@ -39,6 +41,58 @@ test("only supported installation modes pass validation", (t) => {
   }
   env.DEPLOYMENT_MODE = "hosted";
   assert.deepEqual(configurationIssues(), ["DEPLOYMENT_MODE"]);
+});
+
+test("Stripe sandbox keys can never enable live billing or an incomplete catalog", (t) => {
+  const env = isolated(t);
+  env.DEPLOYMENT_MODE = "cloud";
+  env.STRIPE_WEBHOOK_SECRET = "whsec_" + nonce();
+  for (const { plan, cadence } of catalog()) env[priceKey(plan, cadence)] = "price_" + plan + cadence;
+  for (const prefix of ["sk_test_", "rk_test_", "rkcs_test_"]) {
+    env.STRIPE_SECRET_KEY = prefix + nonce();
+    env.CLOUD_BILLING_MODE = "test";
+    assert.equal(billingReady(), true);
+    for (const other of ["off", "live", ""]) {
+      env.CLOUD_BILLING_MODE = other;
+      assert.equal(billingReady(), false);
+    }
+  }
+  env.CLOUD_BILLING_MODE = "test";
+  for (const invalid of ["rkcs_test_", "rkcs_live_X", "pk_test_X", "sk_live_X", "rk_test_X\n"]) {
+    env.STRIPE_SECRET_KEY = invalid;
+    assert.equal(billingReady(), false);
+  }
+  env.STRIPE_SECRET_KEY = "rkcs_test_" + nonce();
+  delete env.STRIPE_CREATOR_MONTH;
+  assert.equal(billingReady(), false);
+});
+
+test("Cloud LinkedIn access and scheduled publishing have separate permissions", (t) => {
+  const env = isolated(t);
+  Object.assign(env, {
+    DEPLOYMENT_MODE: "cloud",
+    DEMO_ENABLED: "false",
+    LIVE_PROVIDERS: "linkedin",
+    LINKEDIN_CLIENT_ID: "client",
+    LINKEDIN_CLIENT_SECRET: nonce(),
+    DISABLE_DELIVERIES: "true",
+  });
+  assert.deepEqual(configurationIssues("worker"), []);
+  env.CLOUD_PUBLIC_PROVIDERS = "linkedin";
+  assert.deepEqual(approvedNetworks(), []);
+  assert.deepEqual(configurationIssues("web"), ["CLOUD_PUBLIC_PROVIDERS"]);
+  env.DISABLE_DELIVERIES = "false";
+  for (const service of ["web", "worker"] as const)
+    assert.deepEqual(configurationIssues(service), [
+      "CLOUD_LINKEDIN_SCHEDULING_APPROVED",
+      "CLOUD_PUBLIC_PROVIDERS",
+    ]);
+  env.CLOUD_LINKEDIN_SCHEDULING_APPROVED = "true";
+  assert.deepEqual(configurationIssues("worker"), []);
+  assert.deepEqual(approvedNetworks(), ["linkedin"]);
+  env.DEPLOYMENT_MODE = "self-hosted";
+  delete env.CLOUD_LINKEDIN_SCHEDULING_APPROVED;
+  assert.deepEqual(configurationIssues("worker"), []);
 });
 
 test("the public site needs its own canonical hostname and a secure origin", (t) => {

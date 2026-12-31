@@ -80,6 +80,8 @@ Confirm the actual Instagram login configuration supports the intended professio
 
 ## LinkedIn
 
+Choose the organization carefully. LinkedIn [binds the app to its original Page](https://www.linkedin.com/help/linkedin/answer/a549354). Renaming that Page preserves its identity. Moving the app to another Page requires a new application. Keep automated posting off under the [standard terms](https://www.linkedin.com/legal/l/api-terms-of-use). An approved OAuth product alone does not grant scheduling rights. Document the applicable agreement before setting `CLOUD_LINKEDIN_SCHEDULING_APPROVED=true` on Web and Worker.
+
 Use a developer app associated with a verified company Page. Register `https://app.loropost.com/api/connect/callback/linkedin`. Start with OpenID Connect `openid profile` and [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) for `w_member_social`. Show selection of the member profile and an authorized post. Organization publishing has a separate [Community Management](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview) process. Keep `LINKEDIN_PAGES=false` until the required product, partner eligibility, scopes and API version have been verified. Rehearse reconnecting without losing another profile.
 
 ## Closing the review

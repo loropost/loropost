@@ -8,7 +8,7 @@ import {
   existsSync,
 } from "node:fs";
 import Stripe from "stripe";
-import { catalog, priceKey } from "../packages/core/cloud/catalog";
+import { catalog, priceKey, stripeTestKey } from "../packages/core/cloud/catalog";
 import { planLabel, planNames } from "../packages/contracts/cloud";
 import { cloud } from "../packages/core/deployment";
 import { origin } from "../packages/core/security";
@@ -59,9 +59,7 @@ async function run() {
   check(
     cloud() && process.env.CLOUD_REGISTRATION === "closed" && process.env.CLOUD_BILLING_MODE === "test",
   );
-  check(
-    key && /^(sk|rk)_test_[a-zA-Z0-9]+$/.test(key) && expected && /^acct_[a-zA-Z0-9]+$/.test(expected),
-  );
+  check(key && stripeTestKey(key) && expected && /^acct_[a-zA-Z0-9]+$/.test(expected));
   check(origin().startsWith("https://"));
   const url = origin() + "/api/webhooks/stripe";
   const stripe = new Stripe(key, { timeout: 10000, maxNetworkRetries: 1, telemetry: false });
