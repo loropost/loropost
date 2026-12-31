@@ -70,6 +70,23 @@ The first eligible subscription can start with three days and a payment method. 
 3. Use a dedicated customer portal configuration with only validated features and no unmanaged plan switching. Test the portal, cancellation, reactivation and [Managed Checkout](https://docs.stripe.com/payments/managed-payments/update-checkout) with the actual seller integration. Exercise the six prices, trial expiry, recovery, cancellation before renewal, payment failure and webhook retries. Validate the authenticated webhook at `/api/webhooks/stripe` with the [events listed by the tool](../scripts/cloud-stripe.ts). Match the pinned SDK API version. The closed test environment never processes real payments.
 4. Create separate live products, prices, coupon, portal and webhook after seller approval. Check sales tax, product classification, withdrawal handling, coverage and actual checkout totals. Never promote a test subscription or its database to a paying account. Use a clean production database for launch.
 
+### Restricted Stripe keys
+
+Use separate [restricted keys](https://docs.stripe.com/keys) for provisioning and runtime. The following permissions cover the sandbox setup and subscription tests. Leave unrelated permissions off.
+
+| Key and location | Read | Write |
+| --- | --- | --- |
+| Provisioning, private local process only | Accounts | Products, Prices, Coupons, Webhook Endpoints, Event Destinations |
+| Runtime, Web only | Payment Methods, Products, Coupons, Invoices, Prices | Checkout Sessions, Customer Portal, Subscriptions |
+
+Seal the runtime key and webhook signing secret separately on Web. Keep both out of Worker, build logs and browser responses. Set `STRIPE_PORTAL_CONFIGURATION` to the dedicated configuration for the same environment. Enable invoice history, payment method updates and cancellation at period end. Keep plan changes off. With no configuration, the billing action opens [Link](https://app.link.com/) for Managed Payments orders.
+
+Web validates the [portal session](https://docs.stripe.com/api/customer_portal/sessions/object) against the workspace customer, environment, configuration and return URL before returning a Stripe link. Treat that link as a temporary credential. Test a portal cancellation with a specific `cancel_at` timestamp as well as a cancellation using `cancel_at_period_end`. Check the effective access deadline, pending reminder and reactivation after a delayed event.
+
+When replacing a sandbox, verify the country, currency, account and mode before provisioning. Replace the six prices, coupon, portal configuration, runtime key and webhook secret together. Confirm that a signed event is recorded only once after a retry. Verify that the former signature, a missing signature and an event from the wrong mode are rejected. Close outstanding test sessions and cancel test subscriptions.
+
+Before reusing a merchant account, inventory its applications, API keys, webhook destinations, active payment links and subscriptions. Confirm current consumers before retiring obsolete credentials. Check the customer-facing name, support details, statement descriptor and refund settings. See [Stripe's key management guidance](https://docs.stripe.com/keys-best-practices) and [Managed Payments responsibilities](https://docs.stripe.com/payments/managed-payments/how-it-works).
+
 ## Network capacity
 
 Web books an eligible live destination when scheduling or retrying. Worker rechecks before the provider write. Reservations and plan allowances commit together. A rejection identifies the network without returning other customers' calendars. No post is automatically moved. An earlier booking must also leave room for later reservations in the same rolling window. Cancelling releases an unused booking. A provider attempt can consume capacity even if no receipt arrives. Spent rows use a hash of the network and remote account, are detached when the target is deleted and expire in the housekeeping sweep after 48 hours.

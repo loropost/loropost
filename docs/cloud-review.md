@@ -45,17 +45,28 @@ LoroPost Cloud is a web scheduler for independent creators and marketing teams. 
 
 ### First review recording
 
-The [app review guidelines](https://developers.tiktok.com/docs/en/app-review-guidelines) require first submissions to use the provider's sandbox. Supply at least one complete real recording, at most five, up to 50 MB each. Use a prepared product and an eligible creator. A local rehearsal, test harness, screenshot, or simulated response cannot be submitted as proof. Follow the [Direct Post UX requirements](https://developers.tiktok.com/docs/en/content-sharing-guidelines).
+Check the public terms, privacy, help and deletion pages in a separate signed-out session. Start the recording in Connections on the domain entered in the developer portal. Keep the product controls legible, show the creator's actions and cut out credentials, redirects containing codes and unrelated accounts.
+
+For a first submission, TikTok asks for a real sandbox demonstration of the entire flow for every selected product and scope. The portal accepts one to five videos of up to 50 MB each. Check the [app review guidelines](https://developers.tiktok.com/docs/en/app-review-guidelines) and the [Direct Post UX requirements](https://developers.tiktok.com/docs/en/content-sharing-guidelines) before recording.
+
+The following short walkthrough covers authorization, analytics and editing when the creator has permitted a test that stops at a draft. The times are approximate.
 
 | Segment | Demonstration |
 | --- | --- |
-| 0–15 s | Start on the official website, show working terms and privacy links, then enter the dashboard. Keep the address bar readable. |
-| 15–45 s | In a dedicated workspace add a TikTok account. Use the actual sandbox authorization screen, requested permissions, selected profile and return. Do not record a password, token or one-time code. |
-| 45–70 s | In Analytics open that profile's audience counts, video list and per-video measures. Explain the two read scopes. |
-| 70–110 s | Upload an original MP4, enter an editable caption and select the intended creator. Show the nickname, duration limit, unselected privacy and interactions off. Explain unavailable options returned by TikTok. |
-| 110–145 s | Show the disclosure switch, own-brand and third-party options and notices. Show the private visibility restriction and blocked empty disclosure. Return to the video's truthful settings. An unaudited client only allows Only me. Never fake public permissions. |
-| 145–185 s | Play the preview. Set the time, show the music confirmation and any required branded-content policy, and approve deliberately. With permission, make one sandbox delivery and show actual processing and the private result. A schedule for a later time must be demonstrated through its outcome. |
-| 185–210 s | Show the creator's control over access, disconnect the dedicated test profile when authorized and show the data deletion instructions. Verify that pending transfers stop. |
+| 0–9 s | Select TikTok in Connections. Show the sandbox app name and the permissions requested by Login Kit. |
+| 9–15 s | Return to the chosen brand, check the creator's identity and confirm the account. |
+| 15–25 s | In Analytics, show the profile counts, public videos and performance of one video. Identify the two read scopes behind the data. |
+| 25–36 s | Select the destination, write an editable caption and add a short original MP4 to the LoroPost library. |
+| 36–44 s | Check the creator's nickname and duration limit. Show that privacy starts blank, select Only me and demonstrate that comments, Duet and Stitch start off. |
+| 44–54 s | Show the own-brand label and the restriction on branded content with private visibility. Restore the truthful disclosure and edit the TikTok caption. |
+| 54–64 s | Play the entire clip in the preview with the chosen account and caption visible. |
+| 64–72 s | Show the required notices, unchecked approval and disabled scheduling action. Verify the unscheduled draft in the calendar. |
+
+Pause a test-only connection after recording to stop recurring metric collection. Keep the recording private. A draft demonstrates the creator controls but leaves delivery under `video.publish` unverified.
+
+### Direct Post evidence
+
+Obtain separate permission from the creator before any transfer, including an Only me post. In an environment that permits the operation, show the final settings, music confirmation, applicable disclosure and explicit approval for that revision. Follow the scheduled delivery through processing to its private result. Reconcile an uncertain result before retrying. Never substitute simulated responses for provider evidence. Test revocation separately with permission and verify that pending transfers stop. Get authorization to share the recording and submit the application.
 
 For a posting audit, supply measured unique daily creators, peak sends, expected growth and original-content sourcing. Do not use a membership forecast as a measured number. Confirm the granted creator cap per app and the effective quota for the connected account. A sandbox authorization alone does not permit public direct posting. Keep `tiktok` out of `CLOUD_PUBLIC_PROVIDERS` until all applicable approvals are active.
 
