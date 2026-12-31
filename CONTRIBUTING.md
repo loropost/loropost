@@ -38,4 +38,4 @@ Include a short description of the behavior change, tests run and any compatibil
 
 ## Licensing
 
-Only submit work you have the right to contribute. Changes to the platform follow its [AGPL-3.0-only license](LICENSE). Changes to the independent SDK follow its [Apache-2.0 license](clients/sdk/LICENSE). Keep upstream notices intact. See [branding](TRADEMARK.md) for how to identify a fork or a hosted deployment.
+Only submit work you have the right to contribute. Contributions to the source-available platform, including Cloud and self-hosted deployments, follow the [Elastic License 2.0 (ELv2)](LICENSE). Changes to the independent SDK follow its [Apache-2.0 license](clients/sdk/LICENSE). Keep upstream notices intact. See [branding](TRADEMARK.md) for how to identify a fork or an authorized hosted deployment.

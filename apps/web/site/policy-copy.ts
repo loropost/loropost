@@ -136,7 +136,7 @@ export function policyCopy(
       privacy: [
         [
           "Quién gestiona el panel",
-          `${operator} gestiona la instalación privada de LoroPost en ${host}. Puedes escribir a ${contact} para cualquier consulta sobre tus datos. Esta política solo se aplica a esta instalación. Cada persona que instala el código abierto gestiona sus propios datos.`,
+          `${operator} gestiona la instalación privada de LoroPost en ${host}. Puedes escribir a ${contact} para cualquier consulta sobre tus datos. Esta política solo se aplica a esta instalación. Cada operador de una instalación propia de LoroPost gestiona sus datos.`,
         ],
         [
           "Qué datos utiliza LoroPost",
@@ -198,7 +198,7 @@ export function policyCopy(
     privacy: [
       [
         "Who runs this dashboard",
-        `${operator} runs the private installation of LoroPost at ${host}. Contact ${contact} with any questions about your data. This policy applies only to this installation. Each operator of the open-source software manages their own data.`,
+        `${operator} runs the private installation of LoroPost at ${host}. Contact ${contact} with any questions about your data. This policy applies only to this installation. Operators of other self-hosted installations manage their own data.`,
       ],
       [
         "What LoroPost uses",

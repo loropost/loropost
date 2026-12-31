@@ -2,7 +2,9 @@
 
 [Website](https://loropost.com/) · [Español](README.es.md) · [Verification](docs/ESTADO.md) · [Changelog](CHANGELOG.md) · [GitHub Actions](https://github.com/loropost/loropost/actions/workflows/ci.yml)
 
-**Open-source social media scheduling and analytics for humans and AI agents.**
+**Source-available social media scheduling and analytics for humans and AI agents.**
+
+[Self-host for free](#run-locally) for yourself or your organization under the [Elastic License 2.0](LICENSE). Offering LoroPost as a SaaS to third parties requires separate permission from the rights holder. [Licensing details](#license).
 
 Plan one post for several accounts, review each version, and see exactly which delivery needs attention. Manage multiple brands through the same publishing rules in the English and Spanish dashboard, the HTTP API and MCP tools.
 
@@ -99,4 +101,11 @@ See the [contribution guide](CONTRIBUTING.md), [brand guidelines](TRADEMARK.md) 
 
 ## License
 
-The platform is licensed under [AGPL-3.0-only](LICENSE). The standalone [JavaScript client](clients/sdk) uses [Apache-2.0](clients/sdk/LICENSE). The LoroPost name does not imply endorsement of third-party installations.
+The LoroPost platform, including the code for self-hosting and Cloud, is source-available under the [Elastic License 2.0 (ELv2)](LICENSE). Its SPDX identifier is `Elastic-2.0`.
+
+- You may inspect, modify and self-host LoroPost for free for your own or your organization's use, including on rented infrastructure. Infrastructure and network fees may apply.
+- You need separate authorization from the rights holder to provide LoroPost to third parties as a hosted or managed service that gives them access to a substantial set of its features or functionality. This includes offering LoroPost as a SaaS, even for free.
+- Keep licensing and copyright notices intact, include the license when distributing copies, flag modified copies and respect the license-key protections. See [LICENSE](LICENSE) for the full terms.
+- The independent [JavaScript and TypeScript SDK](clients/sdk) remains under [Apache-2.0](clients/sdk/LICENSE). [Third-party components](THIRD_PARTY.md) retain their own licenses. [Brand guidelines](TRADEMARK.md) apply separately.
+
+The change applies from the licensing commit forward. Prior releases and snapshots retain their original terms. See the [previous revision's license](https://github.com/loropost/loropost/blob/98cc68ed5a01b54fe6376349d102f26403338be6/LICENSE) and [v0.1.0 license](https://github.com/loropost/loropost/blob/v0.1.0/LICENSE).

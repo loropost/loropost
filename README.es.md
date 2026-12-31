@@ -4,6 +4,8 @@
 
 [English](README.md) · [Estado de las pruebas](docs/ESTADO.md) · [Instalación en Railway](docs/railway.md)
 
+**LoroPost es una plataforma de código disponible (*source-available*) con autoalojamiento gratuito bajo [Elastic License 2.0](LICENSE).** Para ofrecer LoroPost como SaaS a terceros necesitas una autorización independiente del titular de los derechos. [Detalles de la licencia](#licencia).
+
 Gestiona varias marcas desde un mismo calendario. Puedes preparar una publicación, personalizar el texto y los archivos para cada cuenta, programarla y comprobar qué ha ocurrido en cada red. El panel está disponible en español e inglés. También puedes usar la API o conectar un agente por MCP.
 
 **Versión en desarrollo.** La instalación local incluye un simulador de Instagram, páginas de Facebook, YouTube, TikTok y LinkedIn. Los envíos reales vienen desactivados. Los conectores necesitan credenciales y pruebas con cuentas autorizadas antes de usarlos en producción.
@@ -92,4 +94,15 @@ Prepara un dominio HTTPS y un almacenamiento privado con enlaces firmados. Revis
 
 Haz un [piloto por cuenta](docs/pilot.md) antes de trasladar una cola desde otro servicio. Mantén un único responsable para cada envío y verifica las publicaciones programadas directamente en la red.
 
-La plataforma se distribuye bajo [AGPL-3.0-only](LICENSE) y el [cliente JavaScript y TypeScript](clients/sdk) bajo [Apache-2.0](clients/sdk/LICENSE). Consulta también [seguridad](SECURITY.md), [contribuciones](CONTRIBUTING.md) y [marca](TRADEMARK.md).
+## Licencia
+
+La plataforma LoroPost, incluido el código para Cloud y para instalaciones propias, se distribuye bajo [Elastic License 2.0 (ELv2)](LICENSE), con identificador SPDX `Elastic-2.0`.
+
+- Puedes consultar, modificar y alojar LoroPost gratis para ti o para tu organización, incluso en infraestructura alquilada. Los proveedores de infraestructura y las redes pueden aplicar sus propias tarifas.
+- Para ofrecer a terceros un servicio alojado o gestionado que les dé acceso a una parte sustancial de las funciones de LoroPost necesitas autorización independiente del titular de los derechos. Esto incluye ofrecerlo como SaaS, incluso gratis.
+- Conserva los avisos de licencia y autoría, entrega la licencia al distribuir copias, identifica las modificaciones y respeta las protecciones de las claves de licencia. Consulta todas las condiciones en [LICENSE](LICENSE).
+- El [SDK independiente de JavaScript y TypeScript](clients/sdk) conserva [Apache-2.0](clients/sdk/LICENSE). Los [componentes de terceros](THIRD_PARTY.md) mantienen sus licencias. La [marca](TRADEMARK.md) tiene sus propias condiciones.
+
+El cambio se aplica desde el commit de licencia en adelante. Las versiones anteriores conservan sus condiciones originales. Consulta la [licencia de la revisión anterior](https://github.com/loropost/loropost/blob/98cc68ed5a01b54fe6376349d102f26403338be6/LICENSE) y la [de v0.1.0](https://github.com/loropost/loropost/blob/v0.1.0/LICENSE).
+
+Consulta también [seguridad](SECURITY.md) y [contribuciones](CONTRIBUTING.md).

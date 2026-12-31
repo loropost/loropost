@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Licensing
+
+- The platform is now source-available under the [Elastic License 2.0](LICENSE). Self-hosting remains free. Offering a substantial set of LoroPost features to third parties as a hosted or managed service requires separate authorization.
+- The standalone SDK retains [Apache-2.0](clients/sdk/LICENSE). Third-party licenses and the terms of [previous versions](https://github.com/loropost/loropost/blob/98cc68ed5a01b54fe6376349d102f26403338be6/LICENSE) remain unchanged.
+
 LoroPost is a development preview. Live provider approval, deployment and cutover are separate checkpoints. See the [verification record](docs/ESTADO.md).
 
 ### Publishing and analytics

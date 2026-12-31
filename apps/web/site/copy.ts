@@ -1,6 +1,6 @@
 export const copy = {
   en: {
-    title: "LoroPost — Open-source social media scheduler",
+    title: "LoroPost — Source-available social media scheduler",
     description:
       "Plan, schedule and track posts for Instagram, Facebook, YouTube and TikTok. Self-host LoroPost and connect your AI assistant through MCP.",
     product: "Product",
@@ -9,7 +9,7 @@ export const copy = {
     app: "Open app",
     changeLanguage: "Leer en español",
     skip: "Skip to content",
-    label: "Open-source social scheduler",
+    label: "Source-available social scheduler",
     headline: ["Four channels.", "One calendar."],
     summary:
       "Write once, tailor each post to its audience and track how it performs. Keep every brand in a workspace you host yourself.",
@@ -58,7 +58,7 @@ export const copy = {
       ],
       [
         "What does it cost?",
-        "The platform is open source under AGPL-3.0-only. You can run it on your own hardware or pay a host for compute, storage and traffic. The JavaScript and TypeScript client is available under Apache-2.0.",
+        "LoroPost is source-available under Elastic License 2.0 (ELv2). Self-hosting is free for you or your organization. Hosting costs may apply. Offering a substantial set of its features to third parties as a hosted or managed service, including SaaS, requires separate authorization. The SDK remains under Apache-2.0.",
         "Hosting guide",
       ],
     ],
@@ -67,7 +67,7 @@ export const copy = {
     security: "Security",
   },
   es: {
-    title: "LoroPost — Programa tus redes sociales con código abierto",
+    title: "LoroPost — Programa tus redes sociales con código disponible",
     description:
       "Planifica, programa y mide tus publicaciones en Instagram, Facebook, YouTube y TikTok. Instala LoroPost en tu servidor y conecta tu asistente de IA por MCP.",
     product: "Producto",
@@ -76,7 +76,7 @@ export const copy = {
     app: "Abrir panel",
     changeLanguage: "Read in English",
     skip: "Saltar al contenido",
-    label: "Programador de redes de código abierto",
+    label: "Programador de código disponible",
     headline: ["Cuatro redes.", "Un calendario."],
     summary:
       "Escribe una vez, adapta cada publicación a su público y consulta los resultados. Gestiona todas tus marcas desde tu propio servidor.",
@@ -128,7 +128,7 @@ export const copy = {
       ],
       [
         "¿Cuánto cuesta?",
-        "La plataforma es de código abierto con licencia AGPL-3.0-only. Puedes usar tu propio equipo o pagar por los recursos, el almacenamiento y el tráfico de un servidor. El cliente de JavaScript y TypeScript usa la licencia Apache-2.0.",
+        "LoroPost es de código disponible (source-available) bajo Elastic License 2.0 (ELv2). El autoalojamiento para ti o tu organización es gratuito. La infraestructura puede tener coste. Ofrecer a terceros una parte sustancial de sus funciones como servicio alojado o gestionado, incluido SaaS, requiere autorización independiente. El SDK conserva Apache-2.0.",
         "Guía de alojamiento",
       ],
     ],

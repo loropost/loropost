@@ -1,6 +1,6 @@
 # Third-party components
 
-The platform uses [AGPL-3.0-only](LICENSE). The independently authored [JavaScript client](clients/sdk) has its own [Apache-2.0 license](clients/sdk/LICENSE). Dependencies retain their original licenses. Consult the license texts that accompany the exact files you build or redistribute.
+The source-available platform uses [Elastic License 2.0 (ELv2)](LICENSE). The independently authored [JavaScript client](clients/sdk) has its own [Apache-2.0 license](clients/sdk/LICENSE). Dependencies retain their original licenses. Consult the license texts that accompany the exact files you build or redistribute.
 
 ## Web assets
 
@@ -25,6 +25,6 @@ PostgreSQL and SeaweedFS are separate services pinned in [compose.yaml](compose.
 1. Rebuild both targets from a clean checkout. Record each digest, source revision, operating system package list and platform. Keep the matching source and build instructions.
 2. Run `pnpm licenses list --prod --json` locally for inspection. Its output includes absolute paths. Keep the raw file out of public artifacts.
 3. Inspect the image contents separately. Run `apk info -vv` in each image and `ffmpeg -version`, `ffmpeg -buildconf` and `ffmpeg -L` in the worker. Check the licenses of bundled codecs, fonts and native libraries. Supply the applicable notices and corresponding source or other required materials with the distribution.
-4. Configure `SOURCE_URL` to point to the source of the deployment. For modifications, publish the corresponding source in line with [section 13 of the platform license](LICENSE#L186). Keep private credentials outside that tree.
+4. Include the [platform license](LICENSE) with copies, retain the applicable notices and prominently identify modified copies. Preserve the licenses of earlier revisions when redistributing them. You can point `SOURCE_URL` to the source of the deployed version. Keep private credentials outside the source tree.
 
 The repository distributes source and build instructions. An inventory is a starting point for the distributor's own release review.
