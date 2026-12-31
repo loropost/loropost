@@ -86,9 +86,16 @@ export class ApiError extends Error {
 }
 export async function send<T>(path: string, input: unknown, signal?: AbortSignal): Promise<T> {
   try {
+    // The browser shares cookies between tabs. The page that initiated the
+    // action must still belong to the same signed-in browser grant.
+    const headers = new Headers({ "Content-Type": "application/json" });
+    const view =
+      typeof document !== "undefined" &&
+      document.querySelector<HTMLMetaElement>('meta[name="loropost-view"]')?.content;
+    if (view) headers.set("X-LoroPost-View", view);
     const response = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(input),
       redirect: "error",
       mode: "same-origin",

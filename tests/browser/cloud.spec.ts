@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { standalone, root } from "./standalone";
+import { cloudHeaders, standalone, root } from "./standalone";
 
 test("Cloud public pages show actual availability, clear prices and both languages without app access", async ({
   page,
@@ -107,7 +107,10 @@ test("Cloud account, plans and recovery offer work in both languages and fit a p
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(
       (
-        await page.request.post(root + "/api/v1/list_brands", { headers: { Origin: root }, data: {} })
+        await page.request.post(root + "/api/v1/list_brands", {
+          headers: await cloudHeaders(page),
+          data: {},
+        })
       ).status(),
     ).toBe(402);
     await page.getByRole("button", { name: "Equipo", exact: true }).click();
@@ -123,6 +126,58 @@ test("Cloud account, plans and recovery offer work in both languages and fit a p
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     expect(errors).toEqual([]);
   } finally {
+    await app.close();
+  }
+});
+
+test("Cloud blocks stale tabs after workspace changes, including checkout and full exports", async ({
+  page,
+}) => {
+  const app = await standalone(true, false, { mode: "cloud" });
+  const tab = await page.context().newPage();
+  try {
+    await app.signInCloud(page);
+    await page.goto("/?cloud=team");
+    await tab.goto("/?cloud=team");
+    const previous = await cloudHeaders(tab);
+    const before = (await (await page.request.get(root + "/api/cloud/team")).json()).current
+      .workspaceId;
+    await tab.getByLabel("Workspace name", { exact: true }).fill("Belongs to the original workspace");
+    await page.getByLabel("New workspace with a separate subscription").fill("Atlas");
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.getByRole("heading", { name: "Choose a plan for this workspace" })).toBeVisible();
+    const current = await cloudHeaders(page);
+    expect(current).not.toEqual(previous);
+    await tab.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(tab.getByRole("main").getByRole("alert")).toContainText("changed in another tab");
+    await expect(page.getByRole("heading", { name: "Atlas", exact: true })).toBeVisible();
+    expect((await app.db.query("SELECT name FROM workspaces ORDER BY name")).rows).toEqual([
+      { name: "Atlas" },
+      { name: "Studio" },
+    ]);
+    const stale = async (path: string, data: object, headers: Record<string, string>) => {
+      const response = await tab.request.post(root + path, { headers, data });
+      expect(response.status()).toBe(409);
+      expect((await response.json()).error).toBe("session_changed");
+    };
+    await stale(
+      "/api/cloud/billing",
+      { action: "dismiss", plan: "creator", cadence: "month" },
+      previous,
+    );
+    await stale("/api/cloud/team", { action: "rename", name: "Wrong workspace" }, { Origin: root });
+    await stale("/api/v1/list_brands", {}, previous);
+    expect((await app.db.query("SELECT id FROM cloud_checkouts")).rowCount).toBe(0);
+    const exportUrl = root + "/api/export/workspace";
+    expect((await tab.request.get(exportUrl + "?workspaceId=" + before)).status()).toBe(409);
+    expect((await tab.request.get(exportUrl)).status()).toBe(409);
+    await page.goto("/?cloud=privacy");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Sign out other sessions" }).click();
+    await expect(page.getByText("Sessions signed out · 0")).toBeVisible();
+    expect((await page.request.get(root + "/api/session")).status()).toBe(200);
+  } finally {
+    await tab.close();
     await app.close();
   }
 });

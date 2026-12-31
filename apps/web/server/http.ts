@@ -1,4 +1,4 @@
-import { selfHosted } from "@loro/core/deployment";
+import { cloud, selfHosted } from "@loro/core/deployment";
 import {
   requireSubscription,
   AppError,
@@ -75,6 +75,11 @@ export async function access(
     ? request.cookies.get(cookieName())?.value
     : bearer?.match(/^Bearer (\S+)$/i)?.[1];
   const actor = await authenticate(token, session ? "web" : channel);
+  // A grant ID is not a credential. It binds the rendered page to the cookie
+  // authenticated above, so a workspace change in another tab cannot retarget
+  // a form, billing operation or post. Bearer clients keep their wire contract.
+  if (cloud() && session && request.method !== "GET")
+    ensure(request.headers.get("x-loropost-view") === actor.grantId, "session_changed", 409);
   await limit("access:" + actor.grantId, session ? 600 : 240);
   if (!selfHosted() && purpose === "product") await requireSubscription(pool(), actor.workspaceId);
   return actor;

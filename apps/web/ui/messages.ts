@@ -41,6 +41,10 @@ export const messages = {
     "Superarías los GB de uso mensual de tu plan.",
   ],
   subscription_required: ["Check your workspace subscription.", "Revisa la suscripción del espacio."],
+  session_changed: [
+    "Your account or workspace changed in another tab. Reload this page before continuing.",
+    "La cuenta o el espacio ha cambiado en otra pestaña. Actualiza esta página antes de continuar.",
+  ],
   subscription_changed: [
     "The subscription changed. Refresh this page.",
     "La suscripción ha cambiado. Actualiza la página.",
@@ -747,6 +751,14 @@ export const messages = {
   ],
   limitedAccounts: ["Selected accounts only", "Solo las cuentas seleccionadas"],
   endOthers: ["Sign out other sessions", "Cerrar las demás sesiones"],
+  endOthersCloudConfirm: [
+    "Sign out your other browsers across all your workspaces? This session, approved posts and API and MCP keys will stay active.",
+    "¿Cerrar tus demás sesiones en todos tus espacios? Esta sesión, las publicaciones aprobadas y las claves de API y MCP seguirán activas.",
+  ],
+  allBrowserSessions: [
+    "These are your own browser sessions across all your workspaces.",
+    "Aquí aparecen tus sesiones del navegador en todos tus espacios.",
+  ],
   endOthersConfirm: [
     "Sign out every other browser in this workspace? This session, approved posts and API and MCP keys will stay active.",
     "¿Cerrar las demás sesiones de este espacio? Esta sesión, las publicaciones aprobadas y las claves de API y MCP seguirán activas.",

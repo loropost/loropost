@@ -1,4 +1,4 @@
-import { revokeMachineGrant } from "./grants";
+import { endOtherBrowsers, revokeMachineGrant } from "./grants";
 import { disconnect, accessToken } from "../providers/tokens";
 import { creatorInfo } from "../providers/tiktok";
 import { directMode } from "../providers/accounts";
@@ -343,9 +343,9 @@ const handlers: Handlers = {
   async list_sessions({ db, actor }, { limit, offset }) {
     const rows = await db.query(
       `SELECT id,id=$3 AS current,expires_at AS "expiresAt",created_at AS "createdAt"
-      FROM access_grants WHERE workspace_id=$1 AND user_id=$2 AND kind='session' AND revoked_at IS NULL AND expires_at>now()
+      FROM access_grants WHERE ($1::uuid IS NULL OR workspace_id=$1) AND user_id=$2 AND kind='session' AND revoked_at IS NULL AND expires_at>now()
       ORDER BY (id=$3) DESC,created_at DESC,id LIMIT $4 OFFSET $5`,
-      [actor.workspaceId, actor.userId, actor.grantId, limit + 1, offset],
+      [cloud() ? null : actor.workspaceId, actor.userId, actor.grantId, limit + 1, offset],
     );
     return { items: rows.rows.slice(0, limit), hasMore: rows.rows.length > limit };
   },
@@ -353,20 +353,14 @@ const handlers: Handlers = {
     ensure(actor.grantId !== input.grantId, "invalid_input", 422);
     const row = await first(
       db,
-      `UPDATE access_grants SET revoked_at=now() WHERE id=$1 AND workspace_id=$2 AND user_id=$3 AND kind='session' AND revoked_at IS NULL RETURNING id`,
-      [input.grantId, actor.workspaceId, actor.userId],
+      `UPDATE access_grants SET revoked_at=now() WHERE id=$1 AND ($2::uuid IS NULL OR workspace_id=$2) AND user_id=$3 AND kind='session' AND revoked_at IS NULL RETURNING id`,
+      [input.grantId, cloud() ? null : actor.workspaceId, actor.userId],
     );
     ensure(row);
     return { id: row.id, revoked: true };
   },
   async end_other_sessions({ db, actor }) {
-    const ended = await db.query(
-      `UPDATE access_grants SET revoked_at=clock_timestamp()
-       WHERE workspace_id=$1 AND user_id=$2 AND kind='session' AND id<>$3
-         AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
-      [actor.workspaceId, actor.userId, actor.grantId],
-    );
-    return { ended: ended.rowCount ?? 0 };
+    return endOtherBrowsers(db, actor);
   },
   async create_access({ db, actor, brand }, input) {
     if (input.accountIds) {

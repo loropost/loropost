@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { root, standalone } from "./standalone";
+import { cloudHeaders, root, standalone } from "./standalone";
 import type { Content } from "../../packages/contracts/index";
 
 // This is a local UX test. The browser receives a fictional creator profile
@@ -33,7 +33,7 @@ test("Cloud TikTok Direct Post requires a human privacy choice, disclosure and f
   try {
     await app.signInCloud(page);
     const brand = await page.request.post(root + "/api/v1/create_brand", {
-      headers: { Origin: root },
+      headers: await cloudHeaders(page),
       data: {
         name: "Senda Studio",
         timezone: "Europe/Madrid",

@@ -40,6 +40,8 @@ A signed URL is a bearer credential until it expires. Exclude query strings, coo
 
 ## Sign-in, teams and reviewers
 
+- Every browser action in Cloud must match the session that rendered the page. A different login or workspace in a second tab requires reloading the old tab before taking action. The public view reference alone cannot authenticate a request. API and MCP clients use their own bearer credentials.
+- The privacy page lets any signed-in member end their other browser sessions across all their workspaces, including after a plan expires. This preserves the current session, approvals and machine grants. Revoking a team member or an API grant is a separate action.
 - Put the primary operator email in `CLOUD_OPERATORS` on Web. Enrollment through a verified method creates an internal workspace on first login. The internal status is limited to that workspace. Subsequent spaces have independent billing. A pre-existing customer is never silently promoted by changing an email list.
 - Operations shows counts and outstanding withdrawals. Access requires an internal owner on the operator list. Sensitive actions also require a six-digit TOTP from a separately enrolled 20-byte secret in uppercase base32, stored as `CLOUD_OPERATOR_TOTP`. A counter cannot be reused. Protect the operator email with MFA. Removing someone from the list disables operator actions. Revoke their sessions, tokens and membership separately when deprovisioning.
 - Google sign-in uses a dedicated OAuth client with `openid email`. Keep its credentials on Web. YouTube has another client. See [review instructions](cloud-review.md). Apple stays off until an eligible Services ID, signing process and verified return URL exist.

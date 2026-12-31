@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const result = await team(await access(request, "web", "account"), await json(request, 4096));
-    const response = reply({ ok: true });
+    const response = reply({ ok: true, ended: result.ended });
     return "token" in result && result.token ? setSession(response, result.token) : response;
   } catch (error) {
     return failure(error);

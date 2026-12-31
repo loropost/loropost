@@ -129,7 +129,7 @@ export function AccessList({ query }: { query: ListQuery<Grant> }) {
   );
 }
 export function Sessions() {
-  const { t, language, brand, refresh, notify } = useStudio();
+  const { t, language, brand, refresh, notify, cloudRole } = useStudio();
   const { run, busy } = useAction();
   const query = useOwnerList<Session>("list_sessions");
   return (
@@ -143,7 +143,7 @@ export function Sessions() {
             disabled={busy}
             onClick={() =>
               run(async () => {
-                if (!confirm(t("endOthersConfirm"))) return;
+                if (!confirm(t(cloudRole ? "endOthersCloudConfirm" : "endOthersConfirm"))) return;
                 const { ended } = await api<{ ended: number }>("end_other_sessions", {
                   requestId: requestId(),
                 });
@@ -159,6 +159,7 @@ export function Sessions() {
         )}
       </div>
       <p>
+        {cloudRole ? t("allBrowserSessions") + " " : ""}
         {t("sessionNote")}{" "}
         <a className="text-btn" href="#access">
           {t("manageAccess")}

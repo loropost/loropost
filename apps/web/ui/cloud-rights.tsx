@@ -43,6 +43,7 @@ export function CloudRights({ language, email, account, withdraw, contact }: Pro
   const es = language === "es";
   const { current: space, brands } = account;
   const owner = space.role === "owner";
+  const [ended, setEnded] = useState<number>();
   const [mode, setMode] = useState<"info" | "withdraw" | "close" | "code">(
     withdraw ? "withdraw" : "info",
   );
@@ -50,6 +51,20 @@ export function CloudRights({ language, email, account, withdraw, contact }: Pro
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const l = (en: string, spanish: string) => (es ? spanish : en);
+  async function endOthers() {
+    if (busy || !window.confirm(t("endOthersCloudConfirm"))) return;
+    setBusy(true);
+    setError("");
+    setEnded(undefined);
+    try {
+      const result = await send<{ ended: number }>("/api/cloud/team", { action: "end_other_sessions" });
+      setEnded(result.ended);
+    } catch (e) {
+      setError(t((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function execute(action: string, event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (busy) return;
@@ -143,7 +158,7 @@ export function CloudRights({ language, email, account, withdraw, contact }: Pro
         </p>
         {owner && (
           <>
-            <a href="/api/export/workspace" download>
+            <a href={"/api/export/workspace?workspaceId=" + space.workspaceId} download>
               {l("Download all brands (NDJSON)", "Descargar todas las marcas (NDJSON)")}
             </a>
             <small>
@@ -163,6 +178,28 @@ export function CloudRights({ language, email, account, withdraw, contact }: Pro
               </button>
             )}
           </>
+        )}
+      </section>
+      <section className="card padded flow">
+        <h2>{t("otherSessions")}</h2>
+        <p>
+          {l(
+            "Sign out of all your workspaces on other devices. Your approved posts and API and MCP keys stay active.",
+            "Cierra las sesiones de todos tus espacios en otros dispositivos. Tus publicaciones aprobadas y tus claves de API y MCP seguirán activas.",
+          )}
+        </p>
+        <button
+          type="button"
+          className="secondary fit"
+          disabled={busy}
+          onClick={() => void endOthers()}
+        >
+          {t("endOthers")}
+        </button>
+        {ended !== undefined && (
+          <p role="status">
+            {t("endedSessions")} · {ended}
+          </p>
         )}
       </section>
       {owner && space.status !== "internal" && (

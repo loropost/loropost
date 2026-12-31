@@ -14,7 +14,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ bra
     const actor = await access(request, "web", "account");
     requireScope(actor, "admin");
     const id = (await context.params).brandId;
-    if (id === "workspace") requireOwner(actor);
+    if (id === "workspace") {
+      requireOwner(actor);
+      ensure(
+        request.nextUrl.searchParams.get("workspaceId") === actor.workspaceId,
+        "session_changed",
+        409,
+      );
+    }
     const brand = id === "workspace" ? null : await brandFor(pool(), actor, z.uuid().parse(id));
     const action = brand ? "export_brand" : "export_workspace";
     const subject = brand?.id ?? actor.workspaceId;

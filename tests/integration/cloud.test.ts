@@ -7,6 +7,8 @@ import { signIn, authenticate, grant } from "../../packages/core/security";
 import { execute } from "../../packages/core/operations";
 import { monthOf, usageFor, inventory } from "../../packages/core/cloud/quotas";
 import { drain } from "../../apps/worker/queue";
+import { openWorkspace, team } from "../../packages/core/cloud/workspaces";
+import { transaction } from "../../packages/db/index";
 process.env.DEPLOYMENT_MODE = "cloud";
 after(closeDb);
 
@@ -150,4 +152,56 @@ test("a trial has one reservation allowance across calendar months and upgrades 
   await execute(actor, "create_brand", extra);
   await execute(actor, "schedule_post", input);
   assert.equal((await usageFor(pool(), workspaceId, monthOf(at))).sends, 1);
+});
+
+test("my browser sessions span all my memberships, even if a plan lapses, and never include a teammate's", async (t) => {
+  const own = await fixture(true),
+    other = await fixture(true);
+  t.after(async () => {
+    await other.dispose();
+    await own.dispose();
+  });
+  const actor = own.actor;
+  await pool().query(
+    "INSERT INTO memberships(workspace_id,user_id,role,brand_id) VALUES($1,$2,'viewer',$3)",
+    [other.workspaceId, actor.userId, other.brandId],
+  );
+  const login = () => transaction((db) => openWorkspace(db, actor.userId, other.workspaceId));
+  const firstLogin = await login();
+  const machine = await grant(pool(), actor, {
+    kind: "token",
+    label: "Personal API",
+    audience: "api",
+    scopes: ["read"],
+    seconds: 900,
+  });
+  const list = await execute(actor, "list_sessions", {});
+  assert.deepEqual(
+    new Set(list.items.map((g: { id: string }) => g.id)),
+    new Set([firstLogin.id, actor.grantId]),
+  );
+  await assert.rejects(
+    execute(actor, "end_session", { grantId: other.actor.grantId, requestId: randomUUID() }),
+    /not_found/,
+  );
+  await execute(actor, "end_session", { grantId: firstLogin.id, requestId: randomUUID() });
+  await assert.rejects(authenticate(firstLogin.token, "web"), /unauthorized/);
+  const old = await login();
+  const { ended } = await execute(actor, "end_other_sessions", { requestId: randomUUID() });
+  assert.equal(ended, 1);
+  await assert.rejects(authenticate(old.token, "web"), /unauthorized/);
+  const viewer = await login();
+  const member = await authenticate(viewer.token, "web");
+  await pool().query("UPDATE cloud_workspaces SET status='ended' WHERE workspace_id=$1", [
+    other.workspaceId,
+  ]);
+  await assert.rejects(
+    team(await authenticate(machine.token, "api"), { action: "end_other_sessions" }),
+    /forbidden/,
+  );
+  assert.deepEqual(await team(member, { action: "end_other_sessions" }), { ended: 1 });
+  await assert.rejects(authenticate(own.token, "web"), /unauthorized/);
+  assert.equal((await authenticate(viewer.token, "web")).role, "viewer");
+  assert.equal((await authenticate(other.token, "web")).userId, other.actor.userId);
+  assert.equal((await authenticate(machine.token, "api")).grantId, machine.id);
 });

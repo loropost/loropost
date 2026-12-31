@@ -1,5 +1,19 @@
 import { first, type Db } from "../db/index";
 import { ensure, type Actor } from "./security";
+import { cloud } from "./deployment";
+
+// A Cloud session in any workspace can switch to another membership of the
+// same person. Always serialize this with login and switching on the user row.
+export async function endOtherBrowsers(db: Db, actor: Actor) {
+  ensure(actor.kind === "session", "forbidden", 403);
+  const ended = await db.query(
+    `UPDATE access_grants SET revoked_at=clock_timestamp()
+     WHERE user_id=$1 AND id<>$2 AND ($3::uuid IS NULL OR workspace_id=$3)
+       AND kind='session' AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
+    [actor.userId, actor.grantId, cloud() ? null : actor.workspaceId],
+  );
+  return { ended: ended.rowCount ?? 0 };
+}
 
 // Both owner revocation and detected refresh-token reuse must stop queued work.
 // Expiration alone intentionally preserves an earlier scheduling approval.

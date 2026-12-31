@@ -345,13 +345,17 @@ export function CloudConsole({ cloud, language, change, email, source }: Props) 
       if (++attempts >= 10) clearInterval(timer);
       try {
         const response = await fetch("/api/cloud/team", { cache: "no-store" });
-        if (response.ok && (await response.json()).current.enabled) location.replace("/");
+        if (response.ok) {
+          const { current } = await response.json();
+          if (current.workspaceId !== space.workspaceId) clearInterval(timer);
+          else if (current.enabled) location.replace("/");
+        }
       } catch {
         /* The manual refresh button remains available. */
       }
     }, 2500);
     return () => clearInterval(timer);
-  }, [pending]);
+  }, [pending, space.workspaceId]);
   const sendAction: Action = async (path, data, next) => {
     if (busy) return;
     setBusy(true);

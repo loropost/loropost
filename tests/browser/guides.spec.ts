@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { postcards } from "../../packages/core/postcards";
-import { root, secret, standalone } from "./standalone";
+import { cloudHeaders, root, secret, standalone } from "./standalone";
 
 const guides = "/api/connect/guides";
 const instagramInvites = "https://www.instagram.com/accounts/manage_access/";
@@ -401,8 +401,9 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
       ).status(),
     ).toBe(404);
     await app.signInCloud(page);
+    const context = await cloudHeaders(page);
     const brand = await page.request.post(root + "/api/v1/create_brand", {
-      headers: origin,
+      headers: context,
       data: {
         name: "Palm Atlas",
         requestId: randomUUID(),
@@ -438,7 +439,7 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
     expect(requests).toBe(0);
     for (const data of [{}, { network: "instagram", step: 3 }]) {
       const result = await page.request.post(path, {
-        headers: { ...origin, "X-Deployment-Mode": "self-hosted" },
+        headers: { ...context, "X-Deployment-Mode": "self-hosted" },
         data,
       });
       expect(result.status()).toBe(404);

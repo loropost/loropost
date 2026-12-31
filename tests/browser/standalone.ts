@@ -12,6 +12,11 @@ import { expect, type Page } from "@playwright/test";
 import { unseal } from "../../packages/core/security";
 import { secret, testDatabase } from "../database";
 export { secret };
+export async function cloudHeaders(page: Page) {
+  const view = await page.locator('meta[name="loropost-view"]').getAttribute("content");
+  if (!view) throw Error("Missing Cloud browser context");
+  return { Origin: root, "X-LoroPost-View": view };
+}
 export async function standalone(
   withPolicies = false,
   withSite = false,

@@ -13,6 +13,7 @@ import {
   type Scope,
 } from "../security";
 import { cloud } from "../deployment";
+import { endOtherBrowsers } from "../grants";
 import { roles, type Locale, type Plan, type Cadence } from "../../contracts/cloud";
 import { inventory, enforceInventory, monthOf, usageFor } from "./quotas";
 import { enqueue, mailEnabled } from "./mail";
@@ -196,6 +197,7 @@ const name = z
   .max(70)
   .regex(/^[^\p{Cc}<>]+$/u);
 const commands = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("end_other_sessions") }),
   z.strictObject({ action: z.literal("switch"), id: z.uuid() }),
   z.strictObject({ action: z.literal("create"), name, locale: z.enum(["en", "es"]) }),
   z.strictObject({ action: z.literal("rename"), name }),
@@ -237,7 +239,7 @@ export async function withdraw(db: Db, id: string, userId: string) {
     [id, userId],
   );
 }
-export async function team(actor: Actor, raw: unknown): Promise<{ token?: string }> {
+export async function team(actor: Actor, raw: unknown): Promise<{ token?: string; ended?: number }> {
   ensure(cloud() && actor.kind === "session", "forbidden", 403);
   const input = commands.parse(raw);
   await limit("team:" + actor.userId, 30);
@@ -246,6 +248,11 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
     const id = actor.workspaceId;
     await db.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [actor.userId]);
     await lockGrant(db, actor, undefined, "account");
+    if (input.action === "end_other_sessions") {
+      const result = await endOtherBrowsers(db, actor);
+      await audit(db, actor, input.action, actor.userId);
+      return result;
+    }
     const change = async (next: string) => {
       const session = await openWorkspace(db, actor.userId, next);
       await db.query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [actor.grantId]);

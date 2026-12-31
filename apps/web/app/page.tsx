@@ -49,6 +49,7 @@ export default async function Page({
       };
   return (
     <PolicyProvider policy={operatorPolicy()}>
+      {account && actor && <meta name="loropost-view" content={actor.grantId} />}
       <Studio
         initialLanguage={locale.startsWith("es") ? "es" : "en"}
         email={actor?.email}
