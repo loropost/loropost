@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { AppError } from "../core/security";
 import type { Checkpoint, Receipt } from "./contract";
 import type { Delivery, DeliveryMedia } from "./delivery";
@@ -99,6 +100,7 @@ export async function instagram(task: Delivery, token: string, recover = false):
   if (failed(status)) return { state: "failed", reason: "container_failed" };
   if (status === "PUBLISHED" || current.step === "publishing") return missing;
   if (status !== "FINISHED" || recover) return waiting(current, recover ? 2 : 60);
+  await spendProviderSlot(task, token);
   await task.check();
   await task.save({ ...current, step: "publishing" });
   const receipt = await request(
@@ -209,6 +211,7 @@ export async function facebook(task: Delivery, token: string, recover = false): 
   }
   const videoUrl = await publishedUrl(file.key);
   const endpoint = graph("facebook", account + "/video_reels");
+  await spendProviderSlot(task, token);
   await task.check();
   const start = await request(
     z.object({ video_id: identifier }),
@@ -243,6 +246,11 @@ export async function facebook(task: Delivery, token: string, recover = false): 
   return waiting(checkpoint, 15);
 }
 export function providerFailure(error: unknown, task: Delivery, recover = false): Receipt {
+  if (
+    error instanceof AppError &&
+    (error.code.endsWith("_capacity") || error.code === "instagram_capacity_unavailable")
+  )
+    return { state: "failed", reason: error.code };
   if (error instanceof AppError && error.code === "too_late")
     return { state: "action_required", reason: "too_late" };
   if (error instanceof ProviderError) {

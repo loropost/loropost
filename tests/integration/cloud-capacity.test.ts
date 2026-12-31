@@ -1,0 +1,251 @@
+import { test, after, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { fixture, localOnly } from "./fixture";
+import { closeDb, first, pool, transaction } from "../../packages/db/index";
+import { execute } from "../../packages/core/operations";
+import { nonce, seal } from "../../packages/core/security";
+import { reserveProviderSlots, type Destination } from "../../packages/core/cloud/provider-capacity";
+import { instagramCapacity } from "../../packages/providers/instagram-capacity";
+import { live } from "../../packages/providers/live";
+import { deliverOne } from "../../apps/worker/queue";
+
+const original = process.env,
+  realFetch = globalThis.fetch;
+const targets: string[] = [];
+beforeEach(() => {
+  localOnly();
+  process.env = {
+    ...original,
+    DEPLOYMENT_MODE: "cloud",
+    TIKTOK_MODE: "direct",
+    TIKTOK_AUDITED: "false",
+  };
+  globalThis.fetch = async () => {
+    throw new Error("unexpected request");
+  };
+});
+afterEach(async () => {
+  process.env = original;
+  globalThis.fetch = realFetch;
+  await pool().query("DELETE FROM cloud_provider_slots WHERE target_id=ANY($1::uuid[])", [
+    targets.splice(0),
+  ]);
+});
+after(closeDb);
+
+function slot(
+  network: Destination["network"],
+  at: number | string,
+  remoteId: string = randomUUID(),
+): Destination {
+  const id = randomUUID();
+  targets.push(id);
+  return {
+    id,
+    network,
+    remoteId,
+    simulated: false,
+    runAt: new Date(at),
+    accountId: randomUUID(),
+    brandId: randomUUID(),
+    workspaceId: randomUUID(),
+    grantId: randomUUID(),
+  };
+}
+const book = (...slots: Destination[]) => transaction((db) => reserveProviderSlots(db, slots));
+const base = Date.parse("2030-01-02T00:00:00Z");
+const hour = 3600000;
+test("a single YouTube project guards concurrent workspaces and 23/25 hour Pacific days", async () => {
+  process.env.CLOUD_YOUTUBE_DAILY_UPLOADS = "1";
+  for (const [start, last, next] of [
+    ["2027-03-14T08:00:00Z", "2027-03-15T06:59:59Z", "2027-03-15T07:00:00Z"],
+    ["2027-11-07T07:00:00Z", "2027-11-08T07:59:59Z", "2027-11-08T08:00:00Z"],
+  ]) {
+    const results = await Promise.allSettled([
+      book(slot("youtube", start)),
+      book(slot("youtube", last)),
+    ]);
+    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+    const rejected = results.find((r) => r.status === "rejected");
+    assert(rejected && rejected.reason.code === "youtube_capacity");
+    await book(slot("youtube", next));
+  }
+});
+test("LinkedIn uses independent UTC app and account limits and rolls back an entire batch", async () => {
+  process.env.CLOUD_LINKEDIN_MEMBER_POSTS = "1";
+  process.env.CLOUD_LINKEDIN_APP_POSTS = "2";
+  const alias = randomUUID();
+  await book(slot("linkedin", base, alias));
+  await assert.rejects(book(slot("linkedin", base + 23 * hour, alias)), /linkedin_capacity/);
+  await assert.rejects(book(slot("linkedin", base), slot("linkedin", base)), /linkedin_capacity/);
+  await book(slot("linkedin", base));
+  await assert.rejects(book(slot("linkedin", base)), /linkedin_capacity/);
+  await book(slot("linkedin", base + 24 * hour, alias));
+});
+test("Reels protect a later booking, aliases and the exact 24-hour boundary without charging simulations", async () => {
+  const alias = randomUUID();
+  await book(...Array.from({ length: 30 }, () => slot("facebook", base + 23 * hour, alias)));
+  await assert.rejects(book(slot("facebook", base, alias)), /facebook_capacity/);
+  await book(slot("facebook", base - hour, alias), {
+    ...slot("facebook", base, alias),
+    simulated: true,
+  });
+  await book(slot("facebook", base));
+  process.env.DEPLOYMENT_MODE = "self-hosted";
+  const skipped = slot("facebook", base, alias);
+  await book(skipped);
+  assert.equal(
+    await first(pool(), "SELECT 1 FROM cloud_provider_slots WHERE target_id=$1", [skipped.id]),
+    undefined,
+  );
+});
+test("TikTok enforces distinct rolling creators across both sides of a booking and a per-profile ceiling", async () => {
+  process.env.CLOUD_TIKTOK_POSTS = "2";
+  process.env.CLOUD_TIKTOK_CREATOR_LIMIT = "2";
+  const alias = randomUUID();
+  await book(
+    slot("tiktok", base - hour, alias),
+    slot("tiktok", base + hour, alias),
+    slot("tiktok", base),
+  );
+  await assert.rejects(book(slot("tiktok", base, alias)), /tiktok_capacity/);
+  await assert.rejects(book(slot("tiktok", base + 22 * hour)), /tiktok_creator_capacity/);
+  // These two creators never overlap each other. A third can sit between them.
+  await book(
+    slot("tiktok", base + 50 * hour),
+    slot("tiktok", base + 92 * hour),
+    slot("tiktok", base + 71 * hour),
+  );
+  process.env.CLOUD_TIKTOK_CREATOR_LIMIT = "100";
+  await book(...Array.from({ length: 3 }, () => slot("tiktok", base)));
+  await assert.rejects(book(slot("tiktok", base)), /tiktok_creator_capacity/);
+  process.env.TIKTOK_AUDITED = "true";
+  await book(slot("tiktok", base));
+});
+test("Instagram validates both documented field names, adaptive periods and missing data", async () => {
+  const requests: URL[] = [];
+  globalThis.fetch = async (input, params) => {
+    const url = new URL(String(input));
+    requests.push(url);
+    assert.equal(url.hostname, "graph.instagram.com");
+    assert(!url.searchParams.has("access_token"));
+    assert(new Headers(params?.headers).get("authorization")?.startsWith("Bearer "));
+    if (url.searchParams.get("fields") === "quota_usage,config")
+      return Response.json({ error: { code: 100 } }, { status: 400 });
+    return Response.json({
+      data: [{ quota_usage: 3, rate_limit_settings: { quota_total: 17, quota_duration: 3600 } }],
+    });
+  };
+  const reading = await instagramCapacity("creator", nonce(), new Date());
+  assert.equal(requests.length, 3);
+  assert.equal(reading.max, 17);
+  assert.equal(reading.usage, 3);
+  assert(Math.abs(reading.observed - reading.since - 3600000) < 1500);
+  globalThis.fetch = async () => Response.json({ data: [{ quota_usage: 0 }] });
+  await assert.rejects(instagramCapacity("creator", nonce(), new Date()), /invalid_response/);
+});
+
+test("Instagram reserves on approval, rechecks before writing, releases refusals and counts confirmed posts once", async (t) => {
+  const room = await fixture(true);
+  t.after(room.dispose);
+  process.env.LIVE_PROVIDERS = "instagram";
+  const { workspaceId, brandId, actor } = room;
+  const accountId = await room.addAccount("success", "instagram");
+  const asset = randomUUID(),
+    gid = randomUUID(),
+    token = nonce();
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  await pool().query(
+    `INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,size_bytes,mime,status,duration_ms,width,height)
+    VALUES($1,$2,$3,'test.jpg',$4,5120,'image/jpeg','ready',0,1080,1080)`,
+    [asset, workspaceId, brandId, workspaceId + "/" + asset],
+  );
+  await pool().query(
+    `WITH auth AS (
+    INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,scopes_verified)
+    VALUES($1,$2,$3,'instagram','test',$4,'{instagram_business_content_publish}',true) RETURNING id)
+    UPDATE social_accounts SET grant_id=(SELECT id FROM auth) WHERE id=$5`,
+    [
+      gid,
+      workspaceId,
+      brandId,
+      seal(
+        { token, scopes: ["instagram_business_content_publish"], scopesVerified: true },
+        "grant:" + gid,
+      ),
+      accountId,
+    ],
+  );
+  let usage = 2,
+    reads = 0,
+    writes = 0,
+    offline = false;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "graph.instagram.com");
+    if (url.pathname.endsWith("/content_publishing_limit")) {
+      reads++;
+      if (offline) throw new Error("offline");
+      return Response.json({
+        data: [{ quota_usage: usage, config: { quota_total: 2, quota_duration: 86400 } }],
+      });
+    }
+    if (url.pathname.endsWith("/container")) return Response.json({ status_code: "FINISHED" });
+    if (url.pathname.endsWith("/media_publish")) {
+      writes++;
+      return Response.json({ id: "approved" });
+    }
+    assert(url.pathname.endsWith("/approved"));
+    return Response.json({ permalink: "https://www.instagram.com/test" });
+  };
+  const draft = async () => {
+    const post = await execute(actor, "create_draft", {
+      brandId,
+      requestId: randomUUID(),
+      content: { text: "Sunlight", mediaIds: [asset], targets: [{ accountId }] },
+    });
+    return { brandId, requestId: randomUUID(), postId: post.postId, revision: 1 };
+  };
+  const one = await draft();
+  await assert.rejects(execute(actor, "publish_now", one), /instagram_capacity/);
+  offline = true;
+  await assert.rejects(execute(actor, "publish_now", one), /instagram_capacity_unavailable/);
+  assert.equal(
+    (await pool().query("SELECT * FROM cloud_usage WHERE workspace_id=$1", [workspaceId])).rowCount,
+    0,
+  );
+  offline = false;
+  usage = 0;
+  await execute(actor, "publish_now", one);
+  const target = await first(pool(), "SELECT id FROM post_targets WHERE post_id=$1", [one.postId]);
+  const finish = async () => {
+    await pool().query(
+      "UPDATE post_targets SET state='processing',checkpoint=$2,run_at=now() WHERE id=$1",
+      [target!.id, seal({ step: "container", id: "container" }, "delivery:" + target!.id)],
+    );
+    assert(await deliverOne({ live, workspaceId, now: new Date(Date.now() + 2000) }));
+    return first(pool(), "SELECT state,error_code FROM post_targets WHERE id=$1", [target!.id]);
+  };
+  usage = 2;
+  assert.equal((await finish())?.error_code, "instagram_capacity");
+  assert.equal(writes, 0);
+  assert.equal(
+    (await pool().query("SELECT * FROM cloud_provider_slots WHERE target_id=$1", [target!.id]))
+      .rowCount,
+    0,
+  );
+  usage = 0;
+  await execute(actor, "retry_failed_targets", {
+    ...one,
+    requestId: randomUUID(),
+    accountIds: [accountId],
+  });
+  assert.equal((await finish())?.state, "published");
+  assert.equal(writes, 1);
+  assert.equal(reads, 6);
+  usage = 1;
+  await execute(actor, "publish_now", await draft());
+  await assert.rejects(execute(actor, "publish_now", await draft()), /instagram_capacity/);
+  assert.equal(writes, 1);
+});

@@ -32,6 +32,34 @@ export const messages = {
     "All ten trial deliveries are reserved. Cancel a scheduled delivery or wait for paid service to start.",
     "Ya has reservado los diez envíos de prueba. Cancela uno programado o espera a que comience el periodo de pago.",
   ],
+  youtube_capacity: [
+    "YouTube uploads are full for that Pacific day. Choose a different day.",
+    "Se ha alcanzado el límite de subidas de YouTube para ese día en horario del Pacífico. Elige otro día.",
+  ],
+  instagram_capacity: [
+    "This Instagram profile has reached its publishing limit for that time. Choose another time.",
+    "Este perfil de Instagram alcanza su límite de publicaciones en esa franja. Elige otra hora.",
+  ],
+  instagram_capacity_unavailable: [
+    "Instagram could not confirm the publishing limit. Try again in a few minutes.",
+    "Instagram no ha podido confirmar el límite de publicaciones. Vuelve a intentarlo en unos minutos.",
+  ],
+  facebook_capacity: [
+    "This Facebook Page has reached 30 Reels in 24 hours. Choose a different time.",
+    "Esta página de Facebook alcanza los 30 reels en 24 horas. Elige otra hora.",
+  ],
+  linkedin_capacity: [
+    "The LinkedIn posting limit for that UTC day has been reached. Choose another day.",
+    "Se ha alcanzado el límite de LinkedIn para ese día en horario UTC. Elige otro día.",
+  ],
+  tiktok_capacity: [
+    "This TikTok account has reached its 24-hour limit. Choose a different time.",
+    "Esta cuenta de TikTok alcanza su límite de 24 horas. Elige otra hora.",
+  ],
+  tiktok_creator_capacity: [
+    "TikTok has no room for more creators in that 24-hour window. Choose a different time.",
+    "TikTok no admite más creadores en esa franja de 24 horas. Elige otra hora.",
+  ],
   send_quota: [
     "The delivery month is full. Choose a different month or update your plan.",
     "No quedan envíos para ese mes. Elige otro mes o cambia el plan.",

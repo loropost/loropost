@@ -147,6 +147,14 @@ export function configurationIssues(service: Service = "all", options: { launch?
         requireValue(secret);
       }
     }
+    for (const name of [
+      "CLOUD_YOUTUBE_DAILY_UPLOADS",
+      "CLOUD_TIKTOK_POSTS",
+      "CLOUD_TIKTOK_CREATOR_LIMIT",
+      "CLOUD_LINKEDIN_MEMBER_POSTS",
+      "CLOUD_LINKEDIN_APP_POSTS",
+    ])
+      optional(name, (value) => integer(value, 1));
     optional("CLOUD_MAIL_DAILY", (value) => integer(value, 1));
     optional("CLOUD_MAIL_MONTHLY", (value) => integer(value, 1));
     if (process.env.CLOUD_EMAIL === "true") {

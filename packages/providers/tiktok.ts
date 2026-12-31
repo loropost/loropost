@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { ensure } from "../core/security";
 import { videoSource } from "../core/tiktok-transfer";
 import { files, streamRange } from "./assets";
@@ -113,6 +114,7 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
           }
         : {}),
     };
+    await spendProviderSlot(task, token);
     await task.check();
     const result = await request(
       initialized,

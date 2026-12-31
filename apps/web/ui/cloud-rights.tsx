@@ -321,6 +321,9 @@ export function Operations({ language }: { language: Language }) {
     sent: l("Emails today (UTC)", "Correos de hoy (UTC)"),
     delayed: l("Overdue deliveries", "Envíos atrasados"),
     revocations: l("Pending revocations", "Revocaciones pendientes"),
+    youtube: l("YouTube uploads · Pacific day", "Subidas a YouTube · día del Pacífico"),
+    linkedin: l("LinkedIn posts · UTC day", "Publicaciones en LinkedIn · día UTC"),
+    tiktok: l("TikTok creators · past 24 h", "Creadores de TikTok · últimas 24 h"),
     suspend: l("Suspend publishing and access", "Suspender publicación y acceso"),
     restore: l("Restore access", "Restablecer acceso"),
     view_withdrawal: l("View declaration", "Ver declaración"),
@@ -353,6 +356,29 @@ export function Operations({ language }: { language: Language }) {
                 <div key={key}>
                   <small>{labels[key]}</small>
                   <b>{value}</b>
+                </div>
+              ))}
+            </div>
+          </section>
+          <section className="card padded flow">
+            <h2>{l("Publishing capacity", "Capacidad de publicación")}</h2>
+            <p>
+              {l(
+                "LoroPost reservations and attempts against the configured limits. Check provider dashboards for actual allowances.",
+                "Reservas e intentos de LoroPost frente a los límites configurados. Consulta la cuota real en el panel de cada red.",
+              )}
+            </p>
+            <div className="cloud-stats">
+              {status.capacity.map(({ network, used, max }) => (
+                <div
+                  key={network}
+                  className={used >= max * 0.95 ? "critical" : used >= max * 0.8 ? "warning" : ""}
+                >
+                  <small>{labels[network]}</small>
+                  <b>
+                    {used.toLocaleString(language)} / {max.toLocaleString(language)}
+                  </b>
+                  <progress aria-label={labels[network]} value={Math.min(used, max)} max={max} />
                 </div>
               ))}
             </div>

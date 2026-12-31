@@ -29,6 +29,10 @@ test("only an internal operator can act with a single-use second factor and stat
   await assert.rejects(operations(customer.actor, { action: "status" }), /forbidden/);
   const status = await operations(actor, { action: "status" });
   assert(status.status && !status.status.open && status.status.summary.active >= 1);
+  assert(status.status.capacity.some((row) => row.network === "youtube" && row.max >= 1));
+  assert(
+    status.status.capacity.every((row) => Object.keys(row).sort().join(",") === "max,network,used"),
+  );
   assert(!JSON.stringify(status).includes(customer.actor.email));
   assert(!JSON.stringify(status).includes(workspaceId));
   await assert.rejects(

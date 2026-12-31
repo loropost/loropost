@@ -78,6 +78,9 @@ test("Cloud account, plans and recovery offer work in both languages and fit a p
     await page.goto("/?cloud=operator");
     await expect(page.getByRole("heading", { name: "Service status" })).toBeVisible();
     await expect(page.getByText("Paid workspaces")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Publishing capacity" })).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: /YouTube uploads/ })).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: /LinkedIn posts/ })).toBeVisible();
     await page.goto("/?cloud=privacy");
     const download = page.waitForEvent("download");
     await page.getByRole("link", { name: /Download all brands/ }).click();

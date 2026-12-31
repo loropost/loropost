@@ -91,6 +91,9 @@ export async function deliverMail(send: Transport = resend) {
 export async function housekeepCloud() {
   if (!cloud()) return false;
   await pool().query("DELETE FROM creator_reviews WHERE expires_at<now()");
+  await pool().query(
+    "DELETE FROM cloud_provider_slots WHERE spent AND slot_at<now()-interval '48 hours'",
+  );
   await pool().query("DELETE FROM cloud_closure_challenges WHERE expires_at<now()");
   await pool().query("DELETE FROM cloud_challenges WHERE expires_at<now()");
   await pool().query("DELETE FROM cloud_invitations WHERE expires_at<now()");

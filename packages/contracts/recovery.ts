@@ -35,6 +35,12 @@ export function recoveryAction(code: string): Action | undefined {
     case "comment_too_long":
       return "review_input";
     case "slot_conflict":
+    case "youtube_capacity":
+    case "instagram_capacity":
+    case "facebook_capacity":
+    case "tiktok_capacity":
+    case "tiktok_creator_capacity":
+    case "linkedin_capacity":
     case "queue_full":
     case "stale_revision":
     case "approval_missing":
@@ -60,6 +66,7 @@ export function recoveryAction(code: string): Action | undefined {
     case "idempotency_conflict":
       return "check_request";
     case "rate_limited":
+    case "instagram_capacity_unavailable":
     case "concurrent_update":
       return "retry_later";
     default:

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { ensure } from "../core/security";
 import { files, readAll, streamRange } from "./assets";
 import type { Checkpoint, Receipt } from "./contract";
@@ -198,6 +199,7 @@ async function createPost(
     : ids.length > 1
       ? { multiImage: { images: ids.map((id) => ({ id })) } }
       : { media: { id: ids[0], ...(title && { title }) } };
+  await spendProviderSlot(task, token);
   await task.check();
   await task.save({ step: "publishing", ids, cover });
   const response = await remote(

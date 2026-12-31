@@ -1,9 +1,10 @@
 import { plans, limitsFor, gigabyte, type Plan } from "../../contracts/cloud";
-import { effectiveContent, type Content, type Network } from "../../contracts/index";
+import { effectiveContent, type Content } from "../../contracts/index";
 import { first, type Db } from "../../db/index";
 import { ensure, requireSubscription, limit, origin } from "../security";
 import { mailEnabled, enqueue } from "./mail";
 import { cloud } from "../deployment";
+import { reserveProviderSlots, type Destination } from "./provider-capacity";
 
 // Count commercial usage separately from storage bills. A retry or a preview
 // has no independent cost to the customer. UTC months are common to all brands.
@@ -159,29 +160,35 @@ export async function reserveDeliveries(
   if (!cloud()) return;
   const limits = await capacity(db, id);
   const month = monthOf(at);
-  const rows = await db.query<{ id: string; account_id: string; network: Network }>(
+  const rows = await db.query<Destination>(
     `
- SELECT t.id,t.account_id,a.network FROM post_targets t JOIN social_accounts a ON t.account_id=a.id
+ SELECT t.id,t.account_id AS "accountId",a.network,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",
+ a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,t.run_at AS "runAt"
+ FROM post_targets t JOIN social_accounts a ON t.account_id=a.id JOIN brands b ON b.id=t.brand_id
  WHERE t.workspace_id=$1 AND t.post_id=$2 AND t.revision=$3 AND t.state='queued' AND ($4::uuid[] IS NULL OR t.account_id=ANY($4))`,
     [id, postId, revision, only],
   );
-  const sizes = new Map(
+  const assets = new Map(
     (
-      await db.query<{ id: string; size_bytes: string }>(
+      await db.query<{ id: string; size_bytes: string; mime: string }>(
         `
- SELECT m.id,m.size_bytes FROM post_media pm JOIN media_assets m ON pm.media_id=m.id
+ SELECT m.id,m.size_bytes,m.mime FROM post_media pm JOIN media_assets m ON pm.media_id=m.id
  WHERE pm.workspace_id=$1 AND pm.post_id=$2 AND pm.revision=$3`,
         [id, postId, revision],
       )
-    ).rows.map((m) => [m.id, Number(m.size_bytes)]),
+    ).rows.map((m) => [m.id, m]),
   );
   ensure(rows.rowCount === (only ?? content.targets).length, "invalid_destination", 409);
+  const slots: Destination[] = [];
   const reserved = rows.rows.map((row) => {
-    const target = content.targets.find((t) => t.accountId === row.account_id);
+    const target = content.targets.find((t) => t.accountId === row.accountId);
     ensure(target, "invalid_destination", 409);
+    const variant = effectiveContent(content, target, row.network);
+    if (row.network !== "facebook" || assets.get(variant.mediaIds[0])?.mime === "video/mp4")
+      slots.push(row);
     return {
       id: row.id,
-      bytes: deliveredBytes(effectiveContent(content, target, row.network), (key) => sizes.get(key)),
+      bytes: deliveredBytes(variant, (key) => Number(assets.get(key)?.size_bytes)),
     };
   });
   await db.query(
@@ -191,4 +198,5 @@ export async function reserveDeliveries(
     [id, month, JSON.stringify(reserved)],
   );
   await checkMonth(db, id, month, limits);
+  await reserveProviderSlots(db, slots);
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { files, streamRange } from "./assets";
 import type { Checkpoint, Receipt } from "./contract";
 import type { Delivery, DeliveryMedia } from "./delivery";
@@ -62,6 +63,7 @@ async function begin(task: Delivery, token: string): Promise<Checkpoint> {
   const item = media[0];
   const native = task.nativeAt && task.nativeAt.valueOf() > Date.now() + 60000;
   if (task.nativeAt && !native) throw new ProviderError("provider_rejected");
+  await spendProviderSlot(task, token);
   await task.check();
   const result = await remote(
     query(uploadRoot + "videos", {

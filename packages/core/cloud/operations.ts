@@ -5,6 +5,7 @@ import { ensure, lockGrant, limit, unseal, type Actor } from "../security";
 import { operator, requireOwner } from "./workspaces";
 import { registrationOpen } from "./public";
 import { approvedNetworks } from "./networks";
+import { capacityOverview } from "./provider-capacity";
 import { billingReady, liveBilling } from "./catalog";
 import type { Receipt } from "./rights";
 const code = z.string().regex(/^\d{6}$/);
@@ -59,6 +60,7 @@ async function status(db: Db) {
   );
   return {
     summary: summary!,
+    capacity: await capacityOverview(db),
     withdrawals: notices.rows,
     open: registrationOpen(),
     billing: billingReady() ? (liveBilling() ? "live" : "test") : "off",
