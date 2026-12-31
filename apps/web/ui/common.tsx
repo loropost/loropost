@@ -45,12 +45,14 @@ export type StudioContext = {
   t: Translator;
   setLanguage: (locale: Language) => void;
   email: string;
+  cloudRole?: string;
   brand: Brand;
   brands: Brand[];
   accounts: Account[];
   // Existing post targets can still reference a disconnected account.
   allAccounts: Account[];
   overview: Overview;
+  directTikTok: boolean;
   providerGuides: boolean;
   chatgptPluginId?: string;
   liveNetworks: Network[];
@@ -93,6 +95,8 @@ export async function send<T>(path: string, input: unknown, signal?: AbortSignal
       signal,
     });
     if (response.status === 401 && path.startsWith("/api/v1/")) window.location.reload();
+    if (response.status === 402 && path.startsWith("/api/v1/"))
+      window.location.assign("/?cloud=billing");
     const data = await response.json();
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError("network_error");
     if (!response.ok || "error" in data)

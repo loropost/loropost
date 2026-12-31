@@ -42,6 +42,10 @@ import {
   type Editor,
   type Overview,
 } from "./common";
+import { CloudLogin, type CloudState } from "./cloud-login";
+const CloudConsole = dynamic(() => import("./cloud-console").then((m) => m.CloudConsole), {
+  loading: Spinner,
+});
 import { BrandForm, SignIn } from "./auth";
 import { Home } from "./home";
 const Calendar = dynamic(() => import("./calendar").then((module) => module.Calendar), {
@@ -97,8 +101,10 @@ const icons = {
 };
 type Catalog = { items: Brand[]; demoEnabled: boolean; liveNetworks: Network[] };
 type Props = {
+  directTikTok: boolean;
   providerGuides: boolean;
   chatgptPluginId?: string;
+  cloud?: CloudState;
   initialLanguage: Language;
   email?: string;
   setup: boolean;
@@ -116,10 +122,29 @@ export function Studio({ initialLanguage, email, setup, ...dashboard }: Props) {
       "; Path=/; Max-Age=31536000; SameSite=Lax" +
       (location.protocol === "https:" ? "; Secure" : "");
   }
+  const hosted = dashboard.cloud;
+  if (hosted) {
+    if (!email || !hosted.account)
+      return (
+        <CloudLogin cloud={hosted} language={language} change={change} source={dashboard.source} />
+      );
+    if (!hosted.account.current.enabled || hosted.view)
+      return (
+        <CloudConsole
+          cloud={hosted}
+          language={language}
+          change={change}
+          source={dashboard.source}
+          email={email}
+        />
+      );
+  }
   if (!email) return <SignIn t={t} setup={setup} language={language} change={change} />;
   return <Dashboard {...dashboard} email={email} language={language} change={change} />;
 }
 function Dashboard({
+  cloud,
+  directTikTok,
   providerGuides,
   chatgptPluginId,
   email,
@@ -127,14 +152,23 @@ function Dashboard({
   change,
   source,
 }: {
+  directTikTok: boolean;
   providerGuides: boolean;
   chatgptPluginId?: string;
   email: string;
   language: Language;
   change: (locale: Language) => void;
   source: string;
+  cloud?: CloudState;
 }) {
   const t = translator(language);
+  const role = cloud?.account?.current.role;
+  const manage = !role || role === "owner" || role === "admin";
+  const canEdit = role !== "viewer";
+  const mayView = (name: Page) =>
+    manage ||
+    ["calendar", "home", "analytics", "comments"].includes(name) ||
+    (canEdit && ["library", "automation"].includes(name));
   const [catalog, setCatalog] = useState<Catalog>(),
     [selected, setSelected] = useState("");
   const [calendarView, setCalendarView] = useState<CalendarView>();
@@ -262,8 +296,23 @@ function Dashboard({
               <LanguageSwitch language={language} change={change} />
             </div>
           </header>
-          <h1>{t("setupBrand")}</h1>
-          <BrandForm done={chooseBrand} t={t} demoEnabled={catalog.demoEnabled} />
+          {manage ? (
+            <>
+              <h1>{t("setupBrand")}</h1>
+              <BrandForm done={chooseBrand} t={t} demoEnabled={catalog.demoEnabled} />
+            </>
+          ) : (
+            <p>
+              {language === "es"
+                ? "El equipo aún no te ha asignado una marca."
+                : "Your team hasn't assigned you a brand yet."}
+            </p>
+          )}
+          {cloud && (
+            <a className="text-btn" href="/?cloud=team">
+              {language === "es" ? "Mi cuenta y equipo" : "Account and team"}
+            </a>
+          )}
         </div>
       </main>
     );
@@ -282,12 +331,14 @@ function Dashboard({
     language,
     t,
     setLanguage: change,
+    cloudRole: role,
     email,
     brand,
     brands: catalog.items,
     accounts,
     allAccounts,
     overview,
+    directTikTok,
     providerGuides,
     chatgptPluginId,
     liveNetworks: catalog.liveNetworks,
@@ -295,6 +346,7 @@ function Dashboard({
     navigate,
     calendarView,
     edit: (editor) => {
+      if (!canEdit) return notify(t("forbidden"), true);
       setPostId("");
       setEditor(editor);
     },
@@ -310,7 +362,7 @@ function Dashboard({
     logout,
   };
   const today = new Date();
-  const View = pages[page];
+  const View = mayView(page) ? pages[page] : pages.home;
   const workerStatus = overview.paused
     ? "paused"
     : !overview.workerOnline
@@ -362,22 +414,24 @@ function Dashboard({
                       {item.simulated && <small>Demo</small>}
                     </button>
                   ))}
-                  <button
-                    onClick={() => {
-                      setCreating(true);
-                      setSelector(false);
-                      setMenu(false);
-                    }}
-                  >
-                    <Plus size={16} />
-                    {t("newBrand")}
-                  </button>
+                  {manage && (
+                    <button
+                      onClick={() => {
+                        setCreating(true);
+                        setSelector(false);
+                        setMenu(false);
+                      }}
+                    >
+                      <Plus size={16} />
+                      {t("newBrand")}
+                    </button>
+                  )}
                 </div>
               </>
             )}
           </div>
           <nav>
-            {(Object.keys(pages) as Page[]).map((name) => {
+            {(Object.keys(pages) as Page[]).filter(mayView).map((name) => {
               const Icon = icons[name];
               return (
                 <div key={name}>
@@ -400,7 +454,17 @@ function Dashboard({
             })}
           </nav>
           <div className="rail-foot">
-            <button className="worker" onClick={() => navigate("settings")}>
+            {cloud && (
+              <a href="/?cloud=team" className="cloud-rail-link">
+                <span className="truncate">{cloud.account?.current.name}</span> ·{" "}
+                {language === "es" ? "Equipo" : "Team"}
+                {cloud.account?.invitations.length ? " (" + cloud.account.invitations.length + ")" : ""}
+              </a>
+            )}
+            <button
+              className="worker"
+              onClick={() => (manage ? navigate("settings") : location.assign("/?cloud=team"))}
+            >
               <i className={workerStatus === "deliveryOff" ? "paused" : workerStatus} />
               {t(workerStatus)}
             </button>
@@ -416,7 +480,7 @@ function Dashboard({
               <span className="user-avatar">{email.slice(0, 1).toUpperCase()}</span>
               <div>
                 <b className="truncate">{email.split("@")[0]}</b>
-                <small>{t("owner")}</small>
+                <small>{t(role ?? "owner")}</small>
               </div>
               <button
                 aria-label={t("signOut")}
@@ -473,13 +537,15 @@ function Dashboard({
             {page !== "analytics" && (
               <div className="page-title">
                 <h1>{t(page)}</h1>
-                <button
-                  className="primary"
-                  onClick={() => (accounts.length ? setEditor({}) : navigate("connections"))}
-                >
-                  <Plus size={18} />
-                  {t("newPost")}
-                </button>
+                {canEdit && (
+                  <button
+                    className="primary"
+                    onClick={() => (accounts.length ? setEditor({}) : navigate("connections"))}
+                  >
+                    <Plus size={18} />
+                    {t("newPost")}
+                  </button>
+                )}
               </div>
             )}
             {problem && (

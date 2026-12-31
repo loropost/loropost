@@ -1,3 +1,5 @@
+import { cloud } from "./deployment";
+import { approvedNetworks } from "./cloud/networks";
 import type { Input } from "../contracts/index";
 import { pool, transaction, first, type Db } from "../db/index";
 import { checkAccounts, ensure, liveNetworks, demoEnabled, type Actor } from "./security";
@@ -188,13 +190,15 @@ export async function syncOne(collect?: Collect) {
   const account = await first<SyncAccount & { syncLease: string }>(
     pool(),
     `WITH claim AS (SELECT a.id,b.simulated FROM social_accounts a JOIN brands b ON b.id=a.brand_id
- WHERE a.state='active' AND ((a.next_sync_at<=now() AND a.sync_lease_id IS NULL) OR a.sync_lease_until<=now())
+ WHERE workspace_available(a.workspace_id,${cloud()})
+ AND (${!cloud()} OR b.simulated OR a.network=ANY($3::text[]) OR EXISTS(SELECT 1 FROM cloud_workspaces c WHERE c.workspace_id=a.workspace_id AND c.status IN ('internal','review')))
+ AND a.state='active' AND ((a.next_sync_at<=now() AND a.sync_lease_id IS NULL) OR a.sync_lease_until<=now())
  AND ((b.simulated AND $1) OR (NOT b.simulated AND a.network=ANY($2)))
  ORDER BY coalesce(a.next_sync_at,a.sync_lease_until),a.id FOR UPDATE OF a SKIP LOCKED LIMIT 1)
  UPDATE social_accounts a SET next_sync_at=NULL,sync_lease_id=gen_random_uuid(),sync_lease_until=clock_timestamp()+interval '10 minutes'
  FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId",a.sync_lease_id AS "syncLease",
  (a.posts_checked_at IS NULL OR a.posts_checked_at<now()-interval '20 hours') AS deep`,
-    [demoEnabled(), collect ? liveNetworks() : []],
+    [demoEnabled(), collect ? liveNetworks() : [], approvedNetworks()],
   );
   if (!account) return false;
   try {

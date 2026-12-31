@@ -10,6 +10,9 @@ try {
     ["post_targets", "id", "checkpoint", "delivery"],
     ["pending_revocations", "grant_id", "credentials", "revoke"],
     ["webhooks", "id", "endpoint", "webhook"],
+    ["cloud_mail", "id", "message", "mail"],
+    ["cloud_challenges", "fingerprint", "payload", "challenge"],
+    ["cloud_withdrawals", "id", "details", "withdrawal"],
   ]) {
     let total = 0;
     while (true) {

@@ -55,6 +55,10 @@ export function capabilities(network: Network, simulated: boolean) {
         : "direct",
   };
 }
+import { requireReview, consumeReviews } from "./creator-review";
+import { workspaceNetworks } from "./cloud/networks";
+import { cloud } from "./deployment";
+import { reserveDeliveries, deliveredBytes } from "./cloud/quotas";
 async function loadResources({ db, actor, brand }: Context, content: Content) {
   const ids = content.targets.map((target) => target.accountId);
   checkAccounts(actor, ids);
@@ -94,6 +98,9 @@ const tagLength = (tags: string[]) =>
 
 export async function validate(context: Context, content: Content, at?: Date) {
   const { accounts, assets } = await loadResources(context, content);
+  const allowed = context.brand.simulated
+    ? undefined
+    : await workspaceNetworks(context.db, context.actor.workspaceId);
   const issues: Finding[] = [];
   const warnings: Finding[] = await deliveryWarnings(
     context.db,
@@ -111,7 +118,7 @@ export async function validate(context: Context, content: Content, at?: Date) {
     const warn = (code: string) => warnings.push({ accountId: account.id, code });
     const cap = capabilities(account.network, context.brand.simulated);
     if (account.state !== "active") flag("account_unavailable");
-    if (!cap.enabled) flag("provider_disabled");
+    if (!cap.enabled || (allowed && !allowed.includes(account.network))) flag("provider_disabled");
     const { publishPermission, commentPermission, coverPermission } = accountPermissions(
       account,
       context.brand.simulated,
@@ -214,7 +221,7 @@ export async function validate(context: Context, content: Content, at?: Date) {
                 "FOLLOWER_OF_CREATOR",
                 "PUBLIC_TO_EVERYONE",
               ].includes(privacy) ||
-              (target.branded && privacy === "SELF_ONLY"))
+              (target.branded && !["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"].includes(privacy)))
           )
             flag("invalid_privacy");
           if (!!target.commercial !== !!(target.ownBrand || target.branded)) flag("invalid_disclosure");
@@ -240,12 +247,44 @@ export async function validate(context: Context, content: Content, at?: Date) {
       : undefined;
   const nativeEligible =
     accounts.length === 1 && accountPermissions(accounts[0], context.brand.simulated).nativeSchedule;
-  return { issues, warnings, variants, creatorMode, valid: !issues.length, nativeEligible };
+  const usage = cloud()
+    ? {
+        sends: variants.length,
+        transferBytes: variants.reduce(
+          (sum, variant) => sum + deliveredBytes(variant, (id) => Number(assets.get(id)?.size_bytes)),
+          0,
+        ),
+      }
+    : undefined;
+  return {
+    issues,
+    warnings,
+    variants,
+    creatorMode,
+    valid: !issues.length,
+    nativeEligible,
+    ...(usage ? { usage } : {}),
+  };
 }
 export async function preview(context: Context, input: Input<"preview_post">) {
   const post = await findPost(context.db, context.actor, input.brandId, input.postId);
   ensure(post.revision === input.revision, "stale_revision", 409);
-  return { postId: post.id, revision: post.revision, ...(await validate(context, post.content)) };
+  let content = post.content;
+  if (input.retryAccountId) {
+    const target = content.targets.find((item) => item.accountId === input.retryAccountId);
+    ensure(
+      target &&
+        (await first(
+          context.db,
+          "SELECT 1 FROM post_targets WHERE workspace_id=$1 AND brand_id=$2 AND post_id=$3 AND revision=$4 AND account_id=$5 AND state='failed' AND remote_id IS NULL AND checkpoint IS NULL",
+          [context.actor.workspaceId, input.brandId, post.id, post.revision, input.retryAccountId],
+        )),
+      "not_retryable",
+      409,
+    );
+    content = { ...content, targets: [target] };
+  }
+  return { postId: post.id, revision: post.revision, ...(await validate(context, content)) };
 }
 async function stopPending({ db }: Context, id: string, revision: number, explicit = false) {
   const rows = await db.query(
@@ -400,6 +439,7 @@ async function inspectSchedule(
   ensure(result.valid, "validation_failed", 422, result.issues);
   const { creatorMode, nativeEligible, warnings } = result;
   ensure(creatorMode === row.creatorMode, "consent_required", 422, { creatorMode });
+  if (creatorMode === "direct") await requireReview(context.db, context.actor, post.id, post.revision);
   return { ...post, nativeEligible, warnings };
 }
 export async function slotOccupied({ db, actor, brand }: Context, row: ScheduleRow, content: Content) {
@@ -425,6 +465,7 @@ export async function schedule(
 ) {
   const { db, actor, brand } = context;
   const post = await inspectSchedule(context, row, reschedule, immediate);
+  if (row.creatorMode === "direct") await consumeReviews(db, actor, post.id, post.revision);
   if (row.avoidConflicts)
     ensure(!(await slotOccupied(context, row, post.content)), "slot_conflict", 409);
   let revision = row.revision;
@@ -453,6 +494,7 @@ export async function schedule(
     FROM social_accounts a WHERE a.id=t.account_id AND t.post_id=$1 AND t.revision=$2 AND t.state='draft'`,
     [...values.slice(0, 3), native],
   );
+  await reserveDeliveries(db, actor.workspaceId, post.id, revision, at, post.content);
   return {
     postId: post.id,
     revision,
@@ -540,7 +582,7 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
     db,
     `SELECT ok.creator_mode FROM approvals ok JOIN access_grants g ON g.id=ok.grant_id
      WHERE ok.post_id=$1 AND ok.revision=$2 AND ok.invalidated_at IS NULL
-       AND (g.kind='session' OR g.revoked_at IS NULL)`,
+       AND g.withdrawn_at IS NULL AND (g.kind='session' OR g.revoked_at IS NULL)`,
     [post.id, post.revision],
   );
   ensure(valid, "approval_missing", 409);
@@ -548,12 +590,18 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
   if (
     creatorMode &&
     variants.some((v) => v.network === "tiktok" && input.accountIds.includes(v.accountId))
-  )
+  ) {
+    if (creatorMode === "direct" && cloud()) {
+      ensure(input.creatorMode === "direct", "consent_required", 422);
+      await requireReview(db, actor, post.id, post.revision, input.accountIds);
+      await consumeReviews(db, actor, post.id, post.revision, input.accountIds);
+    }
     ensure(
       valid.creator_mode === creatorMode && (creatorMode === "inbox" || actor.kind === "session"),
       "consent_required",
       422,
     );
+  }
   ensure(
     !issues.some((issue) => input.accountIds.includes(issue.accountId)),
     "validation_failed",
@@ -568,6 +616,15 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
   );
   ensure(result.rowCount === input.accountIds.length, "not_retryable", 409);
   await db.query("UPDATE posts SET status='scheduled',updated_at=now() WHERE id=$1", [post.id]);
+  await reserveDeliveries(
+    db,
+    actor.workspaceId,
+    post.id,
+    post.revision,
+    new Date(),
+    post.content,
+    input.accountIds,
+  );
   return { postId: post.id, retried: input.accountIds };
 }
 export async function resolve(context: Context, input: Input<"resolve_target">) {

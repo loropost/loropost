@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ensure } from "../core/security";
+import { videoSource } from "../core/tiktok-transfer";
 import { files, streamRange } from "./assets";
 import { request, tiktok, payload, remote, trustedUrl, identifier, ProviderError } from "./http";
 import type { Checkpoint, Receipt } from "./contract";
@@ -43,7 +44,7 @@ export function chunks(size: number) {
   return { chunkSize, count: Math.max(1, Math.floor(size / chunkSize)) };
 }
 const initialized = z.object({
-  data: z.object({ publish_id: z.string().min(1), upload_url: z.string() }),
+  data: z.object({ publish_id: z.string().min(1), upload_url: z.string().optional() }),
 });
 const status = z.object({
   data: z.object({
@@ -82,17 +83,20 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
         (data.allowComment && !info.comments) ||
         (data.allowDuet && !info.duet) ||
         (data.allowStitch && !info.stitch) ||
-        (data.branded && data.privacy === "SELF_ONLY")
+        (data.branded && !["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"].includes(data.privacy))
       )
         return { state: "action_required", reason: "creator_settings_changed" };
     }
+    const videoUrl = await videoSource(task, file);
     const body = {
-      source_info: {
-        source: "FILE_UPLOAD",
-        video_size: file.size,
-        chunk_size: chunkSize,
-        total_chunk_count: count,
-      },
+      source_info: videoUrl
+        ? { source: "PULL_FROM_URL", video_url: videoUrl }
+        : {
+            source: "FILE_UPLOAD",
+            video_size: file.size,
+            chunk_size: chunkSize,
+            total_chunk_count: count,
+          },
       ...(direct
         ? {
             post_info: {
@@ -115,9 +119,14 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
       tiktok(direct ? "post/publish/video/init" : "post/publish/inbox/video/init"),
       payload(body, token),
     );
+    if (videoUrl) {
+      current = { step: "tiktok_status", id: result.data.publish_id };
+      await task.save(current);
+      return waiting(current);
+    }
     let session: URL;
     try {
-      session = uploadUrl(result.data.upload_url);
+      session = uploadUrl(result.data.upload_url ?? "");
     } catch {
       // No bytes were sent, so nothing can reach the creator and a new attempt is safe.
       return { state: "failed", reason: "upload_address" };

@@ -16,7 +16,7 @@ export function localOnly() {
   )
     throw new Error("Tests require an isolated local demo database");
 }
-export async function fixture() {
+export async function fixture(hosted = false) {
   localOnly();
   const workspaceId = randomUUID(),
     userId = randomUUID(),
@@ -35,6 +35,10 @@ export async function fixture() {
       "INSERT INTO brands(id,workspace_id,name,timezone,simulated) VALUES($1,$2,'Palm Studio','Europe/Madrid',true)",
       [brandId, workspaceId],
     );
+    if (hosted)
+      await db.query("INSERT INTO cloud_workspaces(workspace_id,status) VALUES($1,'internal')", [
+        workspaceId,
+      ]);
     return grant(
       db,
       { workspaceId, userId },

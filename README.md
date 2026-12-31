@@ -10,6 +10,8 @@ Plan one post for several accounts, review each version, and see exactly which d
 
 **Development preview** · The local workflow is functional with simulated Instagram, Facebook, YouTube, TikTok and LinkedIn accounts. Live publication is disabled by default. This is not a production release.
 
+**Cloud preview** · [Closed deployment](docs/cloud.md) · [Provider review checklist](docs/cloud-review.md) · [Migration and recovery](docs/cloud-migration.md). An independent Cloud deployment uses its own database, storage and provider credentials. Keep a personal installation in self-hosted mode.
+
 ![LoroPost dashboard with fictional scheduled posts and delivery counts](docs/images/overview.png)
 
 [Dark mode](docs/images/dark.png) · [Setup guide](docs/images/setup-guide.png) · [Sample analytics](docs/images/analytics.png) · [Mobile dashboard](docs/images/mobile.png) · [Railway guide](docs/railway.md) · [Backup and recovery](docs/operations.md)

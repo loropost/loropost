@@ -52,8 +52,9 @@ import { FileUpload, MediaGrid } from "./library";
 import { AccountBadge, Destinations } from "./composer-destinations";
 import "./composer.css";
 type Saved = { postId: string; revision: number };
-type Review = Saved & {
+export type Review = Saved & {
   nativeEligible: boolean;
+  usage?: { sends: number; transferBytes: number };
   variants: (Variant & {
     account: string;
     network: Network;
@@ -387,7 +388,7 @@ function VariantFields({
       )}
       <TextField
         value={target.text ?? ""}
-        limit={10000}
+        limit={account.network === "tiktok" ? 2200 : 10000}
         placeholder={content.text || t("inherit")}
         change={(value) => update({ text: value || undefined })}
       />
@@ -511,7 +512,7 @@ function PostPreview({ review, edit }: { review: Review; edit: (accountId: strin
                   <small>
                     {[
                       networkLabels[variant.network],
-                      account?.handle !== variant.account && account?.handle,
+                      account?.handle && !variant.account.includes(account.handle) && account.handle,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -800,6 +801,9 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
   }
   const HeaderIcon = picker ? Images : review ? CalendarClock : SquarePen;
   const controlsDisabled = busy || uploading || !count;
+  const incompleteDisclosure = content.targets.some(
+    (target) => target.commercial && !target.ownBrand && !target.branded,
+  );
   return (
     <Modal
       title={title}
@@ -933,6 +937,26 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                     />
                   )}
                   {brand.simulated && <div className="notice">{t("sandboxHelp")}</div>}
+                  {review.usage && (
+                    <p className="notice">
+                      {language === "es"
+                        ? "Reserva para el mes de entrega (UTC)"
+                        : "Reservation for delivery month (UTC)"}{" "}
+                      · {review.usage.sends}{" "}
+                      {language === "es"
+                        ? review.usage.sends === 1
+                          ? "envío"
+                          : "envíos"
+                        : review.usage.sends === 1
+                          ? "delivery"
+                          : "deliveries"}{" "}
+                      ·{" "}
+                      {(review.usage.transferBytes / 1e6).toLocaleString(language, {
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      MB
+                    </p>
+                  )}
                   <UploadNotice contents={[content]} />
                   {later &&
                     review.nativeEligible &&
@@ -1124,7 +1148,13 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                   <button
                     type="button"
                     className="primary"
-                    disabled={!review.valid || busy || (!!review.creatorMode && !consent)}
+                    title={incompleteDisclosure ? t("invalid_disclosure") : undefined}
+                    disabled={
+                      !review.valid ||
+                      busy ||
+                      incompleteDisclosure ||
+                      (!!review.creatorMode && !consent)
+                    }
                     onClick={confirm}
                   >
                     {later ? <Clock3 size={16} /> : <Send size={16} />}
@@ -1160,7 +1190,8 @@ export function Composer({ editor, close }: { editor: Editor; close: () => void 
                   <button
                     type="button"
                     className="primary"
-                    disabled={controlsDisabled}
+                    title={incompleteDisclosure ? t("invalid_disclosure") : undefined}
+                    disabled={controlsDisabled || incompleteDisclosure}
                     onClick={() => save(true)}
                   >
                     {t("review")}

@@ -26,7 +26,7 @@ export const Destinations = memo(function Destinations({
   editing?: string;
   edit: (id?: string) => void;
 }) {
-  const { t, brand, allAccounts } = useStudio();
+  const { t, brand, allAccounts, directTikTok } = useStudio();
   const [query, setQuery] = useState("");
   const selected = new Map(targets.map((target) => [target.accountId, target]));
   const accounts = allAccounts.filter(
@@ -47,9 +47,12 @@ export const Destinations = memo(function Destinations({
         return (
           !brand.simulated &&
           account.state === "active" &&
-          account.network === "youtube" &&
           target &&
-          (!target.privacy || target.madeForKids === undefined || target.synthetic === undefined)
+          ((account.network === "youtube" &&
+            (!target.privacy || target.madeForKids === undefined || target.synthetic === undefined)) ||
+            (account.network === "tiktok" &&
+              directTikTok &&
+              (!target.privacy || (target.commercial && !target.ownBrand && !target.branded))))
         );
       })
       .map((account) => account.id),
@@ -143,7 +146,15 @@ export const Destinations = memo(function Destinations({
       {accounts.some((account) => account.state !== "disconnected" && selected.has(account.id)) && (
         <div className={"destination-tip" + (missing.size ? " warning" : "")}>
           {missing.size ? <TriangleAlert size={16} /> : <Info size={16} />}
-          <span>{t(missing.size ? "youtubeSettings" : "perAccountHint")}</span>
+          <span>
+            {t(
+              missing.size
+                ? accounts.some((account) => account.network === "tiktok" && missing.has(account.id))
+                  ? "creatorSettings"
+                  : "youtubeSettings"
+                : "perAccountHint",
+            )}
+          </span>
         </div>
       )}
     </aside>

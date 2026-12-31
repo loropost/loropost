@@ -2,6 +2,16 @@
 
 Development preview. These checks use isolated data and simulated destinations. They make no changes to live social accounts.
 
+## Closed Cloud preview on 2026-12-31
+
+[Cloud](cloud.md) uses a separate database, passwordless sign-in and a closed registration gate. [Review preparation](cloud-review.md) covers the evidence to collect before turning on each network. The [portability rehearsal](cloud-migration.md) exercises the actual images with a temporary PostgreSQL cluster on an isolated network.
+
+- Local checks passed for TypeScript, formatting, generated contracts, license notices, Dockerfile generation, 74 unit tests and 88 integration tests. All 26 browser cases passed against the production build and again against the two Docker images. The separate portable stack applied migrations twice and verified restricted logins, no bootstrap, an inactive delivery loop and distinct host routing.
+- The Stripe suite uses the official SDK, signed test events and controlled responses. It covers late events, a lost session response, duplicate subscription prevention, recovery offers, trial limits across UTC month boundaries, inclusive prices and withdrawal receipts. It does not prove a merchant is enrolled or that a real checkout succeeds.
+- The TikTok suite covers manual visibility, commercial disclosures, consent, retry authorization and transfer of the exact approved media. Browser tests use a fictional profile. Only a genuine provider sandbox recording can establish review evidence.
+- A local run of `BENCH_CLOUD_BATCH=1000 pnpm bench:cloud` sampled 1,000 simulated deliveries at each scale. With 10,000 active workspaces it measured 254.6/s and a 19 ms p95. With 30,000 active workspaces it measured 237.6/s and a 22 ms p95. Neither sample produced duplicates. These measurements cover the local queue, not simultaneous users, external API throughput, media processing or a production capacity guarantee.
+- The separate simulation drained 1,000 targets with 1,000 receipts. A local HTTP test using four concurrent requests over 2,000 historical posts measured 306 requests/s over 160 requests. Recheck resource use and provider quotas on production-like infrastructure before increasing actual enrollment.
+
 ## Security review on 2026-12-25
 
 Two separate reviews covered identity and permissions, and the worker, connectors, media, feeds, images and browser code. The [changelog](../CHANGELOG.md) lists the fixes, each checked with simulated accounts and controlled provider responses. None was tested against a live network. TypeScript, formatting, generated OpenAPI, Railway files and license notices passed. `pnpm audit` reported no known vulnerabilities.
@@ -103,6 +113,7 @@ pnpm bench:http
 pnpm test:browser
 pnpm run up
 pnpm test:images
+pnpm test:cloud-stack
 ```
 
 Open [the local dashboard](http://127.0.0.1:3410) and check [health](http://127.0.0.1:3410/api/health). The optional `pnpm test:codex` check uses a temporary client configuration. Follow the [Railway image verification steps](railway.md#deployment-verification) for the other packaging path.

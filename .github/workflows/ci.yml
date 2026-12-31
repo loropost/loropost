@@ -64,6 +64,7 @@ jobs:
           pnpm run up
           curl --fail --silent http://127.0.0.1:3410/api/health
           pnpm test:images
+          pnpm test:cloud-stack
       - name: Stop services
         if: always() && hashFiles('.env') != ''
         run: pnpm run stop

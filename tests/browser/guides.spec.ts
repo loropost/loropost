@@ -392,7 +392,27 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
       if (r.url().includes(guides)) requests++;
     });
     await page.addInitScript(() => localStorage.setItem("DEPLOYMENT_MODE", "self-hosted"));
-    await begin(page, app.setupCode, false, true);
+    expect(
+      (
+        await page.request.post(root + "/api/session", {
+          headers: origin,
+          data: { action: "setup", code: app.setupCode },
+        })
+      ).status(),
+    ).toBe(404);
+    await app.signInCloud(page);
+    const brand = await page.request.post(root + "/api/v1/create_brand", {
+      headers: origin,
+      data: {
+        name: "Palm Atlas",
+        requestId: randomUUID(),
+        timezone: "Europe/Madrid",
+        simulated: false,
+      },
+    });
+    expect(brand.status()).toBe(200);
+    await page.goto("/?return=cloud#connections");
+    await expect(page.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
     for (const [name, href] of [
       ["Request data deletion", "https://studio.example.invalid/remove"],
       ["YouTube Terms of Service", "https://www.youtube.com/t/terms"],

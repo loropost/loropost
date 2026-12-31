@@ -153,6 +153,7 @@ type Preview = {
   variants: (Variant & Required<Fields> & { account: string; network: Network })[];
   creatorMode?: CreatorMode;
   nativeEligible: boolean;
+  usage?: { sends: number; transferBytes: number };
 };
 type Draft = { postId: string; revision: number; status: "draft" };
 type Reservation = {
@@ -308,7 +309,7 @@ export type Requests = {
   update_draft: Revision & Key & { content: Content };
   duplicate_post: Piece & Key;
   validate_post: Revision;
-  preview_post: Revision;
+  preview_post: Revision & { retryAccountId?: string };
   schedule_post: Selected & Key & Schedule & Slot;
   reschedule_post: Selected & Key & Schedule & Slot;
   publish_now: Revision & Key & { creatorMode?: CreatorMode };
@@ -317,7 +318,7 @@ export type Requests = {
   cancel_schedule: Revision & Key;
   get_post: Piece;
   get_post_results: Piece;
-  retry_failed_targets: Revision & Key & { accountIds: string[] };
+  retry_failed_targets: Revision & Key & { accountIds: string[]; creatorMode?: CreatorMode };
   get_analytics: Report;
   get_timeseries: Report & { metric: string };
   get_top_posts: Report & { metric?: string };

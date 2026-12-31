@@ -1,5 +1,8 @@
 import { publicYouTubeOperator, siteOrigins } from "@loro/core/public-site";
 import { type NextRequest, NextResponse } from "next/server";
+import { cloud } from "@loro/core/deployment";
+import { publicCloud } from "@loro/core/cloud/public";
+import { renderCloudPage, cloudPaths } from "./cloud-pages";
 import { renderHome } from "./home";
 import { isPolicyPath, policyPaths, renderPolicy } from "./policies";
 
@@ -27,7 +30,13 @@ const policy = [
 // Only explicitly listed pages and static assets are available on this origin.
 // Keep all application endpoints, cookies and framework internals on the app origin.
 export function routeByHost(request: NextRequest) {
-  if (!process.env.PUBLIC_SITE_URL) return;
+  const host = request.headers.get("host")?.toLowerCase();
+  const path = request.nextUrl.pathname;
+  if (!process.env.PUBLIC_SITE_URL) {
+    if (!cloud() || path === "/api/health") return;
+    if (URL.canParse(process.env.APP_URL ?? "") && new URL(process.env.APP_URL!).host === host) return;
+    return new NextResponse(null, { status: 421 });
+  }
   let origins;
   try {
     origins = siteOrigins();
@@ -35,8 +44,6 @@ export function routeByHost(request: NextRequest) {
     return new NextResponse(null, { status: 503 });
   }
   const { site, app } = origins;
-  const host = request.headers.get("host")?.toLowerCase();
-  const path = request.nextUrl.pathname;
   if (host === app.host) return;
   if (host !== site.host) {
     // Private container probes and the platform use their own Host header.
@@ -50,12 +57,20 @@ export function routeByHost(request: NextRequest) {
     return response;
   }
   const operator = publicYouTubeOperator();
+  const managed = publicCloud();
   let response: NextResponse;
   if (request.method !== "GET" && request.method !== "HEAD") {
     response = respond("Method not allowed", "text/plain", 405);
     response.headers.set("Allow", "GET, HEAD");
   } else if (path === "/" || path === "/es") {
-    response = respond(homepage(site.origin, app.origin, path === "/es", !!operator), "text/html");
+    response = respond(
+      managed
+        ? renderHome(path === "/es" ? "es" : "en", site.origin, app.origin, false, managed)
+        : homepage(site.origin, app.origin, path === "/es", !!operator),
+      "text/html",
+    );
+  } else if (managed && cloudPaths.includes(path)) {
+    response = respond(renderCloudPage(path, site, app, managed), "text/html");
   } else if (operator && isPolicyPath(path)) {
     response = respond(renderPolicy(path, site, app, operator), "text/html");
   } else if (path === "/robots.txt") {
@@ -63,13 +78,14 @@ export function routeByHost(request: NextRequest) {
   } else if (path === "/sitemap.xml") {
     response = respond(
       `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${site.origin}/</loc></url><url><loc>${site.origin}/es</loc></url>${operator ? policyPaths.map((item) => `<url><loc>${site.origin}${item}</loc></url>`).join("") : ""}</urlset>`,
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${site.origin}/</loc></url><url><loc>${site.origin}/es</loc></url>${(managed ? cloudPaths : operator ? policyPaths : []).map((item) => `<url><loc>${site.origin}${item}</loc></url>`).join("")}</urlset>`,
       "application/xml",
     );
   } else if (path === "/favicon.ico") {
     response = NextResponse.redirect(new URL("/website/logo.svg", site));
   } else if (
     path === "/licenses.txt" ||
+    (managed && path === "/website/cloud.css") ||
     /^\/website\/(?:(?:home|policies)\.css|(?:logo|parrot|lagoon)\.svg|(?:manrope|inter)\.woff2|(?:home|calendar|analytics)-(?:en|es)-(?:wide|narrow)\.png)$/.test(
       path,
     )

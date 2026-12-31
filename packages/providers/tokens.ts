@@ -60,6 +60,7 @@ export async function freshCredentials(network: Network, auth: Credentials) {
   );
   return credentials(token, auth.scopes, auth);
 }
+import { workspaceNetworks } from "../core/cloud/networks";
 export async function accessToken(
   who: Principal,
   rejected?: string,
@@ -68,6 +69,8 @@ export async function accessToken(
 ): Promise<string> {
   if (!who.grantId || !liveNetworks().includes(who.network)) throw new ProviderError("reconnect");
   const read = async (db: Db) => {
+    if (!(await workspaceNetworks(db, who.workspaceId)).includes(who.network))
+      throw new ProviderError("reconnect");
     const row = await first(
       db,
       `SELECT g.credentials FROM oauth_grants g JOIN social_accounts a ON a.grant_id=g.id AND a.workspace_id=g.workspace_id AND a.brand_id=g.brand_id AND a.network=g.provider

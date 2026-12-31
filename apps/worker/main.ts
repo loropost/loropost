@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pool, closeDb } from "../../packages/db/index";
 import { syncOne } from "../../packages/core/analytics";
+import { deliverMail, housekeepCloud, remindTrial } from "../../packages/core/cloud/mail";
+import { cloud, deploymentMatches } from "../../packages/core/deployment";
 import { sendAlert, warnExpiring } from "../../packages/core/alerts";
 import { readFeed } from "../../packages/core/feeds";
 import { repeatOne } from "../../packages/core/planning";
@@ -11,6 +13,7 @@ import { configurationIssues, deliveryWindowMs } from "../../packages/core/runti
 import { demoEnabled, liveNetworks } from "../../packages/core/security";
 import { workMedia, purgeIncoming, purgeStaging } from "./media";
 import { deliverOne } from "./queue";
+import { closeWorkspace } from "./closure";
 import { cleanup, prune } from "./retention";
 import { live } from "../../packages/providers/live";
 import { collect } from "../../packages/providers/metrics";
@@ -48,11 +51,20 @@ async function heartbeat() {
     await writeFile(process.env.WORKER_HEARTBEAT_PATH, id, { mode: 0o600 });
   return false;
 }
+if (!(await deploymentMatches(pool()))) throw new Error("Incompatible deployment");
 await heartbeat();
 console.info("LoroPost worker ready");
 try {
   await Promise.all([
     tick("heartbeat", heartbeat, 12000),
+    ...(cloud()
+      ? [
+          tick("workspace closure", closeWorkspace, 30000),
+          tick("cloud cleanup", housekeepCloud, 60000),
+          tick("email", deliverMail, 2500),
+          tick("trial reminders", remindTrial, 60000),
+        ]
+      : []),
     tick("cleanup", cleanup, 60000),
     tick("prune", prune, 3600000),
     tick("retention", expireProviderData, 3600000),

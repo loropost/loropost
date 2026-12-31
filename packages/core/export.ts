@@ -1,6 +1,6 @@
 import type { Brand } from "../contracts/index";
 import { pool } from "../db/index";
-import { requireScope, ensure, type Actor } from "./security";
+import { brandFor, requireScope, ensure, type Actor } from "./security";
 
 const sections = {
   account: `SELECT a.id,a.network,a.state FROM social_accounts a`,
@@ -40,4 +40,28 @@ export async function* exportBrand(actor: Actor, brand: Brand, check: () => Prom
     } while (cursor);
   }
   yield write({ type: "end", totals });
+}
+export async function* exportWorkspace(actor: Actor, check: () => Promise<void>) {
+  requireScope(actor, "admin");
+  ensure(
+    actor.kind === "session" && actor.role === "owner" && !actor.brandId && !actor.accountIds,
+    "forbidden",
+    403,
+  );
+  await check();
+  const id = actor.workspaceId;
+  const workspace = await pool().query(
+    `SELECT w.id,w.name,w.created_at AS "createdAt",c.plan,c.cadence,c.status
+    FROM workspaces w JOIN cloud_workspaces c ON w.id=c.workspace_id WHERE w.id=$1 AND c.closing_at IS NULL`,
+    [id],
+  );
+  ensure(workspace.rowCount, "workspace_unavailable", 403);
+  const brands = await pool().query("SELECT id FROM brands WHERE workspace_id=$1 ORDER BY id", [id]);
+  yield JSON.stringify({ type: "workspace", version: 1, record: workspace.rows[0] }) + "\n";
+  for (const item of brands.rows) {
+    await check();
+    const brand = await brandFor(pool(), actor, item.id);
+    yield* exportBrand(actor, brand, check);
+  }
+  yield JSON.stringify({ type: "workspace_end", brands: brands.rowCount }) + "\n";
 }

@@ -16,7 +16,6 @@ import {
   digest,
   publicError,
   demoEnabled,
-  liveNetworks,
   limit,
 } from "./security";
 import { beginUpload, completeUpload, deleteMedia, listMedia, uploadUrl } from "./storage";
@@ -75,6 +74,10 @@ async function account(db: Db, actor: Actor, brandId: string, id: string) {
   ensure(row);
   return row;
 }
+import { enforceInventory, machineLimit } from "./cloud/quotas";
+import { cloud } from "./deployment";
+import { workspaceNetworks } from "./cloud/networks";
+import { reviewCreators } from "./creator-review";
 const handlers: Handlers = {
   async list_brands({ db, actor }) {
     const items = (
@@ -83,7 +86,11 @@ const handlers: Handlers = {
         [actor.workspaceId, actor.brandId],
       )
     ).rows;
-    return { items, demoEnabled: demoEnabled(), liveNetworks: liveNetworks() };
+    return {
+      items,
+      demoEnabled: demoEnabled(),
+      liveNetworks: await workspaceNetworks(db, actor.workspaceId),
+    };
   },
   async list_accounts({ db, actor, brand }) {
     return { items: await accountList(db, actor, brand.id) };
@@ -150,7 +157,12 @@ const handlers: Handlers = {
     return duplicate(context, input.postId);
   },
   async preview_post(context, input) {
-    return preview(context, input);
+    const result = await preview(context, input);
+    if (cloud() && context.actor.kind === "session" && result.creatorMode === "direct" && result.valid)
+      return new Deferred(() =>
+        reviewCreators(context.actor, input.brandId, result, !!input.retryAccountId),
+      );
+    return result;
   },
   async validate_post(context, input) {
     return preview(context, input);
@@ -447,7 +459,19 @@ async function settle(
 }
 export async function execute<K extends Operation>(actor: Actor, operation: K, raw: unknown) {
   try {
-    requireScope(actor, permissions[operation]);
+    // The rich dashboard is session-only. Scoped team members can read the
+    // selected brand without obtaining any installation or machine privileges.
+    const reporting =
+      actor.kind === "session" &&
+      ["get_analytics_dashboard", "export_analytics_dashboard"].includes(operation);
+    requireScope(
+      actor,
+      reporting
+        ? "analytics"
+        : actor.kind === "session" && operation === "get_creator_info"
+          ? "draft"
+          : permissions[operation],
+    );
     const input = schemas[operation].parse(raw) as Input<K>;
     const data = input as {
       brandId?: string;
@@ -463,6 +487,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       if (operation === "end_session" || operation === "end_other_sessions")
         await db.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [actor.userId]);
       const brand = await lockGrant(db, actor, data.brandId);
+      if (cloud() && actor.kind !== "session") await machineLimit(db, actor.workspaceId);
       const key = data.requestId;
       if (key) {
         const fingerprint = digest(JSON.stringify([operation, input]));
@@ -489,6 +514,12 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
         await lockCalendar(db, brand!.id);
       const response = await handlers[operation]({ db, actor, brand: brand! }, input);
       if (response instanceof Deferred) return response;
+      if (operation === "create_brand") {
+        await enforceInventory(db, actor.workspaceId, "brands");
+        await enforceInventory(db, actor.workspaceId, "accounts");
+      }
+      if (operation === "add_simulated_account")
+        await enforceInventory(db, actor.workspaceId, "accounts");
       if (key)
         await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
           actor.grantId,

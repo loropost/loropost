@@ -13,11 +13,12 @@ const labels = {
   codes: "factorCodes",
 };
 
-export function useFactorStatus() {
+export function useFactorStatus(enabled = true) {
   const [status, setStatus] = useState<Status>();
   const [failed, setFailed] = useState(false);
   const { t } = useStudio();
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     void send<Status>("/api/security", { action: "status" }, controller.signal)
       .then((result) => {
@@ -27,7 +28,7 @@ export function useFactorStatus() {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [enabled]);
   return { status, setStatus, error: failed ? t("network_error") : undefined };
 }
 export function FactorInput() {

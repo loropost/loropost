@@ -1,3 +1,4 @@
+import { cloud } from "@loro/core/deployment";
 import { createHash } from "node:crypto";
 import { assistantFor, assistants } from "../assistants";
 import { enableRefresh, rotateRefresh, verifyAssistant } from "./assistant-oauth";
@@ -135,7 +136,7 @@ export async function exchange(params: URLSearchParams) {
       db,
       `SELECT 1 FROM access_grants g JOIN memberships m USING(user_id,workspace_id)
       WHERE g.id=$1 AND g.workspace_id=$2 AND g.user_id=$3 AND g.kind='session' AND g.audience='web'
-      AND m.role='owner' AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() FOR SHARE OF g,m`,
+      AND m.role IN ('owner','admin') AND m.removed_at IS NULL AND g.withdrawn_at IS NULL AND workspace_available(g.workspace_id,${cloud()}) AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() FOR SHARE OF g,m`,
       [row.data.sessionId, row.workspace_id, row.user_id],
     );
     ensure(active, "invalid_grant", 400);

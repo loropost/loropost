@@ -4,6 +4,7 @@ import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
 import { ThemeProvider } from "../ui/theme";
 import "./style.css";
+import "../ui/cloud.css";
 export const metadata: Metadata = {
   title: "LoroPost",
   description: "Plan, publish and measure across your social channels.",

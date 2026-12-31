@@ -26,7 +26,7 @@ Set `DEPLOYMENT_MODE=self-hosted` on Web and Worker for your own installation. A
 
 The [Elastic License 2.0](../LICENSE) permits free self-hosting, including on rented infrastructure. Providing third parties with a hosted or managed service that exposes a substantial set of LoroPost features requires separate authorization. A deployment setting grants no additional rights.
 
-Use `DEPLOYMENT_MODE=cloud` for an authorized managed deployment where the operator supplies provider registrations. It disables installation guides on the server and keeps account authorization available. Existing self-hosted deployments do not need to add the flag.
+For an authorized managed deployment, follow the [separate Cloud runbook](cloud.md) with its dedicated migration service. Cloud replaces the owner wizard with verified sign-in and a closed registration gate. Keep self-hosted installations in their existing mode and use an independent database for Cloud.
 
 ## Optional public website
 

@@ -3,25 +3,32 @@ import { z } from "zod";
 import { audit, authenticate, brandFor, ensure, limit, requireScope } from "@loro/core/security";
 import { pool } from "@loro/db/index";
 import { access, cookieName, failure } from "../../../../server/http";
-import { exportBrand } from "@loro/core/export";
+import { exportBrand, exportWorkspace } from "@loro/core/export";
+import { requireOwner } from "@loro/core/cloud/workspaces";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest, context: { params: Promise<{ brandId: string }> }) {
   try {
     const site = request.headers.get("sec-fetch-site");
     ensure(!site || site === "same-origin" || site === "none", "invalid_origin", 403);
-    const actor = await access(request, "web");
+    const actor = await access(request, "web", "account");
     requireScope(actor, "admin");
-    const brand = await brandFor(pool(), actor, z.uuid().parse((await context.params).brandId));
+    const id = (await context.params).brandId;
+    if (id === "workspace") requireOwner(actor);
+    const brand = id === "workspace" ? null : await brandFor(pool(), actor, z.uuid().parse(id));
+    const action = brand ? "export_brand" : "export_workspace";
+    const subject = brand?.id ?? actor.workspaceId;
     await limit("brand-export:" + actor.userId, 6);
-    await audit(pool(), actor, "export_brand", brand.id);
+    await audit(pool(), actor, action, subject);
     const token = request.cookies.get(cookieName())?.value;
-    const records = exportBrand(actor, brand, async () => {
+    const check = async () => {
       request.signal.throwIfAborted();
       const session = await authenticate(token, "web");
       requireScope(session, "admin");
       ensure(session.workspaceId === actor.workspaceId, "forbidden", 403);
-    });
+      if (!brand) requireOwner(session);
+    };
+    const records = brand ? exportBrand(actor, brand, check) : exportWorkspace(actor, check);
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -30,7 +37,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ bra
           if (done) controller.close();
           else controller.enqueue(encoder.encode(value));
         } catch {
-          await audit(pool(), actor, "export_brand", brand.id, "incomplete").catch(() => {});
+          await audit(pool(), actor, action, subject, "incomplete").catch(() => {});
           controller.error(new Error("Export interrupted"));
         }
       },
@@ -41,7 +48,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ bra
     return new Response(stream, {
       headers: {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": `attachment; filename="loropost-${brand.id}.ndjson"`,
+        "Content-Disposition": `attachment; filename="loropost-${subject}.ndjson"`,
         "Content-Type": "application/x-ndjson; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
       },

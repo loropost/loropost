@@ -2,7 +2,11 @@ import { z } from "zod";
 import { sharedMetaApp, validConfigId, facebookConfigId } from "./meta-config";
 import { network } from "../contracts/index";
 import { AppError, engagementNetworks, keys, liveNetworks, origin } from "./security";
-import { deploymentMode } from "./deployment";
+import { pullPrefix } from "./tiktok-transfer";
+import { approvedNetworks } from "./cloud/networks";
+import { billingReady } from "./cloud/catalog";
+import { legalIdentity } from "./cloud/legal";
+import { deploymentMode, cloud } from "./deployment";
 import { siteOrigins, publicYouTubeOperator } from "./public-site";
 import { publicLink } from "./policies";
 import { storageEndpoint } from "./storage-endpoint";
@@ -59,7 +63,7 @@ export function chatgptPluginId() {
   return id && /^plugin_[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id) ? id : undefined;
 }
 
-export function configurationIssues(service: Service = "all") {
+export function configurationIssues(service: Service = "all", options: { launch?: boolean } = {}) {
   const issues = new Set<string>();
   const check = (name: string, test: () => unknown) => {
     try {
@@ -121,6 +125,100 @@ export function configurationIssues(service: Service = "all") {
   if (shared) check("FACEBOOK_USE_INSTAGRAM_APP", sharedMetaApp);
   const live = liveNetworks();
   if (new Set(live).size !== live.length) issues.add("LIVE_PROVIDERS");
+  if (process.env.TIKTOK_PULL_PREFIX || (cloud() && live.includes("tiktok")))
+    check("TIKTOK_PULL_PREFIX", pullPrefix);
+  if (cloud()) {
+    optional("CLOUD_PUBLISH_LEGAL", (value) => value === "true" || value === "false");
+    if (service !== "worker" && process.env.CLOUD_PUBLISH_LEGAL === "true")
+      check("CLOUD_PUBLISH_LEGAL", legalIdentity);
+    optional("CLOUD_REGISTRATION", (value) => value === "open" || value === "closed");
+    optional("CLOUD_BILLING_MODE", (value) => ["off", "test", "live"].includes(value));
+    optional("CLOUD_PUBLIC_PROVIDERS", (value) =>
+      value.split(",").every((item) => approvedNetworks().includes(item.trim())),
+    );
+    optional("CLOUD_EMAIL", (value) => value === "true" || value === "false");
+    for (const [flag, id, secret] of [
+      ["CLOUD_GOOGLE", "GOOGLE_LOGIN_CLIENT_ID", "GOOGLE_LOGIN_CLIENT_SECRET"],
+      ["CLOUD_APPLE", "APPLE_SERVICES_ID", "APPLE_CLIENT_SECRET"],
+    ]) {
+      optional(flag, (value) => value === "true" || value === "false");
+      if (service !== "worker" && process.env[flag] === "true") {
+        requireValue(id);
+        requireValue(secret);
+      }
+    }
+    optional("CLOUD_MAIL_DAILY", (value) => integer(value, 1));
+    optional("CLOUD_MAIL_MONTHLY", (value) => integer(value, 1));
+    if (process.env.CLOUD_EMAIL === "true") {
+      check("CLOUD_FROM", () => z.email().safeParse(process.env.CLOUD_FROM).success);
+      check("CLOUD_REPLY_TO", () => z.email().safeParse(process.env.CLOUD_REPLY_TO).success);
+      if (service !== "web" && process.env.APP_URL?.startsWith("https://"))
+        requireValue("RESEND_API_KEY");
+    }
+    optional("CLOUD_REVIEWERS", (value) =>
+      value.split(",").every((address) => z.email().safeParse(address.trim()).success),
+    );
+    if (process.env.CLOUD_REVIEWERS)
+      check("CLOUD_REVIEW_UNTIL", () =>
+        Number.isFinite(Date.parse(process.env.CLOUD_REVIEW_UNTIL ?? "")),
+      );
+    if (process.env.CLOUD_REGISTRATION === "open" || options.launch) {
+      check("APP_URL", () => origin().startsWith("https://"));
+      check("DEMO_ENABLED", () => process.env.DEMO_ENABLED === "false");
+      check("CLOUD_PUBLIC_PROVIDERS", () => approvedNetworks().length > 0);
+      // A deliberate emergency pause closes new sales without locking out
+      // existing customers from cancellation, export or withdrawal.
+      if (options.launch) check("DISABLE_DELIVERIES", () => process.env.DISABLE_DELIVERIES === "false");
+      else requireValue("DISABLE_DELIVERIES");
+      if (service !== "worker") {
+        check("CLOUD_EMAIL", () => process.env.CLOUD_EMAIL === "true");
+        check("CLOUD_GOOGLE", () => process.env.CLOUD_GOOGLE === "true");
+        check("CLOUD_BILLING_MODE", () => process.env.CLOUD_BILLING_MODE === "live" && billingReady());
+        check("CLOUD_PUBLISH_LEGAL", legalIdentity);
+        check("PUBLIC_SITE_URL", () => siteOrigins().site.protocol === "https:");
+        check("CLOUD_OPERATORS", () =>
+          process.env.CLOUD_OPERATORS?.split(",").every(
+            (email) => z.email().safeParse(email.trim()).success,
+          ),
+        );
+        check("CLOUD_OPERATOR_TOTP", () =>
+          /^[A-Z2-7]{32}$/.test(process.env.CLOUD_OPERATOR_TOTP ?? ""),
+        );
+        check(
+          "GOOGLE_LOGIN_CLIENT_ID",
+          () => process.env.GOOGLE_LOGIN_CLIENT_ID !== process.env.YOUTUBE_CLIENT_ID,
+        );
+        for (const [name, path] of [
+          ["PRIVACY_URL", "/privacy"],
+          ["TERMS_URL", "/terms"],
+          ["DATA_DELETION_URL", "/deletion"],
+        ]) {
+          check(name, () => process.env[name] === siteOrigins().site.origin + path);
+        }
+        requireValue("CLIENT_IP_HEADER");
+        for (const name of [
+          "PRIVACY_URL",
+          "TERMS_URL",
+          "DATA_DELETION_URL",
+          "POLICY_VERSION",
+          "CLOUD_LEGAL_NAME",
+          "CLOUD_LEGAL_ADDRESS",
+          "CLOUD_LEGAL_TAX_ID",
+          "GOOGLE_LOGIN_CLIENT_ID",
+          "GOOGLE_LOGIN_CLIENT_SECRET",
+          "STRIPE_SECRET_KEY",
+          "STRIPE_WEBHOOK_SECRET",
+          "STRIPE_CREATOR_MONTH",
+          "STRIPE_CREATOR_YEAR",
+          "STRIPE_PRO_MONTH",
+          "STRIPE_PRO_YEAR",
+          "STRIPE_AGENCY_MONTH",
+          "STRIPE_AGENCY_YEAR",
+        ])
+          requireValue(name);
+      }
+    }
+  }
   for (const value of live) {
     if (!network.safeParse(value).success) {
       issues.add("LIVE_PROVIDERS");

@@ -1,0 +1,153 @@
+import { test, after } from "node:test";
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { fixture } from "./fixture";
+import { pool, closeDb, first } from "../../packages/db/index";
+import { signIn, authenticate, grant } from "../../packages/core/security";
+import { execute } from "../../packages/core/operations";
+import { monthOf, usageFor, inventory } from "../../packages/core/cloud/quotas";
+import { drain } from "../../apps/worker/queue";
+process.env.DEPLOYMENT_MODE = "cloud";
+after(closeDb);
+
+test("Cloud closes password setup and keeps disabled workspaces out of the web, API and worker", async (t) => {
+  await assert.rejects(signIn({}, true), /not_found/);
+  await assert.rejects(signIn({}, false), /not_found/);
+  const space = await fixture(true),
+    other = await fixture(true);
+  t.after(space.dispose);
+  t.after(other.dispose);
+  const { actor, brandId, workspaceId } = space;
+  const accountId = await space.addAccount();
+  const machine = await grant(pool(), actor, {
+    kind: "token",
+    label: "test",
+    scopes: ["read"],
+    audience: "api",
+    seconds: 3600,
+    brandId,
+  });
+  const api = await authenticate(machine.token, "api");
+  await assert.rejects(execute(actor, "list_accounts", { brandId: other.brandId }), /not_found/);
+  await assert.rejects(execute(api, "list_accounts", { brandId: other.brandId }), /forbidden/);
+  const draft = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "One publication", targets: [{ accountId }] },
+  });
+  const now = new Date(Date.now() + 300000);
+  const input = {
+    requestId: randomUUID(),
+    brandId,
+    postId: draft.postId,
+    revision: 1,
+    timezone: "UTC",
+    at: now.toISOString(),
+  };
+  await execute(actor, "schedule_post", input);
+  await execute(actor, "schedule_post", input);
+  assert.equal((await usageFor(pool(), workspaceId, monthOf(now))).sends, 1);
+  await pool().query(
+    "UPDATE cloud_workspaces SET status='active',paid_until=now()-interval '1 second' WHERE workspace_id=$1",
+    [workspaceId],
+  );
+  await assert.rejects(execute(actor, "schedule_post", input), /subscription_required/);
+  await assert.rejects(execute(api, "list_brands", {}), /subscription_required/);
+  assert.equal(await drain(1, { workspaceId, now }), 0);
+  await pool().query("UPDATE cloud_workspaces SET status='internal' WHERE workspace_id=$1", [
+    workspaceId,
+  ]);
+  assert.equal(await drain(2, { workspaceId, now }), 1);
+  assert.equal((await usageFor(pool(), workspaceId, monthOf(now))).sends, 1);
+  assert.equal((await usageFor(pool(), other.workspaceId, monthOf(now))).sends, 0);
+});
+
+test("monthly capacity survives simultaneous writes and a cancellation releases its exact reservation", async (t) => {
+  const space = await fixture(true);
+  t.after(space.dispose);
+  const { actor, brandId, workspaceId } = space;
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, index) =>
+      execute(actor, "create_brand", {
+        requestId: randomUUID(),
+        name: "Brand " + index,
+        timezone: "UTC",
+        simulated: true,
+      }),
+    ),
+  );
+  assert.equal(attempts.filter((r) => r.status === "fulfilled").length, 4);
+  for (const result of attempts)
+    if (result.status === "rejected") assert.match(result.reason.message, /brands_quota/);
+  assert.equal((await inventory(pool(), workspaceId)).brands, 5);
+  const accountId = await space.addAccount();
+  const { postId } = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "Busy", targets: [{ accountId }] },
+  });
+  const at = new Date(Date.now() + 900000);
+  const usage = () => usageFor(pool(), workspaceId, monthOf(at));
+  await pool().query(
+    "INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes) SELECT $1,gen_random_uuid(),$2,'delivery',0 FROM generate_series(1,1000)",
+    [workspaceId, monthOf(at)],
+  );
+  const input = {
+    requestId: randomUUID(),
+    brandId,
+    postId,
+    revision: 1,
+    timezone: "UTC",
+    at: at.toISOString(),
+  };
+  await assert.rejects(execute(actor, "schedule_post", input), /send_quota/);
+  assert.equal(
+    (await first(pool(), "SELECT status FROM posts WHERE id=$1", [postId]))?.status,
+    "draft",
+  );
+  await pool().query("DELETE FROM cloud_usage WHERE workspace_id=$1", [workspaceId]);
+  await execute(actor, "schedule_post", input);
+  assert.equal((await usage()).sends, 1);
+  await execute(actor, "cancel_schedule", { brandId, postId, revision: 1, requestId: randomUUID() });
+  assert.equal((await usage()).sends, 0);
+});
+
+test("a trial has one reservation allowance across calendar months and upgrades only after payment", async (t) => {
+  const space = await fixture(true);
+  t.after(space.dispose);
+  const { actor, brandId, workspaceId } = space;
+  const accountId = await space.addAccount();
+  await pool().query(
+    "UPDATE cloud_workspaces SET plan='agency',status='trialing',paid_until=now()+interval '3 days' WHERE workspace_id=$1",
+    [workspaceId],
+  );
+  const extra = { requestId: randomUUID(), name: "Other", timezone: "UTC", simulated: true };
+  await assert.rejects(execute(actor, "create_brand", extra), /brands_quota/);
+  const post = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "One allowance", targets: [{ accountId }] },
+  });
+  const at = new Date(Date.now() + 3600000);
+  await pool().query(
+    "INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes) SELECT $1,gen_random_uuid(),($2::date+interval '1 month')::date,'delivery',0 FROM generate_series(1,10)",
+    [workspaceId, monthOf(at)],
+  );
+  const input = {
+    requestId: randomUUID(),
+    brandId,
+    postId: post.postId,
+    revision: 1,
+    timezone: "UTC",
+    at: at.toISOString(),
+  };
+  await assert.rejects(execute(actor, "schedule_post", input), /trial_send_quota/);
+  assert.equal((await usageFor(pool(), workspaceId, monthOf(at), true)).sends, 10);
+  assert.equal((await usageFor(pool(), workspaceId, monthOf(at))).sends, 0);
+  await pool().query("UPDATE cloud_workspaces SET status='active' WHERE workspace_id=$1", [
+    workspaceId,
+  ]);
+  await execute(actor, "create_brand", extra);
+  await execute(actor, "schedule_post", input);
+  assert.equal((await usageFor(pool(), workspaceId, monthOf(at))).sends, 1);
+});

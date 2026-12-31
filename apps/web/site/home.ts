@@ -1,3 +1,6 @@
+import type { PublicCloud } from "@loro/core/cloud/public";
+import { cloudCopy, cloudSections, brandMark, destinations } from "./cloud-home";
+import { cloudLinks } from "./cloud-pages";
 import { policyLinks } from "./policies";
 import { copy, type Locale } from "./copy";
 import { icon, channel, channels } from "./icons";
@@ -67,13 +70,26 @@ function assistants(locale: Locale) {
 }
 // The public site is built entirely from local translations and validated origins.
 // It never reads cookies, owner data or social credentials.
-export function renderHome(locale: Locale, site: string, app: string, policies = false) {
-  const t = copy[locale],
+export function renderHome(
+  locale: Locale,
+  site: string,
+  app: string,
+  policies = false,
+  cloud?: PublicCloud,
+) {
+  const t = cloud ? cloudCopy(locale, cloud) : copy[locale],
     es = locale === "es";
   const path = es ? "/es" : "/";
   const install = repo + (es ? "/blob/main/README.es.md#arranque-rápido" : "#run-locally");
-  const guide = es ? repo + "/blob/main/README.es.md" : repo + "#operator-guides";
-  const links = [install, docs + "providers.md", docs + "railway.md"];
+  const prefix = es ? "/es" : "";
+  const guide = cloud
+    ? prefix + "/help"
+    : es
+      ? repo + "/blob/main/README.es.md"
+      : repo + "#operator-guides";
+  const links = cloud
+    ? ["#pricing", "#networks", prefix + "/terms", install]
+    : [install, docs + "providers.md", docs + "railway.md"];
   const logo = `<a href="${path}" class="logo"><img src="/website/logo.svg" width="42" height="42" alt="">LoroPost</a>`;
   return `<!doctype html>
 <html lang="${locale}"><head>
@@ -95,13 +111,14 @@ export function renderHome(locale: Locale, site: string, app: string, policies =
 <link rel="icon" href="/website/logo.svg" type="image/svg+xml">
 <link rel="preload" href="/website/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/website/home.css">
+${cloud ? '<link rel="stylesheet" href="/website/cloud.css">' : ""}
 </head>
 <body>
 <a class="skip" href="#content">${t.skip}</a>
 <div class="intro">
   <header class="container">
     ${logo}
-    <nav><a href="#product">${t.product}</a><a href="#mcp">${t.agents}</a><a href="${guide}">${t.docs} ${icon("external", 14)}</a></nav>
+    <nav><a href="#product">${t.product}</a><a href="#mcp">${t.agents}</a>${cloud ? `<a href="#pricing">${es ? "Precios" : "Pricing"}</a>` : ""}<a href="${guide}">${t.docs} ${icon("external", 14)}</a></nav>
     <div class="controls">
       <a class="language" aria-label="${t.changeLanguage}" title="${t.changeLanguage}" href="${es ? "/" : "/es"}" hreflang="${es ? "en" : "es"}">${icon("globe", 17)} ${es ? "EN" : "ES"}</a>
       <a class="app-link" href="${app}/">${t.app} ${icon("external", 16)}</a>
@@ -113,10 +130,10 @@ export function renderHome(locale: Locale, site: string, app: string, policies =
       <h1>${t.headline[0]} <span>${t.headline[1]}</span></h1>
       <p class="summary">${t.summary}</p>
       <div class="actions">
-        <a class="button primary" href="${install}">${t.install} ${icon("arrow", 19)}</a>
-        <a class="button source" href="${repo}">${icon("github", 20)} ${t.github}</a>
+        <a class="button primary" href="${cloud ? (cloud.open ? app + "/?cloud=billing" : "#pricing") : install}">${t.install} ${icon("arrow", 19)}</a>
+        <a class="button source" href="${cloud ? install : repo}">${icon("github", 20)} ${t.github}</a>
       </div>
-      <ul class="networks">${channels.map((network) => `<li>${channel(network)}${network}</li>`).join("")}</ul>
+      <ul class="networks">${(cloud ? destinations : channels).map((network) => `<li>${brandMark(network)}${network}</li>`).join("")}</ul>
     </div>
     <div class="scene"><img class="parrot" src="/website/parrot.svg" width="4100" height="770" alt="" fetchpriority="high"></div>
   </div>
@@ -124,6 +141,7 @@ export function renderHome(locale: Locale, site: string, app: string, policies =
 <main>
  ${preview(locale)}
  ${assistants(locale)}
+ ${cloud ? cloudSections(locale, cloud, app) : ""}
  <section class="questions container" id="faq">
   <h2>${t.faq}</h2>
   <div>${t.questions.map(([title, text, link], i) => `<details><summary>${title} ${icon("plus", 21)}</summary><p>${text}</p><a href="${links[i]}">${link} ${icon("external", 14)}</a></details>`).join("")}</div>
@@ -131,7 +149,7 @@ export function renderHome(locale: Locale, site: string, app: string, policies =
 </main>
 <footer><div class="container">
  ${logo}
- <nav><a href="${repo}">GitHub</a><a href="${repo}/blob/main/SECURITY.md">${t.security}</a><a href="${repo}/blob/main/LICENSE">${t.license}</a><a href="/licenses.txt">${t.notices}</a>${policies ? policyLinks(locale) : ""}</nav>
+ <nav><a href="${repo}">GitHub</a><a href="${repo}/blob/main/SECURITY.md">${t.security}</a><a href="${repo}/blob/main/LICENSE">${t.license}</a><a href="/licenses.txt">${t.notices}</a>${cloud ? cloudLinks(locale) : policies ? policyLinks(locale) : ""}</nav>
 </div></footer>
 </body></html>`;
 }

@@ -8,6 +8,8 @@ import { mkdirSync } from "node:fs";
 // A separate port per run lets independent spec files share the machine.
 const port = process.env.TEST_PORT || "3411";
 export const root = "http://127.0.0.1:" + port;
+import { expect, type Page } from "@playwright/test";
+import { unseal } from "../../packages/core/security";
 import { secret, testDatabase } from "../database";
 export { secret };
 export async function standalone(
@@ -18,6 +20,7 @@ export async function standalone(
     chatgptPluginId?: string;
     localYouTube?: boolean;
     localTikTok?: boolean;
+    directTikTok?: boolean;
     localFacebook?: boolean;
     localInstagram?: boolean;
     publicYouTubePolicies?: boolean;
@@ -47,6 +50,7 @@ export async function standalone(
     options.localFacebook && "facebook",
   ].filter(Boolean);
   const providers = {
+    ...(options.directTikTok ? { TIKTOK_MODE: "direct" } : {}),
     LIVE_PROVIDERS: live.join(","),
     ...(live.length ? { DISABLE_DELIVERIES: "true" } : {}),
     ...(options.localYouTube
@@ -77,7 +81,29 @@ export async function standalone(
     PUBLIC_FACEBOOK_POLICY: options.publicFacebookPolicy ? "true" : "false",
     PUBLIC_INSTAGRAM_POLICY: options.publicInstagramPolicy ? "true" : "false",
   };
+  const hosted =
+    options.mode === "cloud"
+      ? {
+          CLOUD_EMAIL: "true",
+          CLOUD_REGISTRATION: "closed",
+          CLOUD_OPERATORS: "owner@example.org",
+          CLOUD_FROM: "test@example.org",
+          CLOUD_REPLY_TO: "help@example.org",
+          CLOUD_APPLE: "false",
+          CLOUD_BILLING_MODE: "test",
+          STRIPE_SECRET_KEY: "sk_test_" + secret(),
+          STRIPE_WEBHOOK_SECRET: "whsec_" + secret(),
+          STRIPE_CREATOR_MONTH: "price_cam",
+          STRIPE_CREATOR_YEAR: "price_cay",
+          STRIPE_PRO_MONTH: "price_pam",
+          STRIPE_PRO_YEAR: "price_pay",
+          STRIPE_AGENCY_MONTH: "price_aam",
+          STRIPE_AGENCY_YEAR: "price_aay",
+          STRIPE_RECOVERY_COUPON: "test80",
+        }
+      : {};
   const env = {
+    ...hosted,
     ...test.env,
     ...publicPolicies,
     ...policies,
@@ -111,6 +137,7 @@ export async function standalone(
     url.hostname = "db";
     url.port = "5432";
     const variables = {
+      ...hosted,
       ...publicPolicies,
       ...policies,
       DATABASE_URL: url.href,
@@ -213,7 +240,33 @@ export async function standalone(
       await delay(150);
     }
     await startWorker();
-    return { setupCode, db, startWorker, stopWorker, close, env };
+    async function signInCloud(page: Page) {
+      await page.goto("/");
+      await page.locator("input[name=acceptedPolicy]").check();
+      await page.getByRole("textbox").fill("owner@example.org");
+      await page.getByRole("button", { name: "Email me a link" }).click();
+      await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+      const message = (
+        await db.query(
+          "SELECT id,message FROM cloud_mail WHERE purpose='signin' ORDER BY expires_at DESC LIMIT 1",
+        )
+      ).rows[0];
+      const saved = process.env.TOKEN_KEYS;
+      let url: string | undefined;
+      try {
+        process.env.TOKEN_KEYS = env.TOKEN_KEYS;
+        url = unseal<{ text: string }>(message.message, "mail:" + message.id).text.split("\n")[2];
+      } finally {
+        if (saved === undefined) delete process.env.TOKEN_KEYS;
+        else process.env.TOKEN_KEYS = saved;
+      }
+      if (!url.startsWith(root + "/#verify=")) throw new Error("Missing test link");
+      await page.goto("about:blank");
+      await page.goto(url);
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Confirm sign-in" })).toHaveCount(0);
+    }
+    return { setupCode, db, startWorker, stopWorker, close, env, signInCloud };
   } catch (error) {
     await close();
     throw error;

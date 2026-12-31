@@ -26,7 +26,6 @@ import {
   brandFor,
   lockGrant,
   requireScope,
-  liveNetworks,
   engagementNetworks,
 } from "../core/security";
 import {
@@ -73,6 +72,7 @@ export class FacebookLoginError extends Error {
     super("facebook_" + problem);
   }
 }
+import { workspaceNetworks } from "../core/cloud/networks";
 export const directMode = () => process.env.TIKTOK_MODE === "direct";
 export function providerScopes(network: Network) {
   const engagement = engagementNetworks().includes(network);
@@ -141,7 +141,8 @@ async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, cons
       400,
     );
   ensure(
-    value.grantId === actor.grantId && liveNetworks().includes(value.network),
+    value.grantId === actor.grantId &&
+      (await workspaceNetworks(db, actor.workspaceId)).includes(value.network),
     "invalid_state",
     400,
   );
@@ -179,7 +180,11 @@ export async function startConnection(actor: Actor, input: unknown) {
     .refine((value) => !value.facebookPageId || value.network === "facebook")
     .parse(input);
   const brand = await brandFor(pool(), actor, brandId);
-  ensure(!brand.simulated && liveNetworks().includes(provider), "provider_disabled", 403);
+  ensure(
+    !brand.simulated && (await workspaceNetworks(pool(), actor.workspaceId)).includes(provider),
+    "provider_disabled",
+    403,
+  );
   if (provider === "youtube") {
     if (acceptedPolicy)
       await transaction(async (db) => {
@@ -500,6 +505,7 @@ async function prepareChoices(provider: Network, remote: RemoteCandidate[]) {
   await Promise.all(Array.from({ length: Math.min(4, choices.length) }, prepare));
   return choices;
 }
+import { enforceInventory } from "../core/cloud/quotas";
 export async function callback(actor: Actor, provider: Network, params: URLSearchParams) {
   const state = z.string().min(20).max(256).parse(params.get("state"));
   const pending = await transaction(async (db) => {
@@ -606,6 +612,7 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
       ],
     );
     ensure(row, "account_already_connected", 409);
+    await enforceInventory(db, actor.workspaceId, "accounts");
     await audit(db, actor, "connect_" + provider, row.id);
     return { accountId: row.id };
   });

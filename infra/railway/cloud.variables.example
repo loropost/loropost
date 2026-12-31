@@ -1,0 +1,101 @@
+# Reference only. Keep the sections separate. See docs/cloud.md.
+# Web + Worker, same isolated Cloud environment. Replace the sample hostnames.
+DEPLOYMENT_MODE=cloud
+APP_URL=https://app.example.org
+CLOUD_REGISTRATION=closed
+DISABLE_DELIVERIES=true
+DEMO_ENABLED=false
+CLOUD_EMAIL=false
+CLOUD_MAIL_DAILY=90
+CLOUD_MAIL_MONTHLY=2700
+CLOUD_FROM=access@mail.example.org
+CLOUD_REPLY_TO=support@example.org
+CLOUD_PUBLIC_PROVIDERS=
+LIVE_PROVIDERS=
+ENGAGEMENT_PROVIDERS=
+YOUTUBE_NATIVE_SCHEDULE=false
+TIKTOK_MODE=direct
+TIKTOK_AUDITED=false
+TIKTOK_PULL_PREFIX=https://app.example.org/api/transfers/tiktok/
+LINKEDIN_PAGES=false
+MAX_UPLOAD_MB=512
+MAX_PENDING_UPLOADS=16
+MAX_STORAGE_MB=0
+DB_POOL_SIZE=6
+S3_ENDPOINT=${{Bucket.ENDPOINT}}
+S3_BUCKET=${{Bucket.BUCKET}}
+S3_REGION=${{Bucket.REGION}}
+S3_FORCE_PATH_STYLE=false
+S3_COPY_ON_VERIFY=true
+NEXT_TELEMETRY_DISABLED=1
+# Install the next three privately on Web + Worker. The same keyring is needed
+# for both. Never reuse values from a personal instance or development.
+TOKEN_KEYS=
+S3_ACCESS_KEY=
+S3_SECRET_KEY=
+# Set an independent DATABASE_URL for each service. See the Migrate section.
+DATABASE_URL=
+# Credentials only for networks under test or already authorized on both.
+YOUTUBE_CLIENT_ID=
+YOUTUBE_CLIENT_SECRET=
+INSTAGRAM_CLIENT_ID=
+INSTAGRAM_CLIENT_SECRET=
+INSTAGRAM_CONFIG_ID=
+FACEBOOK_USE_INSTAGRAM_APP=false
+FACEBOOK_CONFIG_ID=
+# Omit both FACEBOOK_CLIENT_* variables when using a single shared Meta app.
+FACEBOOK_CLIENT_ID=
+FACEBOOK_CLIENT_SECRET=
+TIKTOK_CLIENT_ID=
+TIKTOK_CLIENT_SECRET=
+LINKEDIN_CLIENT_ID=
+LINKEDIN_CLIENT_SECRET=
+
+# Web only. Railway terminates TLS and supplies x-real-ip.
+PORT=3410
+CLIENT_IP_HEADER=x-real-ip
+PUBLIC_SITE_URL=https://example.org
+PRIVACY_URL=https://example.org/privacy
+TERMS_URL=https://example.org/terms
+DATA_DELETION_URL=https://example.org/deletion
+POLICY_VERSION=prelaunch-1
+CLOUD_PUBLISH_LEGAL=false
+CLOUD_LEGAL_NAME=
+CLOUD_LEGAL_ADDRESS=
+CLOUD_LEGAL_TAX_ID=
+CLOUD_PRIVACY_CONTACT=
+CLOUD_OPERATORS=
+CLOUD_OPERATOR_TOTP=
+CLOUD_REVIEWERS=
+CLOUD_REVIEW_UNTIL=
+CLOUD_BLOCK_DOMAINS=
+CLOUD_GOOGLE=false
+GOOGLE_LOGIN_CLIENT_ID=
+GOOGLE_LOGIN_CLIENT_SECRET=
+CLOUD_APPLE=false
+APPLE_SERVICES_ID=
+APPLE_CLIENT_SECRET=
+CLOUD_BILLING_MODE=off
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_CREATOR_MONTH=
+STRIPE_CREATOR_YEAR=
+STRIPE_PRO_MONTH=
+STRIPE_PRO_YEAR=
+STRIPE_AGENCY_MONTH=
+STRIPE_AGENCY_YEAR=
+STRIPE_RECOVERY_COUPON=
+# Leave this variable unset unless the account has a dedicated portal.
+# STRIPE_PORTAL_CONFIGURATION=
+MCP_CLIENTS={}
+SOURCE_URL=https://github.com/loropost/loropost
+
+# Worker only
+WORKER_CONCURRENCY=2
+MAX_LATE_SECONDS=3600
+RESEND_API_KEY=
+
+# Migrate only. DEPLOYMENT_MODE=cloud, database owner URL and these passwords.
+# Never give the owner URL or the two passwords below to either runtime.
+# CLOUD_WEB_DB_PASSWORD=
+# CLOUD_WORKER_DB_PASSWORD=

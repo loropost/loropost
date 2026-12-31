@@ -18,7 +18,8 @@ export function Settings() {
   const { brand, overview, t, language, setLanguage, notify, refresh, newBrand } = useStudio();
   const [tab, setTab] = useState<"brand" | "sessions" | "activity" | "monitoring">("brand");
   const [zone, setZone] = useState(brand.timezone);
-  const security = useFactorStatus();
+  const { cloudRole } = useStudio();
+  const security = useFactorStatus(!cloudRole);
   const { busy, run } = useAction();
   return (
     <div className="flow spacious">
@@ -103,8 +104,16 @@ export function Settings() {
               {t(overview.paused ? "resumeAll" : "pauseAll")}
             </button>
           </section>
-          <PasswordForm needsFactor={security.status?.enabled} />
-          <FactorPanel state={security} />
+          {cloudRole ? (
+            <a className="card padded" href="/?cloud=team">
+              {language === "es" ? "Mi cuenta, equipo y suscripción" : "Account, team and subscription"}
+            </a>
+          ) : (
+            <>
+              <PasswordForm needsFactor={security.status?.enabled} />
+              <FactorPanel state={security} />
+            </>
+          )}
           <section className="card padded flow">
             <h2>{t("exportBrand")}</h2>
             <p>{t("exportBrandHelp")}</p>

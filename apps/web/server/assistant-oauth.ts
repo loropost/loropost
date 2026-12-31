@@ -1,3 +1,4 @@
+import { cloud } from "@loro/core/deployment";
 import { z } from "zod";
 import { digest, ensure, nonce, origin } from "@loro/core/security";
 import { revokeMachineGrant } from "@loro/core/grants";
@@ -90,7 +91,7 @@ export async function rotateRefresh(params: URLSearchParams) {
       `SELECT g.id,g.workspace_id AS "workspaceId",g.user_id AS "userId",g.scopes,t.consumed FROM mcp_refresh_tokens t
       JOIN access_grants g ON g.id=t.grant_id JOIN memberships m USING(user_id,workspace_id)
       WHERE t.fingerprint=$1 AND g.mcp_client=$2 AND g.kind='oauth' AND g.audience='mcp'
-      AND g.revoked_at IS NULL AND m.role='owner' AND g.refresh_until>clock_timestamp()
+      AND g.revoked_at IS NULL AND m.role IN ('owner','admin') AND m.removed_at IS NULL AND g.withdrawn_at IS NULL AND workspace_available(g.workspace_id,${cloud()}) AND g.refresh_until>clock_timestamp()
       FOR UPDATE OF g,t FOR SHARE OF m`,
       [fingerprint, key],
     );

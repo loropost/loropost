@@ -1,4 +1,94 @@
 export const messages = {
+  operator_factor_required: [
+    "Set the private operations authenticator before changing access or reading a declaration.",
+    "Configura el autenticador privado de operaciones antes de cambiar accesos o consultar una declaración.",
+  ],
+  invalid_closure_code: [
+    "Check the code or request a new one.",
+    "Revisa el código o solicita uno nuevo.",
+  ],
+  wrong_workspace: ["Type the exact name of the workspace.", "Escribe el nombre exacto del espacio."],
+  cancel_renewal_first: [
+    "Cancel the subscription renewal before closing this workspace.",
+    "Cancela la renovación antes de cerrar este espacio.",
+  ],
+  internal_workspace: [
+    "An internal workspace needs operator assistance.",
+    "Contacta con el operador para gestionar un espacio interno.",
+  ],
+  brands_quota: [
+    "This plan has reached its brand limit.",
+    "Has alcanzado el límite de marcas del plan.",
+  ],
+  accounts_quota: [
+    "This plan has reached its social profile limit.",
+    "Has alcanzado el límite de perfiles del plan.",
+  ],
+  members_quota: [
+    "All seats are in use, including pending invitations.",
+    "Las invitaciones pendientes también ocupan plazas. No quedan plazas libres.",
+  ],
+  trial_send_quota: [
+    "All ten trial deliveries are reserved. Cancel a scheduled delivery or wait for paid service to start.",
+    "Ya has reservado los diez envíos de prueba. Cancela uno programado o espera a que comience el periodo de pago.",
+  ],
+  send_quota: [
+    "The delivery month is full. Choose a different month or update your plan.",
+    "No quedan envíos para ese mes. Elige otro mes o cambia el plan.",
+  ],
+  transfer_quota: [
+    "This would exceed your monthly media allowance.",
+    "Superarías los GB de uso mensual de tu plan.",
+  ],
+  subscription_required: ["Check your workspace subscription.", "Revisa la suscripción del espacio."],
+  subscription_changed: [
+    "The subscription changed. Refresh this page.",
+    "La suscripción ha cambiado. Actualiza la página.",
+  ],
+  invalid_link: [
+    "Open the most recent link in the same browser within ten minutes.",
+    "Abre el último enlace en el mismo navegador antes de que pasen diez minutos.",
+  ],
+  temporary_email: ["Please use a permanent email address.", "Usa una dirección de correo permanente."],
+  registration_closed: [
+    "Registration is closed. Sign in with an authorized account.",
+    "El registro está cerrado. Entra con una cuenta autorizada.",
+  ],
+  login_failed: [
+    "Sign-in could not be verified. Please try again.",
+    "No hemos podido verificar el acceso. Vuelve a intentarlo.",
+  ],
+  use_magic_link: [
+    "Verify this mailbox with an email link.",
+    "Verifica este buzón con un enlace por correo.",
+  ],
+  login_unavailable: [
+    "That sign-in method is unavailable.",
+    "Ese método de acceso no está disponible.",
+  ],
+  billing_unavailable: [
+    "Checkout is currently unavailable. Try again later.",
+    "Ahora no se puede acceder al pago. Inténtalo más tarde.",
+  ],
+  billing_misconfigured: [
+    "The price could not be verified. Contact support.",
+    "No se ha podido verificar el precio. Contacta con soporte.",
+  ],
+  checkout_pending: [
+    "A checkout is already in progress. Resume it or check the subscription again.",
+    "Hay un pago en curso. Retómalo o vuelve a consultar la suscripción.",
+  ],
+  offer_unavailable: [
+    "This offer is no longer available. Review your plan.",
+    "Esta oferta ya no está disponible. Revisa el plan.",
+  ],
+  already_member: ["This person already has access.", "Esta persona ya tiene acceso."],
+  email_unavailable: ["Email delivery is unavailable.", "El envío de correo no está disponible."],
+  workspace_unavailable: [
+    "This workspace is no longer available.",
+    "Este espacio ya no está disponible.",
+  ],
+  workspace_limit: ["You have reached the workspace limit.", "Has alcanzado el límite de espacios."],
   home: ["Overview", "Resumen"],
   calendar: ["Calendar", "Calendario"],
   library: ["Media library", "Biblioteca"],
@@ -79,6 +169,9 @@ export const messages = {
   email: ["Email address", "Correo electrónico"],
   code: ["Setup code", "Código de instalación"],
   owner: ["Owner", "Propietario"],
+  admin: ["Administrator", "Administrador"],
+  editor: ["Editor", "Editor"],
+  viewer: ["Viewer", "Lector"],
   tagline: ["One post.", "Una publicación."],
   taglineEnd: ["All your channels.", "Todas tus redes."],
   source: ["Source code", "Código fuente"],
@@ -425,6 +518,10 @@ export const messages = {
     "Use Settings to change the text or files for a single account.",
     "En Ajustes puedes cambiar el texto o los archivos de una sola cuenta.",
   ],
+  creatorSettings: [
+    "Review visibility and disclosures for each highlighted account.",
+    "Revisa la visibilidad y las declaraciones de cada cuenta marcada.",
+  ],
   youtubeSettings: [
     "Set visibility, audience and disclosures for each YouTube channel.",
     "Configura la visibilidad, el público y el contenido de cada canal de YouTube.",
@@ -473,7 +570,7 @@ export const messages = {
   allowDuet: ["Allow Duet", "Permitir Dúo"],
   allowStitch: ["Allow Stitch", "Permitir Pegar"],
   ownBrand: ["Promoting my own brand", "Promociono mi marca"],
-  branded: ["Paid partnership", "Colaboración de pago"],
+  branded: ["Branded content · promoting a third party", "Contenido de marca · promociono a terceros"],
   consent: [
     "I have reviewed this video and authorize its transfer to TikTok.",
     "He revisado este vídeo y autorizo su transferencia a TikTok.",
@@ -518,6 +615,12 @@ export const messages = {
     "¿Cancelar esta programación en todos los destinos pendientes?",
   ],
   retryFailed: ["Retry failure", "Reintentar fallo"],
+  reviewRetry: ["Review before retrying", "Revisar antes de reintentar"],
+  retryNow: ["Retry now", "Reintentar ahora"],
+  retryNowNotice: [
+    "Only this profile will receive the video. The retry starts now.",
+    "Solo se enviará a este perfil. El reintento empezará ahora.",
+  ],
   attempts: ["Attempts", "Intentos"],
   link: ["View post", "Ver publicación"],
   history: ["History", "Historial"],
@@ -1065,21 +1168,36 @@ export const messages = {
     "TikTok will label this as a paid partnership.",
     "TikTok lo marcará como colaboración de pago.",
   ],
-  privateLabel: ["Branded content cannot be private.", "El contenido de marca no puede ser privado."],
+  privateLabel: [
+    "Branded content requires Everyone or Friends visibility.",
+    "El contenido de marca solo admite Todo el mundo o Amigos.",
+  ],
+  creator_unavailable: [
+    "TikTok cannot accept this post right now. Try reviewing it later.",
+    "TikTok no admite este envío ahora. Vuelve a revisarlo más tarde.",
+  ],
+  review_required: [
+    "Review this version again before approving TikTok.",
+    "Vuelve a revisar esta versión para autorizar el envío a TikTok.",
+  ],
+  tiktok_media_unverified: [
+    "A verified media address is required for TikTok.",
+    "Hace falta una dirección de medios verificada para TikTok.",
+  ],
   creatorLimit: ["Maximum duration", "Duración máxima"],
   music: ["Music Usage Confirmation", "Confirmación del uso de música"],
   policy: ["Branded Content Policy", "Política de contenido de marca"],
   postingAgreement: [
     "By posting, you agree to TikTok’s",
-    "Al publicar aceptas las condiciones de TikTok",
+    "Al publicar aceptas las siguientes condiciones de TikTok",
   ],
   PUBLIC_TO_EVERYONE: ["Everyone", "Todo el mundo"],
   MUTUAL_FOLLOW_FRIENDS: ["Friends", "Amigos"],
   FOLLOWER_OF_CREATOR: ["Followers", "Seguidores"],
   SELF_ONLY: ["Only me", "Solo yo"],
   reviewTransfer: [
-    "Review the file and settings again before confirming. Processing may take a few minutes.",
-    "Revisa el archivo y los ajustes antes de confirmar. El procesamiento puede tardar varios minutos.",
+    "Review the video and settings before confirming. TikTok may take a few minutes to process your video and show it on your profile.",
+    "Revisa el vídeo y los ajustes antes de confirmar. TikTok puede tardar varios minutos en procesar el vídeo y mostrarlo en tu perfil.",
   ],
   invalid_disclosure: [
     "Choose your brand, a third-party brand or both.",

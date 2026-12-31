@@ -1,0 +1,81 @@
+name: loropost-cloud
+x-runtime: &runtime
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=1152m,mode=1777
+  pull_policy: never
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+services:
+  migrate:
+    <<: *runtime
+    image: loropost-worker:${LOROPOST_TAG:?Choose a reviewed image tag}
+    depends_on: {}
+    env_file:
+      - path: ${LOROPOST_SECRETS:?Choose an absolute private directory}/migrate.env
+        format: raw
+    environment:
+      DEPLOYMENT_MODE: cloud
+    command: ["node", "--import", "tsx", "scripts/migrate.ts"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    mem_limit: 384m
+    pids_limit: 90
+  web:
+    <<: *runtime
+    image: loropost-web:${LOROPOST_TAG:?Choose a reviewed image tag}
+    build:
+      context: ../..
+      target: web
+    env_file:
+      - path: ${LOROPOST_SECRETS:?Choose an absolute private directory}/web.env
+        format: raw
+    environment:
+      DEPLOYMENT_MODE: cloud
+      DEMO_ENABLED: "false"
+      PORT: "3410"
+    ports:
+      - "127.0.0.1:${LOROPOST_PORT:-3410}:3410"
+    mem_limit: 768m
+    pids_limit: 140
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3410/api/health').then(r=>process.exit(r.ok?0:1))",
+        ]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 20s
+      start_interval: 2s
+  worker:
+    <<: *runtime
+    image: loropost-worker:${LOROPOST_TAG:?Choose a reviewed image tag}
+    build:
+      context: ../..
+      target: worker
+    env_file:
+      - path: ${LOROPOST_SECRETS:?Choose an absolute private directory}/worker.env
+        format: raw
+    environment:
+      DEPLOYMENT_MODE: cloud
+      DEMO_ENABLED: "false"
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 180
+    stop_grace_period: 130s

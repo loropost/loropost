@@ -1,0 +1,73 @@
+# LoroPost Cloud operator guide
+
+The application and Cloud code are source-available under [Elastic License 2.0](../LICENSE). Free self-hosting for your own use follows the [self-hosted guide](railway.md). Providing third parties with a managed service that exposes a substantial set of features requires separate authorization. The standalone SDK retains [Apache-2.0](../clients/sdk/LICENSE).
+
+## Start closed
+
+Use a separate project, encryption keyring, database, private S3 bucket and provider applications. Never change the operating mode on an existing personal database. The schema records the deployment mode even after the last Cloud workspace is erased. A blank database in Cloud has no first-visitor owner wizard. Each verified account belongs to a person. Each workspace has its own subscription, usage and roles. A customer can switch workspaces without acquiring access to another workspace's data.
+
+Start with the [variable inventory](../infra/railway/cloud.variables.example). It lists multiple services. Split it as indicated. Resolve secret placeholders through a secret manager, exclude local credential files and seal credentials on Railway. Use Git archives of the reviewed commit for builds. A build must never receive uploads, local configuration or service credentials. Keep private recovery copies of the keyring and credential inventory separate from repository and runtime images. Railway [sealed values](https://docs.railway.com/variables#sealed-variables) are unavailable to normal CLI exports.
+
+| Service | Deployment | Credentials |
+| --- | --- | --- |
+| Postgres | Private network, persistent volume, daily backups, no public proxy | Dedicated cluster admin |
+| Bucket | Private, same European region, strict CORS | Scoped S3 credentials |
+| Migrate | Worker image, run `node --import tsx scripts/migrate.ts` once, restart policy Never | Database owner URL, `DEPLOYMENT_MODE=cloud` and two independent login passwords |
+| Web | [Web Dockerfile](../infra/railway/web.Dockerfile), port 3410, `/api/health` | `loro_web`, payment and sign-in keys, keyring, authorized providers, storage |
+| Worker | [Worker Dockerfile](../infra/railway/worker.Dockerfile), no public domain, no pre-deploy migration | `loro_worker`, delivery and mail keys, keyring, authorized providers, storage |
+
+1. Use a dedicated PostgreSQL cluster. Set `CLOUD_WEB_DB_PASSWORD` and `CLOUD_WORKER_DB_PASSWORD` on Migrate only. Generate independent random base64url values, at least 32 bytes each. The role provisioner creates restricted logins on first use and will not adopt a pre-existing, unmarked role. It does not rotate existing passwords. To rotate, stop affected runtimes, change the relevant PostgreSQL password securely, update the matching secret and runtime URL, reconnect and verify. Keep SQL statement logging and parameter disclosure disabled for credential provisioning.
+2. Run Migrate first and check the exit code. The numbered files are transactional and checked by digest. Do not edit an applied file. Run the same revision again to confirm idempotency. Configure each service's own `DATABASE_URL` with its limited role. Use the private database address and TLS where available. Require certificate verification on any connection that crosses networks. Do not apply the self-hosted Railway worker pre-deploy command to a restricted role.
+3. Set a common versioned `TOKEN_KEYS` on Web and Worker. The format is `1:` followed by 32 random bytes encoded in base64url. Preserve decryption keys during rotation. Follow [operations](operations.md) and check queued mail, login challenges, closure records and remote deliveries before retiring a key. Never reuse development keys.
+4. Choose different HTTPS hosts for `APP_URL` and `PUBLIC_SITE_URL` without trailing slashes. The public origin has a small route allowlist. It must not issue a session cookie or return application APIs. Keep app-only paths on the app origin. Set `CLIENT_IP_HEADER` only to a value the trusted edge replaces on every request. Railway documents [the client IP header](https://docs.railway.com/networking/public-networking). On another provider, strip incoming forwarded headers and overwrite the trusted header in the reverse proxy.
+5. Start with registration closed, billing off, mail disabled, no public networks, demo off and deliveries paused. Deploy Web and Worker from the same commit, check health, worker heartbeats, and runtime logs. Check the signed storage flow. A health check validates settings and deployment compatibility. It cannot certify DNS, identity verification, provider approvals or a paid checkout.
+
+With the matching service's resolved settings in an isolated shell, run the following preflights. They do not load a local `.env` automatically. They report variable names only.
+
+```sh
+pnpm cloud:check preview web
+pnpm cloud:check preview worker
+pnpm cloud:storage --probe
+```
+
+Repeat the first two commands with `review` for a dedicated closed review environment and `launch` for a production preflight. The launch check permits leaving registration closed during verification. It requires live payment settings on Web, so run it against a separate candidate configuration. No command flips a flag.
+
+## Private objects and signed transfers
+
+Enable S3 CORS for exactly the application origin and allow PUT, GET and HEAD with Content-Type and Range. Never make objects public. The upload API reserves bytes and returns a short-lived URL for an exact object, MIME type and size. Browsers sign nothing themselves. The worker validates the object and publishes an immutable verified copy and preview. Replaying a temporary upload cannot replace the verified media. Use `S3_COPY_ON_VERIFY=true` on Railway. The probe creates 128 random bytes, verifies direct upload and download, byte ranges, private access, and cross-origin denial, then removes only its own object.
+
+A signed URL is a bearer credential until it expires. Exclude query strings, cookies, authorization headers and request bodies from logs, traces and error reports. Signed transfers avoid the Web relay for ordinary uploads and downloads. They do not eliminate storage, request, provider or outbound charges. For TikTok use the [verified transfer procedure](cloud-review.md#tiktok-direct-post). The application relay incurs Web traffic. A verified storage origin can serve it directly.
+
+## Sign-in, teams and reviewers
+
+- Put the primary operator email in `CLOUD_OPERATORS` on Web. Enrollment through a verified method creates an internal workspace on first login. The internal status is limited to that workspace. Subsequent spaces have independent billing. A pre-existing customer is never silently promoted by changing an email list.
+- Operations shows counts and outstanding withdrawals. Access requires an internal owner on the operator list. Sensitive actions also require a six-digit TOTP from a separately enrolled 20-byte secret in uppercase base32, stored as `CLOUD_OPERATOR_TOTP`. A counter cannot be reused. Protect the operator email with MFA. Removing someone from the list disables operator actions. Revoke their sessions, tokens and membership separately when deprovisioning.
+- Google sign-in uses a dedicated OAuth client with `openid email`. Keep its credentials on Web. YouTube has another client. See [review instructions](cloud-review.md). Apple stays off until an eligible Services ID, signing process and verified return URL exist.
+- Set `CLOUD_EMAIL=true` only once the dedicated sending subdomain is verified and the worker has its sending-only Resend key. Disable open and click tracking for login links. Keep `CLOUD_FROM` and `CLOUD_REPLY_TO` as plain addresses, with a monitored reply mailbox. Generate no API key with access to unrelated domains. Daily and monthly local defaults are 90 and 2,700 deliveries. Adjust only after checking actual capacity. Reserve margin for sign-in, receipts and reminders. Monitor delays, expiry and provider complaints. A free mail allowance is unsuitable for thousands of daily logins.
+- Email links expire in ten minutes, must be opened in the originating browser and require a separate confirmation. Temporary domains are screened locally. Add abuse domains to `CLOUD_BLOCK_DOMAINS`. Verified addresses and a payment method reduce abuse but cannot prove unique real-world identity. Legitimate private email relays remain valid.
+- For a provider review use exact, dedicated email addresses in `CLOUD_REVIEWERS` and an absolute UTC deadline in `CLOUD_REVIEW_UNTIL`. New review spaces bypass checkout until the stored deadline. Removing an address prevents new enrollment. Suspend an existing space immediately to end an active review early. Do not share the operator's login, real customer accounts or credentials. Verify the review method with the provider before submission.
+- Owners manage people, billing and exports. Administrators manage the workspace's product features. Editors and viewers can be restricted to one brand. Invitation acceptance requires the invited email. Removing a member revokes grants and pauses affected automations. Posts remain attributable. An expired or suspended subscription blocks work across dashboard, API, MCP and the queue while owners retain account controls.
+
+## Billing
+
+The [catalog](../packages/contracts/cloud.ts) is authoritative. The annual total equals ten monthly payments. Original uploads and media sent to each destination count toward logical usage. UTC delivery-month reservations are independent of invoices, previews and provider billing. A canceled or definitively failed target releases its send reservation. Repeating the same successful action does not reserve a second time. An ambiguous delivery must be reconciled before retry.
+
+| Plan | Monthly | Annual | Brands | Profiles | Seats | Library | Sends/month | Usage/month |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Creator | €16.90 | €169 | 5 | 20 | 2 | 25 GB | 1,000 | 60 GB |
+| Pro | €33.90 | €339 | 10 | 40 | 5 | 100 GB | 3,000 | 180 GB |
+| Agency | €79.90 | €799 | 25 | 90 | 15 | 250 GB | 10,000 | 500 GB |
+
+The first eligible subscription can start with three days and a payment method. One brand, three profiles, 1 GB of storage and ten total sends including reservations apply during the trial. A reminder is queued 24 hours before expiry. A recovery coupon can replace the trial after dismissal for 48 hours. It is valid once, on a monthly plan, at 80% off the first payment. Closing the modal never starts billing. A signed webhook and a current subscription check are required to grant access. A successful redirect grants no rights.
+
+1. Create a **blank, dedicated Stripe sandbox**. Confirm [Managed Payments eligibility](https://docs.stripe.com/payments/managed-payments/eligibility) for the merchant, countries and tax code. Keep production credentials and other projects out of this environment. `pnpm cloud:stripe plan` shows the desired test catalog offline.
+2. For optional test provisioning, supply `STRIPE_EXPECTED_ACCOUNT` for this sandbox and its test key directly to an isolated local process. Set `APP_URL` to the HTTPS test app origin, `DEPLOYMENT_MODE=cloud`, `CLOUD_REGISTRATION=closed` and `CLOUD_BILLING_MODE=test`. Run `pnpm cloud:stripe apply-test` only after confirming the account. The tool pins the account, creates or verifies products and inclusive recurring EUR prices, a single-use-duration coupon limited to these products, and a webhook on this app. It accepts test keys only. Store the generated private `.local/stripe-test-*.env` securely. Seal the settings on Web. No raw API key is written by the tool. A partial failure requires inspection in the sandbox before retry.
+3. Use a dedicated customer portal configuration with only validated features and no unmanaged plan switching. Test the portal, cancellation, reactivation and [Managed Checkout](https://docs.stripe.com/payments/managed-payments/update-checkout) with the actual seller integration. Exercise the six prices, trial expiry, recovery, cancellation before renewal, payment failure and webhook retries. Validate the authenticated webhook at `/api/webhooks/stripe` with the [events listed by the tool](../scripts/cloud-stripe.ts). Match the pinned SDK API version. The closed test environment never processes real payments.
+4. Create separate live products, prices, coupon, portal and webhook after seller approval. Check sales tax, product classification, withdrawal handling, coverage and actual checkout totals. Never promote a test subscription or its database to a paying account. Use a clean production database for launch.
+
+## Public information and release
+
+- Publish the operator's approved legal name, address and tax identifier via private configuration of `CLOUD_LEGAL_NAME`, `CLOUD_LEGAL_ADDRESS` and `CLOUD_LEGAL_TAX_ID`. Setting `CLOUD_PUBLISH_LEGAL=true` intentionally makes these fields public. Until then, the legal page shows a prelaunch notice. Keep the public support and privacy mailboxes monitored. Review policies, processor terms, international transfers, retention, refunds and withdrawal procedures with the responsible professional. The sample text requires operator review.
+- Keep `/privacy`, `/terms`, `/deletion`, `/help`, `/legal`, `/processing` and `/acceptable` accessible in both languages on the public domain. Increment `POLICY_VERSION` when terms materially change. Withdrawal requests generate an encrypted receipt and operator task. Settlement and refund decisions remain an operator workflow with the seller. Account closure requires cancellation of renewals, a code and the workspace name. Reconcile remote schedules first. Erasing local content cannot recall posts already delivered.
+- `LIVE_PROVIDERS` is the operator and review set. `CLOUD_PUBLIC_PROVIDERS` is the separately approved subset. Test with one network at a time. Never advertise pending permissions. Direct Post on TikTok stays out of the public set until audited. Keep the other review environments separate from publicly usable credentials. Track actual application quotas, not only plan limits.
+- Before launch, rehearse [migration and recovery](cloud-migration.md), verify support, provider approval, customer isolation, receipts, budgets, TLS and storage, and obtain release authorization. Set `DISABLE_DELIVERIES=false` only for an authorized pilot. Keep registration closed during the pilot. Open registration after all launch checks with `CLOUD_REGISTRATION=open`. Pause new registrations separately from pausing deliveries. Monitor late, uncertain or duplicate posts, aging mail, error rate and provider quotas. Stop new enrollment if limits are near.

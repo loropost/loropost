@@ -1,3 +1,4 @@
+import { provisionRuntimeRoles } from "../packages/db/runtime-roles";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { closeDb, transaction } from "../packages/db/index";
@@ -18,6 +19,12 @@ try {
       await db.query("INSERT INTO migrations(name,digest) VALUES ($1,$2)", [name, digest]);
       console.info("Applied", name);
     }
+    if (process.env.DEPLOYMENT_MODE === "cloud") {
+      await db.query("INSERT INTO cloud_installation(singleton) VALUES(true) ON CONFLICT DO NOTHING");
+    } else if ((await db.query("SELECT 1 FROM cloud_installation LIMIT 1")).rowCount) {
+      throw new Error("Set DEPLOYMENT_MODE=cloud to migrate a Cloud installation");
+    }
+    await provisionRuntimeRoles(db);
   });
 } finally {
   await closeDb();

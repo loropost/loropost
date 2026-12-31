@@ -1,0 +1,194 @@
+import { plans, limitsFor, gigabyte, type Plan } from "../../contracts/cloud";
+import { effectiveContent, type Content, type Network } from "../../contracts/index";
+import { first, type Db } from "../../db/index";
+import { ensure, requireSubscription, limit, origin } from "../security";
+import { mailEnabled, enqueue } from "./mail";
+import { cloud } from "../deployment";
+
+// Count commercial usage separately from storage bills. A retry or a preview
+// has no independent cost to the customer. UTC months are common to all brands.
+export const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
+
+async function capacity(db: Db, id: string) {
+  const row = await first<{ plan: Plan; status: string }>(
+    db,
+    "SELECT plan,status FROM cloud_workspaces WHERE workspace_id=$1 FOR UPDATE",
+    [id],
+  );
+  ensure(row, "subscription_required", 402);
+  await requireSubscription(db, id);
+  return limitsFor(row.plan, row.status);
+}
+export async function machineLimit(db: Db, id: string) {
+  const row = await first<{ plan: Plan }>(
+    db,
+    "SELECT plan FROM cloud_workspaces WHERE workspace_id=$1",
+    [id],
+  );
+  ensure(row, "subscription_required", 402);
+  await limit("workspace-api:" + id, plans[row.plan].requests, 60, db);
+}
+export async function inventory(db: Db, id: string) {
+  const row = await first<{ brands: number; accounts: number; members: number; storage: string }>(
+    db,
+    `
+ SELECT (SELECT count(*)::int FROM brands WHERE workspace_id=$1) brands,
+ (SELECT count(*)::int FROM social_accounts WHERE workspace_id=$1 AND state<>'disconnected') accounts,
+ (SELECT count(*)::int FROM memberships WHERE workspace_id=$1 AND removed_at IS NULL)
+ + (SELECT count(*)::int FROM cloud_invitations WHERE workspace_id=$1 AND expires_at>now()) members,
+ (SELECT coalesce(sum(size_bytes),0) FROM media_assets WHERE workspace_id=$1 AND status<>'deleted') storage`,
+    [id],
+  );
+  return { ...row!, storage: Number(row!.storage) };
+}
+export async function enforceInventory(
+  db: Db,
+  id: string,
+  resource: "brands" | "accounts" | "members" | "storage",
+) {
+  if (!cloud()) return;
+  const limits = await capacity(db, id);
+  const usage = await inventory(db, id);
+  ensure(
+    usage[resource] <= limits[resource] * (resource === "storage" ? gigabyte : 1),
+    resource + "_quota",
+    409,
+  );
+}
+export async function usageFor(db: Db, id: string, month: string, trial = false) {
+  const row = await first<{ sends: number; transfer: string }>(
+    db,
+    `
+ SELECT count(*) FILTER(WHERE kind='delivery')::int AS sends,coalesce(sum(bytes),0) AS transfer
+ FROM cloud_usage WHERE workspace_id=$1 AND month=$2`,
+    [id, month],
+  );
+  const all = trial
+    ? await first<{ sends: number }>(
+        db,
+        "SELECT count(*)::int AS sends FROM cloud_usage WHERE workspace_id=$1 AND kind='delivery'",
+        [id],
+      )
+    : undefined;
+  return { sends: all?.sends ?? row!.sends, transfer: Number(row!.transfer) };
+}
+// Publish at most one warning per resource and threshold each UTC month.
+async function warnUsage(
+  db: Db,
+  id: string,
+  month: string,
+  resource: "storage" | "transfer" | "sends",
+  value: number,
+  maximum: number,
+) {
+  if (!mailEnabled() || value < maximum * 0.8) return;
+  const level = value >= maximum * 0.95 ? 95 : 80;
+  const dedupe = ["quota", id, resource, month, level].join(":");
+  const owner = await first(
+    db,
+    `SELECT u.email,c.locale,w.name FROM cloud_workspaces c JOIN workspaces w ON w.id=c.workspace_id
+ JOIN memberships m ON m.workspace_id=c.workspace_id AND m.role='owner' AND m.removed_at IS NULL
+ JOIN users u ON u.id=m.user_id WHERE c.workspace_id=$1 AND c.status IN ('active','trialing')
+ AND NOT EXISTS(SELECT 1 FROM cloud_mail WHERE dedupe=$2)`,
+    [id, dedupe],
+  );
+  if (!owner) return;
+  const es = owner.locale === "es";
+  const label = es
+    ? { storage: "biblioteca", transfer: "uso mensual", sends: "envíos mensuales" }
+    : { storage: "media library", transfer: "monthly usage", sends: "monthly deliveries" };
+  const link = origin() + "/?cloud=billing";
+  const period = resource === "storage" ? "" : " · " + month.slice(0, 7) + " UTC";
+  await enqueue(
+    db,
+    "usage",
+    {
+      to: owner.email,
+      subject: es ? "Revisa los límites de LoroPost" : "Review your LoroPost limits",
+      text: es
+        ? `Tu espacio «${owner.name}» ha alcanzado el ${level} % del límite de ${label[resource]}${period}. Se incluyen las reservas. Revisa el consumo en ${link}`
+        : `Your workspace “${owner.name}” reached ${level}% of its ${label[resource]} allowance${period}, including reservations. Review usage at ${link}`,
+    },
+    { dedupe, workspaceId: id },
+  );
+}
+export function deliveredBytes(
+  variant: { mediaIds: string[]; coverId?: string },
+  size: (id: string) => number | undefined,
+) {
+  const assets = new Set(variant.mediaIds);
+  if (variant.coverId) assets.add(variant.coverId);
+  let bytes = 0;
+  for (const id of assets) {
+    const length = size(id);
+    ensure(length, "media_not_ready", 409);
+    bytes += length;
+  }
+  return bytes;
+}
+async function checkMonth(db: Db, id: string, month: string, limits: ReturnType<typeof limitsFor>) {
+  const usage = await usageFor(db, id, month, limits.trial);
+  ensure(usage.sends <= limits.sends, limits.trial ? "trial_send_quota" : "send_quota", 409);
+  ensure(usage.transfer <= limits.transfer * gigabyte, "transfer_quota", 409);
+  if (!limits.trial) await warnUsage(db, id, month, "sends", usage.sends, limits.sends);
+  await warnUsage(db, id, month, "transfer", usage.transfer, limits.transfer * gigabyte);
+}
+export async function reserveUpload(db: Db, id: string, mediaId: string, size: number) {
+  if (!cloud()) return;
+  const limits = await capacity(db, id);
+  const month = monthOf(new Date());
+  const { storage } = await inventory(db, id);
+  ensure(storage <= limits.storage * gigabyte, "storage_quota", 413);
+  await warnUsage(db, id, month, "storage", storage, limits.storage * gigabyte);
+  await db.query(
+    "INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes) VALUES($1,$2,$3,'upload',$4)",
+    [id, mediaId, month, size],
+  );
+  await checkMonth(db, id, month, limits);
+}
+
+export async function reserveDeliveries(
+  db: Db,
+  id: string,
+  postId: string,
+  revision: number,
+  at: Date,
+  content: Content,
+  only?: string[],
+) {
+  if (!cloud()) return;
+  const limits = await capacity(db, id);
+  const month = monthOf(at);
+  const rows = await db.query<{ id: string; account_id: string; network: Network }>(
+    `
+ SELECT t.id,t.account_id,a.network FROM post_targets t JOIN social_accounts a ON t.account_id=a.id
+ WHERE t.workspace_id=$1 AND t.post_id=$2 AND t.revision=$3 AND t.state='queued' AND ($4::uuid[] IS NULL OR t.account_id=ANY($4))`,
+    [id, postId, revision, only],
+  );
+  const sizes = new Map(
+    (
+      await db.query<{ id: string; size_bytes: string }>(
+        `
+ SELECT m.id,m.size_bytes FROM post_media pm JOIN media_assets m ON pm.media_id=m.id
+ WHERE pm.workspace_id=$1 AND pm.post_id=$2 AND pm.revision=$3`,
+        [id, postId, revision],
+      )
+    ).rows.map((m) => [m.id, Number(m.size_bytes)]),
+  );
+  ensure(rows.rowCount === (only ?? content.targets).length, "invalid_destination", 409);
+  const reserved = rows.rows.map((row) => {
+    const target = content.targets.find((t) => t.accountId === row.account_id);
+    ensure(target, "invalid_destination", 409);
+    return {
+      id: row.id,
+      bytes: deliveredBytes(effectiveContent(content, target, row.network), (key) => sizes.get(key)),
+    };
+  });
+  await db.query(
+    `INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes)
+ SELECT $1,id,$2,'delivery',bytes FROM jsonb_to_recordset($3::jsonb) AS t(id uuid,bytes bigint)
+ ON CONFLICT(item_id) DO NOTHING`,
+    [id, month, JSON.stringify(reserved)],
+  );
+  await checkMonth(db, id, month, limits);
+}

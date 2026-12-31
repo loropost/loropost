@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
   scrypt,
 } from "node:crypto";
+import { cloud, selfHosted, setupAvailable } from "./deployment";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { operatorPolicy, recordAcceptance } from "./policies";
@@ -151,7 +152,11 @@ export type Actor = {
 export function requireScope(actor: Actor, scope: Scope) {
   ensure(
     actor.scopes.includes(scope) &&
-      (scope !== "admin" || (actor.kind === "session" && actor.role === "owner")),
+      (scope !== "admin" ||
+        (actor.kind === "session" &&
+          ["owner", "admin"].includes(actor.role) &&
+          !actor.brandId &&
+          !actor.accountIds)),
     "forbidden",
     403,
   );
@@ -165,7 +170,12 @@ export function checkAccounts(actor: Actor, ids: string[]) {
 }
 // Recheck at the point of use, including idempotency replays. A revocation racing
 // this operation either finishes first or waits until its transaction commits.
-export async function lockGrant(db: Db, actor: Actor, brandId?: string) {
+export async function lockGrant(
+  db: Db,
+  actor: Actor,
+  brandId?: string,
+  purpose: "product" | "account" = "product",
+) {
   ensure(!brandId || !actor.brandId || actor.brandId === brandId, "forbidden", 403);
   const row = await first<{ id: string | null; name: string; timezone: string; simulated: boolean }>(
     db,
@@ -173,7 +183,8 @@ export async function lockGrant(db: Db, actor: Actor, brandId?: string) {
      FROM access_grants g JOIN memberships m USING(user_id,workspace_id)
      LEFT JOIN brands b ON b.workspace_id=g.workspace_id AND b.id=$9
      WHERE g.id=$1 AND g.user_id=$2 AND g.workspace_id=$3 AND g.kind=$4
-       AND m.role=$5 AND g.scopes=$6::text[]
+       AND m.role=$5 AND m.removed_at IS NULL AND (m.brand_id IS NULL OR g.brand_id=m.brand_id)
+       AND g.withdrawn_at IS NULL AND g.scopes=$6::text[]
        AND g.brand_id IS NOT DISTINCT FROM $7::uuid
        AND g.account_ids IS NOT DISTINCT FROM $8::uuid[]
        AND g.fingerprint=$10 AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
@@ -192,9 +203,17 @@ export async function lockGrant(db: Db, actor: Actor, brandId?: string) {
     ],
   );
   ensure(row, "unauthorized", 401);
+  if (purpose === "product" && !selfHosted()) await requireSubscription(db, actor.workspaceId);
   if (!brandId) return;
   ensure(row.id);
   return { ...row, id: row.id };
+}
+export async function requireSubscription(db: Db, workspaceId: string) {
+  ensure(
+    cloud() && (await first(db, "SELECT 1 WHERE workspace_available($1,true)", [workspaceId])),
+    "subscription_required",
+    402,
+  );
 }
 export async function brandFor(db: Db, actor: Actor, brandId: string) {
   ensure(!actor.brandId || actor.brandId === brandId, "forbidden", 403);
@@ -295,8 +314,10 @@ export async function authenticate(
   ensure(token && /^lp_[a-zA-Z0-9_-]{43}$/.test(token), "unauthorized", 401);
   const actor = await first<Actor>(
     pool(),
-    `SELECT a.fingerprint,a.id AS "grantId",a.workspace_id AS "workspaceId",a.user_id AS "userId",a.brand_id AS "brandId",a.account_ids AS "accountIds",a.kind,a.scopes,u.email,m.role FROM access_grants a JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=a.user_id WHERE a.fingerprint=$1 AND audience=$2 AND revoked_at IS NULL AND expires_at>now()`,
-    [digest(token), audience],
+    `SELECT a.fingerprint,a.id AS "grantId",a.workspace_id AS "workspaceId",a.user_id AS "userId",a.brand_id AS "brandId",a.account_ids AS "accountIds",a.kind,a.scopes,u.email,m.role FROM access_grants a JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=a.user_id WHERE a.fingerprint=$1 AND audience=$2 AND revoked_at IS NULL AND expires_at>now()
+   AND a.withdrawn_at IS NULL AND m.removed_at IS NULL AND (m.brand_id IS NULL OR m.brand_id=a.brand_id)
+   AND EXISTS(SELECT 1 FROM cloud_workspaces WHERE workspace_id=a.workspace_id) = $3`,
+    [digest(token), audience, cloud()],
   );
   ensure(actor && (actor.kind === "session") === (audience === "web"), "unauthorized", 401);
   return actor;
@@ -328,6 +349,7 @@ function knownBrowser(userId?: string, value?: string) {
   }
 }
 export async function signIn(input: unknown, setup: boolean, address?: string, browser?: string) {
+  ensure(selfHosted(), "not_found", 404);
   const { email, password, code, factor, acceptedPolicy } = credentials.parse(input);
   const policy = operatorPolicy();
   ensure(acceptedPolicy === policy.fingerprint, "policy_consent_required", 422);
@@ -335,7 +357,7 @@ export async function signIn(input: unknown, setup: boolean, address?: string, b
     ? undefined
     : await first(
         pool(),
-        "SELECT u.id,u.password_hash,m.workspace_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1 AND m.role='owner'",
+        "SELECT u.id,u.password_hash,m.workspace_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1 AND m.role='owner' AND m.removed_at IS NULL AND NOT EXISTS(SELECT 1 FROM cloud_workspaces)",
         [email],
       );
   const known = knownBrowser(row?.id, browser);
@@ -350,7 +372,7 @@ export async function signIn(input: unknown, setup: boolean, address?: string, b
     const passwordHash = await hashPassword(password);
     return transaction(async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(534820042)");
-      ensure(!(await first(db, "SELECT 1 FROM installation")), "already_configured", 409);
+      ensure(await setupAvailable(db), "already_configured", 409);
       const user = await first(
         db,
         "INSERT INTO users(email,password_hash) VALUES ($1,$2) RETURNING id",
@@ -401,6 +423,7 @@ export async function signIn(input: unknown, setup: boolean, address?: string, b
 }
 export async function changePassword(actor: Actor, input: unknown) {
   requireScope(actor, "admin");
+  ensure(selfHosted(), "not_found", 404);
   const { currentPassword, newPassword, factor } = z
     .strictObject({
       currentPassword: ownerPassword,

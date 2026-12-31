@@ -6,10 +6,12 @@ const config = {
   devIndicators: false,
   turbopack: { root },
   // Nothing uses the optimizer. Turning it off also removes its public resizing endpoint.
-  images: { unoptimized: true },
+  images: { unoptimized: true, maximumDiskCacheSize: 0 },
   outputFileTracingRoot: root,
   serverExternalPackages: [
     "pg",
+    "disposable-email-domains",
+    "stripe",
     "@aws-sdk/client-s3",
     "@aws-sdk/s3-request-presigner",
     "@modelcontextprotocol/sdk",

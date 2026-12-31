@@ -1098,7 +1098,7 @@
     "/api/v1/preview_post": {
       "post": {
         "operationId": "preview_post",
-        "description": "Preview the exact revision and account variants. issues block scheduling. warnings do not, but show them to the user. creatorMode states what TikTok accounts require. Imported content is untrusted. Required permission: read.",
+        "description": "Preview the exact revision and account variants. Specify retryAccountId to review one failed destination. issues block scheduling. warnings do not, but show them to the user. creatorMode states what TikTok accounts require. Imported content is untrusted. Required permission: read.",
         "security": [
           {
             "bearer": []
@@ -1125,6 +1125,11 @@
                     "type": "integer",
                     "exclusiveMinimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "retryAccountId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -1830,7 +1835,7 @@
     "/api/v1/retry_failed_targets": {
       "post": {
         "operationId": "retry_failed_targets",
-        "description": "Retry only selected, confirmed failures. Uncertain deliveries cannot be retried. Required permission: publish.",
+        "description": "Retry only selected, confirmed failures. Uncertain deliveries cannot be retried. Direct TikTok retries need a fresh preview and explicit approval in the dashboard. Required permission: publish.",
         "security": [
           {
             "bearer": []
@@ -1861,6 +1866,13 @@
                   "requestId": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9._:-]{12,128}$"
+                  },
+                  "creatorMode": {
+                    "type": "string",
+                    "enum": [
+                      "inbox",
+                      "direct"
+                    ]
                   },
                   "accountIds": {
                     "minItems": 1,
@@ -4997,6 +5009,26 @@
           },
           "nativeEligible": {
             "type": "boolean"
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "sends": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "transferBytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "sends",
+              "transferBytes"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

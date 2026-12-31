@@ -1,3 +1,4 @@
+import { cloud } from "./deployment";
 import type { Brand, Content, Input } from "../contracts/index";
 import { first, pool, transaction, type Db } from "../db/index";
 import { external, externalUrl, type Transport } from "./outgoing";
@@ -335,7 +336,7 @@ export async function readFeed(transport: Transport = external, now = new Date()
     pool(),
     `UPDATE rss_feeds SET lease_until=$1::timestamptz+interval '3 minutes',next_at=$1::timestamptz+interval '30 minutes'
      WHERE id=(SELECT f.id FROM rss_feeds f JOIN workspaces w ON w.id=f.workspace_id
-       WHERE f.state='active' AND NOT w.paused AND f.next_at<=$1 AND (f.lease_until IS NULL OR f.lease_until<$1)
+       WHERE f.state='active' AND NOT w.paused AND workspace_available(w.id,${cloud()}) AND f.next_at<=$1 AND (f.lease_until IS NULL OR f.lease_until<$1)
        ORDER BY f.next_at,f.id FOR UPDATE OF f SKIP LOCKED LIMIT 1)
      RETURNING id,workspace_id AS "workspaceId",brand_id AS "brandId",grant_id AS "grantId",url,template,
       account_ids AS "accountIds",queue_id AS "queueId",etag,modified,checked_at IS NULL AS fresh,

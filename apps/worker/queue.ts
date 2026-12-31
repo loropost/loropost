@@ -1,7 +1,9 @@
+import { cloud } from "../../packages/core/deployment";
+import { approvedNetworks } from "../../packages/core/cloud/networks";
 import { randomUUID } from "node:crypto";
 import { effectiveContent } from "../../packages/contracts/index";
 import { deliveryWindowMs } from "../../packages/core/runtime";
-import { pool, first, transaction } from "../../packages/db/index";
+import { pool, first, transaction, type Db } from "../../packages/db/index";
 import {
   AppError,
   demoEnabled,
@@ -37,7 +39,47 @@ const commentWindowMs = 6 * 3600000;
 // Session logout preserves owner approvals. A revoked machine grant must stop its retries.
 const retryAuthorized = `(t.retry_grant_id IS NULL OR EXISTS(
   SELECT 1 FROM access_grants retry WHERE retry.id=t.retry_grant_id AND retry.workspace_id=t.workspace_id
-  AND (retry.kind='session' OR retry.revoked_at IS NULL)))`;
+  AND retry.withdrawn_at IS NULL AND (retry.kind='session' OR retry.revoked_at IS NULL)))`;
+// Under a simultaneous burst, walk workspaces in least-recently-served
+// order and look up a single candidate in each queue. Sorting the entire
+// backlog (including post bodies) on every claim is prohibitively expensive.
+// For a quiet queue the global due-time index is cheaper, including when
+// almost all tenants have nothing scheduled.
+async function cloudCandidate(db: Db, options: Options, now: Date) {
+  const active = await first(
+    db,
+    `SELECT count(*)::int AS n FROM (
+ SELECT 1 FROM post_targets WHERE state IN ('queued','processing','sending')
+ AND run_at<=$1 AND (lease_until IS NULL OR lease_until<clock_timestamp())
+ AND ($2::uuid IS NULL OR workspace_id=$2) LIMIT 65) due`,
+    [now, options.workspaceId],
+  );
+  if (!active?.n) return;
+  const eligible = `t.state IN ('queued','processing','sending') AND t.run_at<=$1
+ AND (t.lease_until IS NULL OR t.lease_until<clock_timestamp())
+ AND a.state='active' AND NOT w.paused
+ AND CASE WHEN b.simulated THEN $3::boolean ELSE a.network=ANY($4::text[])
+ AND (c.status IN ('internal','review') OR a.network=ANY($5::text[])) END`;
+  const subscribed = `c.suspended_at IS NULL AND c.closing_at IS NULL
+ AND (c.status='internal' OR (c.status IN ('trialing','active','review') AND c.paid_until>statement_timestamp()))
+ AND ($2::uuid IS NULL OR c.workspace_id=$2)`;
+  const joins = `JOIN workspaces w ON w.id=t.workspace_id
+ JOIN brands b ON b.id=t.brand_id JOIN social_accounts a ON a.id=t.account_id`;
+  const sparse = `SELECT t.id FROM post_targets t ${joins} JOIN cloud_workspaces c ON c.workspace_id=t.workspace_id
+ WHERE ${eligible} AND ${subscribed} ORDER BY c.last_claim_at NULLS FIRST,t.run_at,t.id
+ LIMIT 1 FOR UPDATE OF t,c SKIP LOCKED`;
+  const burst = `SELECT candidate.id FROM cloud_workspaces c CROSS JOIN LATERAL (
+ SELECT t.id FROM post_targets t ${joins} WHERE t.workspace_id=c.workspace_id AND ${eligible}
+ ORDER BY t.run_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED) candidate
+ WHERE ${subscribed} ORDER BY c.last_claim_at NULLS FIRST,c.workspace_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`;
+  return first<{ id: string }>(db, active.n <= 64 ? sparse : burst, [
+    now,
+    options.workspaceId,
+    demoEnabled(),
+    options.live ? liveNetworks() : [],
+    approvedNetworks(),
+  ]);
+}
 async function claim(options: Options) {
   const maxDelay = deliveryWindowMs();
   if (maxDelay === null) return;
@@ -45,6 +87,8 @@ async function claim(options: Options) {
     seconds = options.leaseSeconds ?? 120;
   const now = options.now ?? new Date();
   return transaction(async (db) => {
+    const candidate = cloud() ? await cloudCandidate(db, options, now) : undefined;
+    if (cloud() && !candidate) return;
     const row = await first<ClaimRow>(
       db,
       `SELECT t.id,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",t.post_id AS "postId",t.account_id AS "accountId",
@@ -54,16 +98,30 @@ async function claim(options: Options) {
  a.network,a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,a.behavior,r.content,
  (p.revision=t.revision AND p.status='scheduled' AND ${retryAuthorized} AND EXISTS(
  SELECT 1 FROM approvals ok JOIN access_grants g ON ok.grant_id=g.id WHERE ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL
- AND ok.scheduled_at=p.scheduled_at AND (g.kind='session' OR g.revoked_at IS NULL))) AS approved
+ AND ok.scheduled_at=p.scheduled_at AND g.withdrawn_at IS NULL AND (g.kind='session' OR g.revoked_at IS NULL))) AS approved
  FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN post_revisions r ON r.post_id=t.post_id AND r.revision=t.revision
  JOIN workspaces w ON w.id=t.workspace_id JOIN brands b ON b.id=t.brand_id JOIN social_accounts a ON a.id=t.account_id
- WHERE t.state IN ('queued','processing','sending') AND t.run_at<=$1 AND (t.lease_until IS NULL OR t.lease_until<clock_timestamp())
+ ${cloud() ? "JOIN cloud_workspaces c ON c.workspace_id=w.id" : ""}
+ WHERE ${cloud() ? "t.id=$6 AND " : ""}workspace_available(w.id,${cloud()}) AND t.state IN ('queued','processing','sending') AND t.run_at<=$1 AND (t.lease_until IS NULL OR t.lease_until<clock_timestamp())
  AND a.state='active' AND NOT w.paused AND ($2::uuid IS NULL OR t.workspace_id=$2)
  AND CASE WHEN b.simulated THEN $3::boolean ELSE a.network=ANY($4::text[]) END
- ORDER BY t.run_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1`,
-      [now, options.workspaceId, demoEnabled(), options.live ? liveNetworks() : []],
+ AND ${cloud() ? "(b.simulated OR c.status IN ('internal','review') OR a.network=ANY($5::text[]))" : "$5::text[] IS NOT NULL"}
+ ORDER BY t.run_at,t.id FOR UPDATE OF t${cloud() ? ",c" : ""} SKIP LOCKED LIMIT 1`,
+      [
+        now,
+        options.workspaceId,
+        demoEnabled(),
+        options.live ? liveNetworks() : [],
+        approvedNetworks(),
+        ...(candidate ? [candidate.id] : []),
+      ],
     );
     if (!row) return;
+    if (cloud())
+      await db.query(
+        "UPDATE cloud_workspaces SET last_claim_at=clock_timestamp() WHERE workspace_id=$1",
+        [row.workspaceId],
+      );
     const operation =
       row.state === "sending" ? "reconcile" : row.state === "processing" ? "poll" : "send";
     const expired = (time: number, windowMs: number) =>
@@ -191,8 +249,8 @@ async function claim(options: Options) {
             `SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id AND p.revision=t.revision AND p.status='scheduled'
  JOIN social_accounts a ON a.id=t.account_id AND a.state='active' JOIN workspaces w ON w.id=t.workspace_id AND NOT w.paused
  JOIN approvals ok ON ok.post_id=t.post_id AND ok.revision=t.revision AND ok.scheduled_at=p.scheduled_at AND ok.invalidated_at IS NULL
- JOIN access_grants g ON g.id=ok.grant_id AND (g.kind='session' OR g.revoked_at IS NULL)
- WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending' AND ${retryAuthorized}
+ JOIN access_grants g ON g.id=ok.grant_id AND g.withdrawn_at IS NULL AND (g.kind='session' OR g.revoked_at IS NULL)
+ WHERE workspace_available(w.id,${cloud()}) AND t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.state='sending' AND ${retryAuthorized}
    AND a.grant_id IS NOT DISTINCT FROM $3 AND a.remote_id=$4`,
             [row.id, lease, row.grantId, row.remoteId],
           ),

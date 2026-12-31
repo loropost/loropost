@@ -25,7 +25,16 @@ export function Creator({
   });
   if (error) return <p className="error">{error}</p>;
   if (!creator) return <Spinner />;
+  if (creator.mode === "direct" && !creator.options.length)
+    return (
+      <p role="alert" className="error">
+        {t("creator_unavailable")}
+      </p>
+    );
   const change = update;
+  const commercialPrivacy = (value: string) =>
+    ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"].includes(value);
+  const restricted = !!target.privacy && !commercialPrivacy(target.privacy);
   return (
     <>
       {creator.mode === "inbox" ? (
@@ -47,7 +56,12 @@ export function Creator({
             >
               <option value="">{t("select")}</option>
               {creator.options.map((value) => (
-                <option key={value} value={value} disabled={value === "SELF_ONLY" && target.branded}>
+                <option
+                  key={value}
+                  value={value}
+                  disabled={!commercialPrivacy(value) && target.branded}
+                  title={!commercialPrivacy(value) && target.branded ? t("privateLabel") : undefined}
+                >
                   {t(value)}
                 </option>
               ))}
@@ -101,13 +115,14 @@ export function Creator({
               <label className="check">
                 <input
                   type="checkbox"
-                  disabled={target.privacy === "SELF_ONLY"}
+                  disabled={restricted}
+                  title={restricted ? t("privateLabel") : undefined}
                   checked={!!target.branded}
                   onChange={(event) => change({ branded: event.target.checked })}
                 />
                 {t("branded")}
               </label>
-              {target.privacy === "SELF_ONLY" && <small>{t("privateLabel")}</small>}
+              {(restricted || target.branded) && <small>{t("privateLabel")}</small>}
               <small>
                 {t(
                   target.branded
@@ -125,7 +140,7 @@ export function Creator({
   );
 }
 export function Agreement({ branded }: { branded: boolean }) {
-  const { t } = useStudio();
+  const { t, language } = useStudio();
   return (
     <div className="flow">
       <p>{t("reviewTransfer")}</p>
@@ -141,7 +156,7 @@ export function Agreement({ branded }: { branded: boolean }) {
             >
               {t("policy")}
             </a>{" "}
-            ·{" "}
+            {language === "es" ? "y" : "and"}{" "}
           </>
         )}
         <a
@@ -152,6 +167,7 @@ export function Agreement({ branded }: { branded: boolean }) {
         >
           {t("music")}
         </a>
+        .
       </p>
     </div>
   );

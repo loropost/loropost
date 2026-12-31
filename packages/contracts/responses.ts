@@ -154,6 +154,7 @@ const preview = z.strictObject({
   ),
   creatorMode: z.enum(["direct", "inbox"]).optional(),
   nativeEligible: flag,
+  usage: z.strictObject({ sends: integer, transferBytes: integer }).optional(),
 });
 const batch = z.strictObject({
   valid: flag,

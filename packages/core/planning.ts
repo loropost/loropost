@@ -1,3 +1,4 @@
+import { cloud } from "./deployment";
 import { randomInt } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
 import type { Brand, Content, Input } from "../contracts/index";
@@ -308,7 +309,7 @@ export async function approver(db: Db, grantId: string) {
     `SELECT g.fingerprint,g.id AS "grantId",g.workspace_id AS "workspaceId",g.user_id AS "userId",
       g.brand_id AS "brandId",g.account_ids AS "accountIds",g.kind,g.scopes,u.email,m.role
      FROM access_grants g JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=g.user_id
-     WHERE g.id=$1 AND (g.kind='session' OR g.revoked_at IS NULL) FOR SHARE OF g`,
+     WHERE g.id=$1 AND g.withdrawn_at IS NULL AND m.removed_at IS NULL AND (g.kind='session' OR g.revoked_at IS NULL) AND workspace_available(g.workspace_id,${cloud()}) FOR SHARE OF g,m`,
     [grantId],
   );
 }
@@ -337,7 +338,7 @@ export async function repeatOne(now = new Date()) {
       db,
       `SELECT ${recurrenceColumns},c.last_at AS "lastAt",c.grant_id AS "grantId",c.workspace_id AS "workspaceId",c.brand_id AS "brandId"
        FROM recurrences c JOIN workspaces w ON w.id=c.workspace_id JOIN access_grants g ON g.id=c.grant_id
-       WHERE c.state='active' AND NOT w.paused AND c.next_at<=$1
+       WHERE c.state='active' AND NOT w.paused AND workspace_available(w.id,${cloud()}) AND c.next_at<=$1
        ORDER BY c.next_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED FOR SHARE OF g SKIP LOCKED`,
       [new Date(now.getTime() + dayMs)],
     );

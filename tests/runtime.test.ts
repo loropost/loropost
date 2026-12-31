@@ -223,3 +223,60 @@ test("shared Meta credentials require distinct Instagram and Page configurations
   env.FACEBOOK_CONFIG_ID = "invalid";
   assert(configurationIssues().includes("FACEBOOK_CONFIG_ID"));
 });
+
+test("a Cloud launch preflight is strict without blocking account controls during an emergency pause", (t) => {
+  const env = isolated(t);
+  Object.assign(env, {
+    APP_URL: "https://studio.example.org",
+    PUBLIC_SITE_URL: "https://example.org",
+    TERMS_URL: "https://example.org/terms",
+    PRIVACY_URL: "https://example.org/privacy",
+    DATA_DELETION_URL: "https://example.org/deletion",
+    POLICY_VERSION: "1",
+    CLOUD_REGISTRATION: "open",
+    CLOUD_EMAIL: "true",
+    CLOUD_FROM: "team@example.org",
+    CLOUD_REPLY_TO: "help@example.org",
+    CLOUD_OPERATORS: "owner@example.org",
+    CLOUD_OPERATOR_TOTP: "A".repeat(32),
+    CLOUD_GOOGLE: "true",
+    GOOGLE_LOGIN_CLIENT_ID: "signin",
+    GOOGLE_LOGIN_CLIENT_SECRET: nonce(),
+    CLIENT_IP_HEADER: "x-real-ip",
+    DEPLOYMENT_MODE: "cloud",
+    DEMO_ENABLED: "false",
+    LIVE_PROVIDERS: "youtube",
+    CLOUD_PUBLIC_PROVIDERS: "youtube",
+    YOUTUBE_CLIENT_ID: "publish",
+    YOUTUBE_CLIENT_SECRET: nonce(),
+    DISABLE_DELIVERIES: "true",
+    CLOUD_BILLING_MODE: "live",
+    CLOUD_PUBLISH_LEGAL: "true",
+    CLOUD_LEGAL_NAME: "Sample",
+    CLOUD_LEGAL_ADDRESS: "Sample",
+    CLOUD_LEGAL_TAX_ID: "Sample",
+    STRIPE_SECRET_KEY: "sk_live_" + nonce(),
+    STRIPE_WEBHOOK_SECRET: "whsec_" + nonce(),
+    STRIPE_CREATOR_MONTH: "price_am",
+    STRIPE_CREATOR_YEAR: "price_ay",
+    STRIPE_PRO_MONTH: "price_bm",
+    STRIPE_PRO_YEAR: "price_by",
+    STRIPE_AGENCY_MONTH: "price_cm",
+    STRIPE_AGENCY_YEAR: "price_cy",
+  });
+  const preflight = () => configurationIssues("web", { launch: true });
+  assert.deepEqual(configurationIssues("web"), []);
+  assert.deepEqual(preflight(), ["DISABLE_DELIVERIES"]);
+  env.DISABLE_DELIVERIES = "false";
+  assert.deepEqual(preflight(), []);
+  env.GOOGLE_LOGIN_CLIENT_ID = env.YOUTUBE_CLIENT_ID;
+  env.STRIPE_SECRET_KEY = "sk_test_" + nonce();
+  env.PRIVACY_URL = "https://other.example.org/privacy";
+  delete env.CLOUD_OPERATOR_TOTP;
+  assert.deepEqual(preflight(), [
+    "CLOUD_BILLING_MODE",
+    "CLOUD_OPERATOR_TOTP",
+    "GOOGLE_LOGIN_CLIENT_ID",
+    "PRIVACY_URL",
+  ]);
+});

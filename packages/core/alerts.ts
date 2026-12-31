@@ -1,3 +1,4 @@
+import { cloud } from "./deployment";
 import { createHmac } from "node:crypto";
 import type { Brand, Input, Network } from "../contracts/index";
 import { first, pool, transaction, type Db } from "../db/index";
@@ -217,7 +218,7 @@ export async function sendAlert(transport: Transport = external, now = new Date(
        LEFT JOIN oauth_grants g ON g.id=s.grant_id LEFT JOIN post_targets t ON t.id=a.target_id
        LEFT JOIN posts p ON p.id=a.post_id
        LEFT JOIN post_revisions r ON r.post_id=p.id AND r.revision=COALESCE(t.revision,p.revision)
-       WHERE d.next_at<=$1 AND w.active ORDER BY d.next_at,d.alert_id FOR UPDATE OF d SKIP LOCKED LIMIT 1`,
+       WHERE d.next_at<=$1 AND w.active AND workspace_available(a.workspace_id,${cloud()}) ORDER BY d.next_at,d.alert_id FOR UPDATE OF d SKIP LOCKED LIMIT 1`,
       [now],
     );
     if (!row) return;

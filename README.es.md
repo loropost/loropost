@@ -10,6 +10,8 @@ Gestiona varias marcas desde un mismo calendario. Puedes preparar una publicaci�
 
 **Versión en desarrollo.** La instalación local incluye un simulador de Instagram, páginas de Facebook, YouTube, TikTok y LinkedIn. Los envíos reales vienen desactivados. Los conectores necesitan credenciales y pruebas con cuentas autorizadas antes de usarlos en producción.
 
+**Cloud en preparación** · [Despliegue cerrado](docs/cloud.md) · [Revisión de proveedores](docs/cloud-review.md) · [Migración y recuperación](docs/cloud-migration.md). Cloud tiene su propia base de datos, almacén y credenciales. Mantén tu instalación personal en modo autoalojado.
+
 ![Resumen de una marca ficticia con seis publicaciones programadas, tres borradores y una incidencia](docs/images/overview-es.png)
 
 [Guías de configuración en modo oscuro](docs/images/guides-es.png)

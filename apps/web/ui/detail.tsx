@@ -30,7 +30,106 @@ import {
 import { PostLabels, RepeatForm } from "./planning";
 import { UploadNotice } from "./policy";
 import { VariantSummary } from "./variant-summary";
-import { initialTime, instant, storedTiming, TimePicker } from "./composer";
+import { initialTime, instant, storedTiming, TimePicker, type Review } from "./composer";
+import { Agreement } from "./creator";
+
+function RetryTikTok({
+  target,
+  post,
+  busy,
+  perform,
+}: {
+  target: Target;
+  post: Post;
+  busy: boolean;
+  perform: (work: () => Promise<unknown>) => void;
+}) {
+  const { brand, t } = useStudio();
+  const [review, setReview] = useState<Review>();
+  const [accepted, setAccepted] = useState(false);
+  const query = { brandId: brand.id, postId: post.id, revision: post.revision };
+  const variant = review?.variants.find((v) => v.accountId === target.accountId);
+  const refresh = () =>
+    perform(async () => {
+      setAccepted(false);
+      setReview(undefined);
+      setReview(await api<Review>("preview_post", { ...query, retryAccountId: target.accountId }));
+      return false;
+    });
+  if (!review || !variant)
+    return (
+      <button className="secondary" disabled={busy} onClick={refresh}>
+        {t("reviewRetry")}
+      </button>
+    );
+  return (
+    <div className="flow">
+      <strong>{variant.account}</strong>
+      <div className="preview-media">
+        {variant.mediaIds.map((id) => (
+          <video
+            controls
+            playsInline
+            key={id}
+            preload="metadata"
+            className="preview-file"
+            src={"/api/media/" + id + "?original"}
+          />
+        ))}
+      </div>
+      <p dir="auto" className="multiline">
+        {variant.text}
+      </p>
+      <VariantSummary network="tiktok" variant={variant} direct={review.creatorMode === "direct"} />
+      {review.issues.map((i) => (
+        <p className="error" key={i.code}>
+          {t(i.code)}
+        </p>
+      ))}
+      {review.warnings.map((i) => (
+        <p className="warning" key={i.code}>
+          {t(i.code)}
+        </p>
+      ))}
+      {review.valid && review.creatorMode && (
+        <>
+          <p>{t("retryNowNotice")}</p>
+          <Agreement branded={!!variant.branded} />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={accepted}
+              onChange={(event) => setAccepted(event.target.checked)}
+            />
+            {t(review.creatorMode === "inbox" ? "inboxConsent" : "directConsent")}
+          </label>
+          <button
+            className="primary"
+            disabled={!accepted || busy}
+            onClick={() =>
+              perform(async () => {
+                setAccepted(false);
+                setReview(undefined);
+                await api("retry_failed_targets", {
+                  ...query,
+                  accountIds: [target.accountId],
+                  creatorMode: review.creatorMode,
+                  requestId: requestId(),
+                });
+              })
+            }
+          >
+            <RotateCcw size={15} />
+            {t("retryNow")}
+          </button>
+        </>
+      )}
+      <button type="button" className="text-btn" disabled={busy} onClick={refresh}>
+        {t("refresh")}
+      </button>
+    </div>
+  );
+}
 export function Detail({ id, close }: { id: string; close: () => void }) {
   const { brand, edit, inspect, t, language, refresh, notify, navigate } = useStudio();
   const query = { brandId: brand.id, postId: id };
@@ -350,24 +449,33 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                         ))}
                       </details>
                     )}
-                    {target.state === "failed" && (
-                      <button
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          perform(() =>
-                            api("retry_failed_targets", {
-                              ...base,
-                              requestId: requestId(),
-                              accountIds: [target.accountId],
-                            }),
-                          )
-                        }
-                      >
-                        <RotateCcw size={15} />
-                        {t("retryFailed")}
-                      </button>
-                    )}
+                    {target.state === "failed" &&
+                      (target.network === "tiktok" && !brand.simulated ? (
+                        <RetryTikTok
+                          target={target}
+                          post={post}
+                          busy={busy}
+                          perform={perform}
+                          key={post.revision + "-" + target.attempt}
+                        />
+                      ) : (
+                        <button
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            perform(() =>
+                              api("retry_failed_targets", {
+                                ...base,
+                                requestId: requestId(),
+                                accountIds: [target.accountId],
+                              }),
+                            )
+                          }
+                        >
+                          <RotateCcw size={15} />
+                          {t("retryFailed")}
+                        </button>
+                      ))}
                     {["uncertain", "action_required"].includes(target.state) && (
                       <button className="secondary" onClick={() => setResolve(target)}>
                         {t("resolve")}

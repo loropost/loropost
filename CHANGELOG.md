@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Closed Cloud preview
+
+- Separate authorized Cloud deployments from self-hosted installations. Add verified sign-in, paid workspaces, member roles, private storage, operator controls, account exports, withdrawal receipts and workspace closure.
+- Gate each network independently. Add manual creator review and verified TikTok transfers, usage reservations, fair dispatch and Stripe Managed Payments integration.
+- Add a bilingual public site, [operator guide](docs/cloud.md), [review matrix](docs/cloud-review.md) and [portable migration guide](docs/cloud-migration.md). Public registration, live checkout and provider publication require separate configuration and authorization.
+
 ### Licensing
 
 - The platform is now source-available under the [Elastic License 2.0](LICENSE). Self-hosting remains free. Offering a substantial set of LoroPost features to third parties as a hosted or managed service requires separate authorization.

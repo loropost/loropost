@@ -1,5 +1,6 @@
+import { setupAvailable } from "@loro/core/deployment";
 import type { NextRequest } from "next/server";
-import { first, pool, transaction } from "@loro/db/index";
+import { pool, transaction } from "@loro/db/index";
 import { ensure, signIn, changePassword, audit, lockGrant, clientAddress } from "@loro/core/security";
 import {
   access,
@@ -12,8 +13,8 @@ import {
 } from "../../../server/http";
 export async function GET(request: NextRequest) {
   try {
-    if (!(await first(pool(), "SELECT 1 FROM installation"))) return reply({ setup: true });
-    const actor = await access(request, "web");
+    if (await setupAvailable(pool())) return reply({ setup: true });
+    const actor = await access(request, "web", "account");
     return reply({ email: actor.email });
   } catch (error) {
     return failure(error);
@@ -30,10 +31,10 @@ export async function POST(request: NextRequest) {
       return setSession(reply({ ok: true }), result.token);
     }
     if (action === "logout") {
-      const actor = await access(request, "web");
+      const actor = await access(request, "web", "account");
       await transaction(async (db) => {
         await db.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [actor.userId]);
-        await lockGrant(db, actor);
+        await lockGrant(db, actor, undefined, "account");
         await db.query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [actor.grantId]);
         await audit(db, actor, "sign_out", actor.userId);
       });

@@ -51,6 +51,7 @@ export const removeObject = (key: string) =>
   storage().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }), {
     abortSignal: AbortSignal.timeout(20000),
   });
+import { reserveUpload } from "./cloud/quotas";
 export async function beginUpload(db: Db, actor: Actor, input: Input<"create_upload">) {
   const limit = Math.min(2048, Number(process.env.MAX_UPLOAD_MB || 512));
   ensure(input.size <= limit * 1024 * 1024, "file_too_large", 413);
@@ -77,6 +78,7 @@ export async function beginUpload(db: Db, actor: Actor, input: Input<"create_upl
     "INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,size_bytes,mime) VALUES ($1,$2,$3,$4,$5,$6,$7)",
     [id, actor.workspaceId, input.brandId, input.name, key, input.size, input.mime],
   );
+  await reserveUpload(db, actor.workspaceId, id, input.size);
   return { mediaId: id };
 }
 export async function uploadUrl(db: Db, actor: Actor, brandId: string, id: string) {
@@ -86,17 +88,20 @@ export async function uploadUrl(db: Db, actor: Actor, brandId: string, id: strin
     [actor.workspaceId, brandId, id],
   );
   ensure(row, "upload_expired", 410);
+  return { mediaId: id, ...(await signedUpload(row.object_key, Number(row.size_bytes), row.mime)) };
+}
+export async function signedUpload(key: string, size: number, mime: string) {
   const put = new PutObjectCommand({
     Bucket: bucket(),
-    Key: row.object_key,
-    ContentLength: Number(row.size_bytes),
-    ContentType: row.mime,
+    Key: key,
+    ContentLength: size,
+    ContentType: mime,
   });
   const url = await getSignedUrl(storage(true), put, {
     expiresIn: 600,
     signableHeaders: new Set(["content-type", "content-length"]),
   });
-  return { mediaId: id, url, headers: { "Content-Type": row.mime }, expiresIn: 600 };
+  return { url, headers: { "Content-Type": mime }, expiresIn: 600 };
 }
 export async function completeUpload(db: Db, actor: Actor, input: Input<"complete_upload">) {
   const row = await first(

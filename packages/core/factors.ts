@@ -1,3 +1,4 @@
+import { selfHosted } from "./deployment";
 import { randomBytes } from "node:crypto";
 import { TOTP, Secret } from "otpauth";
 import { renderSVG } from "uqr";
@@ -85,6 +86,7 @@ export async function consumeFactor(db: Db, userId: string, value?: string) {
 }
 export async function manageFactor(actor: Actor, input: unknown) {
   requireScope(actor, "admin");
+  ensure(selfHosted(), "not_found", 404);
   const action = actions.parse(input);
   if (action.action !== "status") await limit("factor:" + actor.userId, 8, 300);
   return transaction(async (db) => {

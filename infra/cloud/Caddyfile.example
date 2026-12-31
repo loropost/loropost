@@ -1,0 +1,7 @@
+# Replace both hostnames. Caddy is the only public listener.
+# No access log containing authorization callbacks or media query strings.
+app.example.org, example.org {
+  reverse_proxy 127.0.0.1:3410 {
+    header_up X-Real-IP {remote_host}
+  }
+}

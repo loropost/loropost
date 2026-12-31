@@ -1,4 +1,6 @@
+import { selfHosted } from "@loro/core/deployment";
 import {
+  requireSubscription,
   AppError,
   authenticate,
   browserSeconds,
@@ -7,6 +9,7 @@ import {
   origin,
   publicError,
 } from "@loro/core/security";
+import { pool } from "@loro/db/index";
 import { recoveryAction } from "@loro/contracts/recovery";
 import { NextRequest, NextResponse } from "next/server";
 export const cookieName = () => (origin().startsWith("https://") ? "__Host-loropost" : "loropost");
@@ -59,7 +62,11 @@ export async function json(request: Request, max?: number) {
   );
   return JSON.parse(await readBody(request, max));
 }
-export async function access(request: NextRequest, channel: "web" | "mcp" | "api" = "api") {
+export async function access(
+  request: NextRequest,
+  channel: "web" | "mcp" | "api" = "api",
+  purpose: "product" | "account" = "product",
+) {
   const bearer = request.headers.get("authorization");
   const session = bearer === null && channel !== "mcp";
   checkOrigin(request, session && request.method !== "GET");
@@ -69,6 +76,7 @@ export async function access(request: NextRequest, channel: "web" | "mcp" | "api
     : bearer?.match(/^Bearer (\S+)$/i)?.[1];
   const actor = await authenticate(token, session ? "web" : channel);
   await limit("access:" + actor.grantId, session ? 600 : 240);
+  if (!selfHosted() && purpose === "product") await requireSubscription(pool(), actor.workspaceId);
   return actor;
 }
 export function setSession(response: NextResponse, token: string, browser?: string) {
