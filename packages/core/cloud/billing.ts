@@ -143,7 +143,12 @@ export async function verifyCatalog(stripe: Stripe) {
   if (process.env.STRIPE_RECOVERY_COUPON) await checkCoupon(stripe);
 }
 function trustedPaymentUrl(value: string | null, hostname: string) {
-  ensure(value && new URL(value).origin === "https://" + hostname, "billing_unavailable", 502);
+  const url = value && URL.parse(value);
+  ensure(
+    value && url && url.origin === "https://" + hostname && !url.username && !url.password,
+    "billing_unavailable",
+    502,
+  );
   return value;
 }
 type OwnerSpace = {
@@ -179,12 +184,25 @@ export async function billing(
     const row = await transaction((db) => billingLock(db, actor));
     ensure(row.customer_id && row.subscription_id, "no_subscription", 409);
     if (input.action === "portal") {
-      if (!process.env.STRIPE_PORTAL_CONFIGURATION) return { url: "https://app.link.com/" };
+      const configuration = process.env.STRIPE_PORTAL_CONFIGURATION;
+      if (!configuration) return { url: "https://app.link.com/" };
+      const returnUrl = origin() + "/?cloud=billing";
       const portal = await stripe.billingPortal.sessions.create({
-        configuration: process.env.STRIPE_PORTAL_CONFIGURATION,
+        configuration,
         customer: row.customer_id,
-        return_url: origin() + "/?cloud=billing",
+        return_url: returnUrl,
       });
+      // The portal URL is a short-lived credential. Both modes use the same host.
+      ensure(
+        portal.livemode === liveBilling() &&
+          portal.customer === row.customer_id &&
+          (typeof portal.configuration === "string"
+            ? portal.configuration
+            : portal.configuration?.id) === configuration &&
+          portal.return_url === returnUrl,
+        "billing_unavailable",
+        502,
+      );
       return { url: trustedPaymentUrl(portal.url, "billing.stripe.com") };
     }
     const cancel = input.action === "cancel";

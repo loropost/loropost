@@ -51,6 +51,7 @@ async function customer() {
     trial_end: Math.floor(Date.now() / 1000) + 86350,
     latest_invoice: { status: "paid" },
     cancel_at_period_end: false,
+    cancel_at: null as number | null,
     created: Math.floor(Date.now() / 1000),
   };
   const session = {
@@ -104,6 +105,7 @@ async function customer() {
       update: async (id: string, params: { cancel_at_period_end: boolean }) => {
         assert.equal(id, sub.id);
         sub.cancel_at_period_end = params.cancel_at_period_end;
+        if (!params.cancel_at_period_end) sub.cancel_at = null;
         return sub;
       },
     },
@@ -215,6 +217,95 @@ test("a signed, correlated Checkout is the only activation path, replay and dela
   ]);
   assert.equal(row?.n, 1);
 });
+test("the webhook rejects a former signing secret, unsigned payloads, Connect and live events in test mode", () => {
+  const stripe = stripeClient();
+  const sign = (payload: string, key = secret) =>
+    stripe.webhooks.generateTestHeaderString({ payload, secret: key });
+  const event = { type: "invoice.paid", id: "evt_" + randomUUID(), livemode: false };
+  const payload = JSON.stringify(event);
+  assert.throws(() => verifyEvent(stripe, payload, null), /invalid_signature/);
+  assert.throws(() => verifyEvent(stripe, payload, sign(payload, nonce())), /invalid_signature/);
+  for (const change of [{ livemode: true }, { account: "acct_" + randomUUID() }]) {
+    const body = JSON.stringify({ ...event, ...change });
+    assert.throws(() => verifyEvent(stripe, body, sign(body)), /invalid_event/);
+  }
+  assert.equal(verifyEvent(stripe, payload, sign(payload)).id, event.id);
+});
+
+test("a portal session must match the workspace customer, billing mode, portal settings and return URL", async (t) => {
+  const f = await customer();
+  t.after(f.space.dispose);
+  const configuration = "bpc_" + nonce();
+  const options = {
+    customer: f.sub.customer,
+    configuration,
+    return_url: "https://studio.example.org/?cloud=billing",
+  };
+  const portal = { ...options, livemode: false, url: "https://billing.stripe.com/p/session/example" };
+  const open = () => f.call({ action: "portal" });
+  await assert.rejects(open(), /no_subscription/);
+  await f.call({ action: "checkout", plan: "creator", cadence: "month", offer: "trial", locale: "es" });
+  await receiveEvent(f.server, f.event("checkout.session.completed"));
+  assert.equal((await open()).url, "https://app.link.com/");
+  process.env.STRIPE_PORTAL_CONFIGURATION = configuration;
+  t.after(() => {
+    delete process.env.STRIPE_PORTAL_CONFIGURATION;
+  });
+  let response: Partial<Stripe.BillingPortal.Session> = portal;
+  f.server.billingPortal = {
+    sessions: {
+      create: async (params: Stripe.BillingPortal.SessionCreateParams) => {
+        assert.deepEqual(params, options);
+        return response;
+      },
+    },
+  } as unknown as Stripe["billingPortal"];
+  assert.equal((await open()).url, portal.url);
+  response = { ...portal, configuration: { id: configuration } as Stripe.BillingPortal.Configuration };
+  assert.equal((await open()).url, portal.url);
+  for (const change of [
+    { customer: "cus_other" },
+    { livemode: true },
+    { configuration: "bpc_other" },
+    { return_url: "https://example.org/" },
+    { url: "https://billing.stripe.com.example.org/" },
+    { url: "https://unexpected@billing.stripe.com/p/session/example" },
+    { url: "invalid" },
+  ]) {
+    response = { ...portal, ...change };
+    await assert.rejects(open(), /billing_unavailable/);
+  }
+});
+
+test("a dated portal cancellation stops reminders and reactivation restores the original trial", async (t) => {
+  const { space, call, server, sub, event, state } = await customer();
+  t.after(space.dispose);
+  await call({ action: "checkout", plan: "creator", cadence: "month", offer: "trial", locale: "es" });
+  await receiveEvent(server, event("checkout.session.completed"));
+  assert.equal(await remindTrial(), true);
+  // The portal can supply an explicit timestamp with cancel_at_period_end still false.
+  sub.cancel_at = sub.trial_end - 600;
+  const delayed = event("customer.subscription.updated", { ...sub });
+  await receiveEvent(server, event("customer.subscription.updated", sub));
+  const canceled = await state();
+  assert(canceled.enabled && canceled.cancelAtEnd);
+  assert.equal(canceled.until?.valueOf(), sub.cancel_at * 1000);
+  assert.equal(await remindTrial(), false);
+  const pending = () =>
+    pool().query("SELECT 1 FROM cloud_mail WHERE dedupe=$1 AND sent_at IS NULL", ["trial:" + sub.id]);
+  assert.equal((await pending()).rowCount, 0);
+  await call({ action: "resume" });
+  await receiveEvent(server, delayed);
+  const resumed = await state();
+  assert(resumed.enabled && !resumed.cancelAtEnd);
+  assert.equal(resumed.until?.valueOf(), sub.trial_end * 1000);
+  assert.equal(await remindTrial(), true);
+  assert.equal(await remindTrial(), false);
+  assert.equal((await pending()).rowCount, 1);
+  await call({ action: "cancel" });
+  assert.equal((await pending()).rowCount, 0);
+});
+
 test("the 80% offer is monthly, one-time, limited to a dismissed checkout and replaces the trial", async (t) => {
   const f = await customer();
   t.after(f.space.dispose);
