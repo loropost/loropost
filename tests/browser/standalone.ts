@@ -56,6 +56,9 @@ export async function standalone(
   ].filter(Boolean);
   const providers = {
     ...(options.directTikTok ? { TIKTOK_MODE: "direct" } : {}),
+    ...(options.mode === "cloud" && options.localTikTok
+      ? { TIKTOK_PULL_PREFIX: "https://media.example.invalid/" }
+      : {}),
     LIVE_PROVIDERS: live.join(","),
     ...(live.length ? { DISABLE_DELIVERIES: "true" } : {}),
     ...(options.localYouTube

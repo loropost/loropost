@@ -158,6 +158,42 @@ test("Cloud account, plans and recovery offer work in both languages and fit a p
   }
 });
 
+test("Cloud distinguishes disabled delivery from a stopped worker in both languages", async ({
+  page,
+}) => {
+  const app = await standalone(true, false, { mode: "cloud", localTikTok: true, directTikTok: true });
+  try {
+    await app.signInCloud(page);
+    await page.getByPlaceholder("Senda Studio").fill("Test studio");
+    await page.getByRole("button", { name: /Live accounts/ }).click();
+    await page.getByRole("button", { name: "Create brand" }).click();
+    const notice = page.locator(".delivery-notice");
+    await expect(notice).toContainText("The service is running. Publishing is disabled");
+    await page.getByRole("link", { name: "Connections" }).click();
+    await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Language" }).click();
+    await expect(notice).toContainText("El servicio está activo. Los envíos están desactivados");
+    await page.getByRole("link", { name: "Ajustes" }).click();
+    await page.getByRole("button", { name: "Estado del sistema" }).click();
+    await expect(page.locator(".health-summary")).toBeVisible();
+    await expect(page.getByText(/Los envíos están desactivados para esta marca/)).toHaveCount(1);
+    await app.stopWorker();
+    await page.reload();
+    await expect(notice).toContainText(
+      "El procesamiento de archivos y los envíos no están disponibles",
+    );
+    await page.getByRole("button", { name: "Idioma" }).click();
+    await expect(notice).toContainText("File processing and publishing are temporarily unavailable");
+    await expect(notice).not.toContainText("Start the worker");
+    await app.startWorker();
+    await page.reload();
+    await expect(notice).toContainText("The service is running. Publishing is disabled");
+    expect((await app.db.query("SELECT count(*)::int AS n FROM post_targets")).rows[0].n).toBe(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test("Cloud blocks stale tabs after workspace changes, including checkout and full exports", async ({
   page,
 }) => {

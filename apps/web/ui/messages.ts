@@ -244,6 +244,10 @@ export const messages = {
     "Start the worker to process uploads and scheduled deliveries.",
     "Inicia el servicio de publicación para procesar archivos y envíos.",
   ],
+  cloudOfflineDetail: [
+    "File processing and publishing are temporarily unavailable. Check your calendar before retrying a post.",
+    "El procesamiento de archivos y los envíos no están disponibles temporalmente. Revisa el calendario antes de repetir un envío.",
+  ],
   paused: ["Paused", "En pausa"],
   pause: ["Pause", "Pausar"],
   resume: ["Resume", "Reanudar"],
@@ -1322,8 +1326,8 @@ export const messages = {
   deliveryReady: ["Workers with delivery enabled", "Publicadores con envíos habilitados"],
   workersRunning: ["Workers online", "Publicadores activos"],
   workerNoSend: [
-    "No worker can deliver right now. Check the service and its delivery settings.",
-    "No hay publicadores disponibles. Revisa el servicio y la configuración de envíos.",
+    "The service is running. Publishing is disabled for this brand.",
+    "El servicio está activo. Los envíos están desactivados para esta marca.",
   ],
   workerNoNetwork: [
     "No worker enabled for this network",

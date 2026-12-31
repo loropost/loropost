@@ -34,6 +34,7 @@ import {
   translator,
   LanguageSwitch,
   dateLabel,
+  deliveryNotice,
   calendarViews,
   type CalendarView,
   type StudioContext,
@@ -370,13 +371,7 @@ function Dashboard({
       : !overview.deliveryEnabled
         ? "deliveryOff"
         : "online";
-  const workerNotice = overview.paused
-    ? "allPaused"
-    : !overview.workerOnline
-      ? "offlineDetail"
-      : !overview.deliveryEnabled
-        ? "workerNoSend"
-        : null;
+  const workerNotice = overview.paused ? "allPaused" : deliveryNotice(overview, !!cloud);
   return (
     <Context.Provider value={value}>
       <div className="shell">

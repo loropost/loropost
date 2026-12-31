@@ -1,7 +1,15 @@
 "use client";
 import { Activity, Database, RefreshCw, AlertTriangle } from "lucide-react";
 import type { Monitoring } from "@loro/core/monitor";
-import { dateLabel, useQuery, useStudio, networkLabels, NetworkIcon, Spinner } from "./common";
+import {
+  dateLabel,
+  deliveryNotice,
+  useQuery,
+  useStudio,
+  networkLabels,
+  NetworkIcon,
+  Spinner,
+} from "./common";
 
 function bytes(size: number, locale: string) {
   const index = Math.max(0, Math.min(4, Math.floor(Math.log(Math.max(1, size)) / Math.log(1024))));
@@ -25,10 +33,18 @@ function Stats({ rows }: { rows: [string, string | number][] }) {
   );
 }
 export function Health() {
-  const { t, language, brand, overview, inspect, refresh } = useStudio();
+  const { t, language, brand, overview, inspect, refresh, cloudRole } = useStudio();
   const { data, error } = useQuery<Monitoring>("get_operations", { brandId: brand.id });
   if (error) return <p className="error">{error}</p>;
   if (!data) return <Spinner />;
+  // Avoid repeating the worker warning already shown in the brand banner.
+  const notice =
+    overview.paused || overview.deliveryEnabled
+      ? deliveryNotice(
+          { workerOnline: data.workers > 0, deliveryEnabled: data.enabled > 0 },
+          !!cloudRole,
+        )
+      : null;
   const duration = (seconds: number | null) =>
     seconds === null
       ? "—"
@@ -46,7 +62,7 @@ export function Health() {
           {t("refresh")}
         </button>
       </div>
-      {data.enabled === 0 && <p className="notice warning">{t("workerNoSend")}</p>}
+      {notice && <p className="notice warning">{t(notice)}</p>}
       {overview.paused && <p className="notice warning">{t("pauseWarning")}</p>}
       <div className="settings-grid health-summary">
         <section className="card padded flow">

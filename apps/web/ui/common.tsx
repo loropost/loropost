@@ -70,6 +70,13 @@ export type StudioContext = {
 };
 export const Context = createContext<StudioContext | null>(null);
 export const useStudio = () => useContext(Context)!;
+export function deliveryNotice(
+  status: Pick<Overview, "workerOnline" | "deliveryEnabled">,
+  hosted: boolean,
+) {
+  if (!status.workerOnline) return hosted ? "cloudOfflineDetail" : "offlineDetail";
+  return status.deliveryEnabled ? null : "workerNoSend";
+}
 export function translator(language: Language): Translator {
   return (key) =>
     Object.hasOwn(messages, key)
