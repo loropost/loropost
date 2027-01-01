@@ -8,12 +8,13 @@ import {
   type Input,
   type Network,
 } from "../contracts/index";
-import { first, type Db } from "../db/index";
+import { first, pool, transaction, type Db } from "../db/index";
+import { Deferred } from "./checked-transaction";
 import {
   checkAccounts,
+  lockGrant,
   ensure,
   requireScope,
-  liveNetworks,
   demoEnabled,
   AppError,
   type Actor,
@@ -22,8 +23,14 @@ import {
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { deliveryWarnings, findPost } from "./queries";
 
-type Context = { db: Db; actor: Actor; brand: Brand };
-type Destination = PermissionSource & { id: string; name: string; renewBy: Date | null };
+import type { Destination as Booking } from "./cloud/provider-capacity";
+type Context = { db: Db; actor: Actor; brand: Brand; bookings?: Booking[] };
+type Destination = PermissionSource & {
+  id: string;
+  name: string;
+  renewBy: Date | null;
+  coverage: string | null;
+};
 type Finding = { accountId: string; code: string };
 type Media = {
   id: string;
@@ -34,7 +41,7 @@ type Media = {
   height: number;
   status: string;
 };
-export function capabilities(network: Network, simulated: boolean) {
+export function capabilities(network: Network, simulated: boolean, allowed = publishingNetworks()) {
   const formats = {
     instagram: ["reel", "photo", "carousel"],
     facebook: ["text", "photo", "reel"],
@@ -45,7 +52,7 @@ export function capabilities(network: Network, simulated: boolean) {
   return {
     network,
     formats: formats[network],
-    enabled: simulated ? demoEnabled() : liveNetworks().includes(network),
+    enabled: simulated ? demoEnabled() : allowed.includes(network),
     simulated,
     requiresHuman: network === "tiktok" && !simulated,
     mode: simulated
@@ -56,7 +63,7 @@ export function capabilities(network: Network, simulated: boolean) {
   };
 }
 import { requireReview, consumeReviews } from "./creator-review";
-import { workspaceNetworks } from "./cloud/networks";
+import { workspacePublishing, publishingNetworks } from "./cloud/networks";
 import { cloud } from "./deployment";
 import { reserveDeliveries, deliveredBytes } from "./cloud/quotas";
 async function loadResources({ db, actor, brand }: Context, content: Content) {
@@ -65,7 +72,7 @@ async function loadResources({ db, actor, brand }: Context, content: Content) {
   ensure(new Set(ids).size === ids.length, "duplicate_destination", 422);
   const accounts = (
     await db.query<Destination>(
-      `SELECT a.id,a.network,a.name,a.state,a.remote_id AS "remoteId",g.scopes,g.scopes_verified AS verified,g.renew_by AS "renewBy" FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
+      `SELECT a.id,a.network,a.name,a.state,a.remote_id AS "remoteId",g.scopes,g.scopes_verified AS verified,g.renew_by AS "renewBy",c.status AS coverage FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL LEFT JOIN cloud_workspaces c ON c.workspace_id=a.workspace_id WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=ANY($3) ORDER BY a.id FOR SHARE OF a`,
       [actor.workspaceId, brand.id, ids],
     )
   ).rows;
@@ -98,9 +105,7 @@ const tagLength = (tags: string[]) =>
 
 export async function validate(context: Context, content: Content, at?: Date) {
   const { accounts, assets } = await loadResources(context, content);
-  const allowed = context.brand.simulated
-    ? undefined
-    : await workspaceNetworks(context.db, context.actor.workspaceId);
+  const allowed = workspacePublishing(accounts[0]?.coverage);
   const issues: Finding[] = [];
   const warnings: Finding[] = await deliveryWarnings(
     context.db,
@@ -116,9 +121,9 @@ export async function validate(context: Context, content: Content, at?: Date) {
     const size = Number(media[0]?.size_bytes);
     const flag = (code: string) => issues.push({ accountId: account.id, code });
     const warn = (code: string) => warnings.push({ accountId: account.id, code });
-    const cap = capabilities(account.network, context.brand.simulated);
+    const cap = capabilities(account.network, context.brand.simulated, allowed);
     if (account.state !== "active") flag("account_unavailable");
-    if (!cap.enabled || (allowed && !allowed.includes(account.network))) flag("provider_disabled");
+    if (!cap.enabled) flag("provider_disabled");
     const { publishPermission, commentPermission, coverPermission } = accountPermissions(
       account,
       context.brand.simulated,
@@ -276,7 +281,7 @@ export async function preview(context: Context, input: Input<"preview_post">) {
       target &&
         (await first(
           context.db,
-          "SELECT 1 FROM post_targets WHERE workspace_id=$1 AND brand_id=$2 AND post_id=$3 AND revision=$4 AND account_id=$5 AND state='failed' AND remote_id IS NULL AND checkpoint IS NULL",
+          "SELECT 1 FROM post_targets WHERE workspace_id=$1 AND brand_id=$2 AND post_id=$3 AND revision=$4 AND account_id=$5 AND state='failed' AND remote_id IS NULL AND published_at IS NULL AND checkpoint IS NULL",
           [context.actor.workspaceId, input.brandId, post.id, post.revision, input.retryAccountId],
         )),
       "not_retryable",
@@ -286,9 +291,84 @@ export async function preview(context: Context, input: Input<"preview_post">) {
   }
   return { postId: post.id, revision: post.revision, ...(await validate(context, content)) };
 }
-async function stopPending({ db }: Context, id: string, revision: number, explicit = false) {
+// A cancellation can outlive its HTTP request. Recheck the exact booking before
+// mutating it and let a later request verify the remote result after a crash.
+type NativeBooking = Parameters<typeof cancelNative>[0];
+async function reserveCancellation(
+  { db, actor, brand }: Context,
+  postId: string,
+  revision: number,
+  row: NativeBooking,
+) {
+  const lease = randomUUID();
+  const reserved = await db.query(
+    `UPDATE post_targets SET lease_id=$2,lease_until=clock_timestamp()+interval '2 minutes'
+     WHERE id=$1 AND (lease_until IS NULL OR lease_until<clock_timestamp())`,
+    [row.id, lease],
+  );
+  ensure(reserved.rowCount, "delivery_started", 409);
+  const check = () =>
+    transaction(async (current) => {
+      await lockGrant(current, actor, brand.id);
+      const valid = await first(
+        current,
+        `SELECT 1 FROM post_targets t
+       JOIN posts p ON p.id=t.post_id AND p.revision=t.revision
+       JOIN social_accounts a ON a.id=t.account_id JOIN oauth_grants g ON g.id=a.grant_id
+       WHERE t.id=$1 AND t.lease_id=$2 AND t.lease_until>clock_timestamp() AND t.checkpoint=$3
+         AND t.state IN ('processing','action_required','uncertain') AND p.status='scheduled'
+         AND a.grant_id=$4 AND a.state='active' AND a.remote_id=$5 AND a.authorization_version=$6
+         AND g.revoked_at IS NULL AND g.scopes_verified AND $7=ANY(g.scopes)`,
+        [
+          row.id,
+          lease,
+          row.checkpoint,
+          row.grant_id,
+          row.remote_id,
+          row.authorization_version,
+          "https://www.googleapis.com/auth/youtube.force-ssl",
+        ],
+      );
+      ensure(valid, "publish_permission", 403);
+    });
+  return new Deferred(
+    async () => {
+      try {
+        await cancelNative(row, check);
+        return { postId, status: "cancelled" };
+      } catch (error) {
+        await pool().query(
+          "UPDATE post_targets SET lease_id=NULL,lease_until=NULL WHERE id=$1 AND lease_id=$2",
+          [row.id, lease],
+        );
+        throw error;
+      }
+    },
+    undefined,
+    async (current) => {
+      const post = await first(
+        current,
+        "SELECT 1 FROM posts WHERE id=$1 AND status='scheduled' AND revision=$2 FOR UPDATE",
+        [postId, revision],
+      );
+      const target =
+        post &&
+        (await first(
+          current,
+          `SELECT 1 FROM post_targets WHERE id=$1 AND lease_id=$2 AND checkpoint=$3
+       AND state IN ('processing','action_required','uncertain') FOR UPDATE`,
+          [row.id, lease, row.checkpoint],
+        ));
+      ensure(target, "stale_revision", 409);
+      await stopTargets(current, postId, revision);
+      await markCancelled(current, postId);
+    },
+  );
+}
+async function stopPending(context: Context, id: string, revision: number, explicit = false) {
+  const { db } = context;
   const rows = await db.query(
-    "SELECT t.id,t.state,t.checkpoint,t.native_at,t.workspace_id,t.brand_id,t.account_id,a.grant_id,a.remote_id FROM post_targets t JOIN social_accounts a ON t.account_id=a.id WHERE t.post_id=$1 AND t.revision=$2 ORDER BY t.id FOR UPDATE OF t",
+    "SELECT t.id,t.state,t.checkpoint,t.native_at,t.attempt,t.remote_id AS receipt,t.published_at,t.error_code,t.workspace_id,t.brand_id,t.account_id,a.grant_id,a.remote_id,a.authorization_version FROM post_targets t JOIN social_accounts a ON t.account_id=a.id WHERE t.post_id=$1 AND t.revision=$2 ORDER BY t.id FOR UPDATE OF t",
     [id, revision],
   );
   const single = rows.rows[0];
@@ -299,15 +379,28 @@ async function stopPending({ db }: Context, id: string, revision: number, explic
     single.checkpoint &&
     ["processing", "action_required", "uncertain"].includes(single.state)
   ) {
-    await cancelNative(db, single as Parameters<typeof cancelNative>[1]);
-  } else
-    ensure(
-      rows.rows.every((row) => ["draft", "queued", "cancelled"].includes(row.state) && !row.checkpoint),
-      "delivery_started",
-      409,
-    );
+    ensure(!single.receipt && !single.published_at, "delivery_started", 409);
+    return reserveCancellation(context, id, revision, single as NativeBooking);
+  }
+  ensure(
+    rows.rows.every(
+      (row) =>
+        !row.checkpoint &&
+        !row.receipt &&
+        !row.published_at &&
+        (["draft", "queued", "cancelled"].includes(row.state) ||
+          (row.state === "action_required" &&
+            row.attempt === 0 &&
+            ["approval_revoked", "too_late"].includes(row.error_code))),
+    ),
+    "delivery_started",
+    409,
+  );
+  await stopTargets(db, id, revision);
+}
+async function stopTargets(db: Db, id: string, revision: number) {
   await db.query(
-    "UPDATE post_targets SET state='cancelled',run_at=NULL,checkpoint=NULL,native_at=NULL WHERE post_id=$1 AND revision=$2",
+    "UPDATE post_targets SET state='cancelled',run_at=NULL,checkpoint=NULL,native_at=NULL,lease_id=NULL,lease_until=NULL WHERE post_id=$1 AND revision=$2",
     [id, revision],
   );
   await db.query(
@@ -494,7 +587,7 @@ export async function schedule(
     FROM social_accounts a WHERE a.id=t.account_id AND t.post_id=$1 AND t.revision=$2 AND t.state='draft'`,
     [...values.slice(0, 3), native],
   );
-  await reserveDeliveries(db, actor.workspaceId, post.id, revision, at, post.content);
+  await reserveDeliveries(db, actor.workspaceId, post.id, revision, at, post.content, context.bookings);
   return {
     postId: post.id,
     revision,
@@ -566,12 +659,16 @@ export async function cancel(context: Context, input: Input<"cancel_schedule">) 
   const { db, actor, brand } = context;
   const post = await findPost(db, actor, brand.id, input.postId, true);
   ensure(post.revision === input.revision && post.status === "scheduled", "stale_revision", 409);
-  await stopPending(context, post.id, post.revision, true);
+  const pending = await stopPending(context, post.id, post.revision, true);
+  if (pending) return pending;
+  return markCancelled(db, post.id);
+}
+async function markCancelled(db: Db, postId: string) {
   await db.query(
     "UPDATE posts SET status='cancelled',queue_id=NULL,queue_slot=NULL,updated_at=now() WHERE id=$1",
-    [post.id],
+    [postId],
   );
-  return { postId: post.id, status: "cancelled" };
+  return { postId, status: "cancelled" };
 }
 export async function retry(context: Context, input: Input<"retry_failed_targets">) {
   const { db, actor, brand } = context;
@@ -610,8 +707,8 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
   );
   const result = await db.query(
     `UPDATE post_targets SET state='queued',error_code=NULL,run_at=now(),lease_until=NULL,lease_id=NULL,started_at=NULL,
-    retry_requested_at=now(),retry_grant_id=$4
- WHERE post_id=$1 AND revision=$2 AND state='failed' AND remote_id IS NULL AND checkpoint IS NULL AND account_id=ANY($3) RETURNING id`,
+    native_at=NULL,polls=0,retry_requested_at=now(),retry_grant_id=$4
+ WHERE post_id=$1 AND revision=$2 AND state='failed' AND remote_id IS NULL AND published_at IS NULL AND checkpoint IS NULL AND account_id=ANY($3) RETURNING id`,
     [post.id, post.revision, input.accountIds, actor.grantId],
   );
   ensure(result.rowCount === input.accountIds.length, "not_retryable", 409);
@@ -623,6 +720,7 @@ export async function retry(context: Context, input: Input<"retry_failed_targets
     post.revision,
     new Date(),
     post.content,
+    context.bookings,
     input.accountIds,
   );
   return { postId: post.id, retried: input.accountIds };
@@ -634,7 +732,7 @@ export async function resolve(context: Context, input: Input<"resolve_target">) 
   const published = input.resolution === "published";
   ensure(!published || input.remoteId, "receipt_required", 422);
   const updated = await db.query(
-    `UPDATE post_targets SET state=$4,remote_id=$5,published_at=CASE WHEN $4='published' THEN now() END,checkpoint=NULL,error_code='manual_resolution',run_at=NULL WHERE post_id=$1 AND revision=$2 AND id=$3 AND state IN ('uncertain','action_required')`,
+    `UPDATE post_targets SET state=$4,remote_id=$5,published_at=CASE WHEN $4='published' THEN now() END,checkpoint=NULL,error_code='manual_resolution',run_at=NULL WHERE post_id=$1 AND revision=$2 AND id=$3 AND state IN ('uncertain','action_required') AND (lease_until IS NULL OR lease_until<clock_timestamp()) AND remote_id IS NULL AND published_at IS NULL`,
     [
       post.id,
       post.revision,

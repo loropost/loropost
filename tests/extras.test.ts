@@ -470,3 +470,83 @@ test("a missing permission only asks to reconnect when the server requests it", 
   assert.equal(missingPermission("facebook", "cover"), "cover_permission");
   assert.equal(missingPermission("instagram", "comment"), "comment_disabled");
 });
+
+test("permission withdrawn while committing a publishing checkpoint prevents the next write", async () => {
+  const post = task("facebook");
+  post.media = [];
+  post.content.mediaIds = [];
+  const track = mock([{ id: "foreign" }, { id: "foreign", is_published: true }]);
+  post.check = async () => {
+    if (post.checkpoint?.step === "publishing") throw new Error("withdrawn");
+  };
+  await assert.rejects(facebook(post, token), /withdrawn/);
+  assert.equal(track.length, 0);
+});
+test("the public receipt survives credential renewal and a revoked first comment stays unsent", async () => {
+  const post = task("instagram", { step: "accepted", remoteId: "live" });
+  post.content.firstComment = "first";
+  const calls = mock([{ id: "comment" }]);
+  let beforeLogin: string | undefined;
+  post.check = async () => {
+    if (post.checkpoint?.step === "commenting") throw new Error("withdrawn");
+  };
+  const receipt = await firstComment(
+    post,
+    { state: "published", remoteId: "live" },
+    false,
+    async () => {
+      beforeLogin = post.checkpoint?.step;
+      return token;
+    },
+  );
+  assert.equal(beforeLogin, "comment_pending");
+  assert.equal(calls.length, 0);
+  assert.deepEqual(receipt, { state: "published", remoteId: "live", warning: "comment_failed" });
+});
+test("remote confirmation must refer to the same Facebook publication", async () => {
+  const post = task("facebook", { step: "accepted", remoteId: "expected" });
+  mock([{ id: "another", is_published: true }]);
+  assert.equal((await facebook(post, token)).state, "uncertain");
+});
+test("a Facebook thumbnail is not uploaded after the approval expires while reading the file", async () => {
+  const reel = task("facebook", { step: "reel_processing", id: "video" });
+  reel.content.coverId = "cover";
+  reel.media.push(image("cover"));
+  const reads = storedFile(900);
+  const requests = mock([
+    { status: { publishing_phase: { status: "complete", publish_status: "published" } } },
+    { success: true },
+  ]);
+  reel.check = async () => {
+    if (reads.length) throw new Error("withdrawn");
+  };
+  const result = await facebook(reel, token);
+  assert.equal(requests.length, 1);
+  assert.ok(result.state === "published" && result.warning === "thumbnail_failed");
+});
+test("Instagram sends a first-frame selection of zero", async () => {
+  const reel = task("instagram");
+  reel.content.targets[0].coverTimeMs = 0;
+  const calls = mock([{ id: "container" }]);
+  await instagram(reel, token);
+  assert.equal((calls[0].options.body as URLSearchParams).get("thumb_offset"), "0");
+});
+test("a malformed native publish time cannot confirm a YouTube reservation", async () => {
+  const delivery = task("youtube", { step: "video", remoteId: "video" });
+  delivery.nativeAt = new Date(Date.now() + 3600000);
+  mock([
+    {
+      items: [
+        {
+          id: "video",
+          snippet: { channelId: "account" },
+          status: { uploadStatus: "processed", privacyStatus: "private", publishAt: "unconfirmed" },
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(await publishYoutube(delivery, token), {
+    state: "action_required",
+    reason: "schedule_mismatch",
+  });
+});

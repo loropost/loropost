@@ -5,6 +5,7 @@ import { revokeMachineGrant } from "@loro/core/grants";
 import { transaction, first, type Db } from "@loro/db/index";
 import { assistants, assistantFor, type Assistant } from "../assistants";
 import { readBody } from "./http";
+import { discardBody } from "@loro/core/http-body";
 
 const metadata = z.object({
   client_id: z.string(),
@@ -15,9 +16,20 @@ const metadata = z.object({
   grant_types: z.array(z.string()),
 });
 const validUntil = new Map<Assistant, number>();
+const checking = new Map<Assistant, Promise<void>>();
 
 export async function verifyAssistant(key: Assistant) {
   if ((validUntil.get(key) ?? 0) > Date.now()) return;
+  const pending = checking.get(key);
+  if (pending) return pending;
+  const task = loadAssistant(key).finally(() => {
+    checking.delete(key);
+  });
+  checking.set(key, task);
+  return task;
+}
+
+async function loadAssistant(key: Assistant) {
   const { clientId, redirect } = assistants[key];
   // Never fetch a supplied URL or follow redirects. No session or grant leaves LoroPost.
   try {
@@ -30,9 +42,11 @@ export async function verifyAssistant(key: Assistant) {
     });
     if (
       !response.ok ||
-      response.headers.get("content-type")?.split(";")[0].trim() !== "application/json"
-    )
+      response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    ) {
+      await discardBody(response);
       throw new Error();
+    }
     const document = metadata.parse(JSON.parse(await readBody(response, 32768)));
     const methods = document.token_endpoint_auth_methods_supported ?? [
       document.token_endpoint_auth_method,
@@ -92,7 +106,7 @@ export async function rotateRefresh(params: URLSearchParams) {
       JOIN access_grants g ON g.id=t.grant_id JOIN memberships m USING(user_id,workspace_id)
       WHERE t.fingerprint=$1 AND g.mcp_client=$2 AND g.kind='oauth' AND g.audience='mcp'
       AND g.revoked_at IS NULL AND m.role IN ('owner','admin') AND m.removed_at IS NULL AND g.withdrawn_at IS NULL AND workspace_available(g.workspace_id,${cloud()}) AND g.refresh_until>clock_timestamp()
-      FOR UPDATE OF g,t FOR SHARE OF m`,
+      FOR SHARE OF m FOR UPDATE OF g,t`,
       [fingerprint, key],
     );
     ensure(row, "invalid_grant", 400);

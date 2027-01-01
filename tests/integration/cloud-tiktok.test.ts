@@ -64,12 +64,16 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
   let link = "",
     creators = 0,
     init = 0;
-  let maxSeconds = 3;
+  let maxSeconds = 3,
+    changeAttempt = false,
+    loseResponse = false;
   globalThis.fetch = async (input, params) => {
     const url = new URL(String(input));
     assert.equal(url.hostname, "open.tiktokapis.com");
     if (url.pathname.endsWith("/creator_info/query/")) {
       creators++;
+      if (changeAttempt)
+        await pool().query("UPDATE post_targets SET attempt=attempt+1 WHERE post_id=$1", [post.postId]);
       return Response.json({
         data: {
           creator_username: "palm",
@@ -89,6 +93,7 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
       assert.equal(data.post_info.privacy_level, "SELF_ONLY");
       assert.equal(data.post_info.disable_comment, true);
       link = data.source_info.video_url;
+      if (loseResponse) throw new Error("test transport interrupted after init");
       return Response.json({ data: { publish_id: "test_publisher" } });
     }
     assert(url.pathname.endsWith("/status/fetch/"));
@@ -138,6 +143,19 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
     execute(actor, "retry_failed_targets", { ...retry, creatorMode: undefined }),
     /consent_required/,
   );
+  changeAttempt = true;
+  await assert.rejects(
+    execute(actor, "preview_post", { ...post, retryAccountId: accountId }),
+    /stale_revision/,
+  );
+  changeAttempt = false;
+  await assert.rejects(execute(actor, "retry_failed_targets", retry), /review_required/);
+  await execute(actor, "preview_post", { ...post, retryAccountId: accountId });
+  await pool().query(
+    "UPDATE social_accounts SET authorization_version=authorization_version+1 WHERE id=$1",
+    [accountId],
+  );
+  await assert.rejects(execute(actor, "retry_failed_targets", retry), /review_required/);
   const retryPreview = await execute(actor, "preview_post", { ...post, retryAccountId: accountId });
   assert(retryPreview.valid);
   assert.equal(retryPreview.variants.length, 1);
@@ -151,7 +169,7 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
     0,
   );
   assert(await deliverOne({ live, workspaceId, now: new Date(Date.now() + 2000) }));
-  assert.equal(creators, 4);
+  assert.equal(creators, 6);
   assert.equal(init, 1);
   assert(link.startsWith("https://studio.example.org/api/transfers/tiktok/video.mp4?ticket="));
   for (const privateValue of [key, token, gid, workspaceId]) assert(!link.includes(privateValue));
@@ -160,7 +178,32 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
   assert.equal(head.headers.get("content-length"), String(body.length));
   assert.equal(head.headers.get("location"), null);
   assert.equal((await serveVideo(new Request(link + "x"))).status, 404);
+  assert.equal((await serveVideo(new Request(link + ".extra", { method: "HEAD" }))).status, 404);
+  const stopped = new AbortController();
+  stopped.abort();
+  assert.equal(
+    (await serveVideo(new Request(link, { signal: stopped.signal, method: "HEAD" }))).status,
+    404,
+  );
+  process.env.DISABLE_DELIVERIES = "true";
+  assert.equal((await serveVideo(new Request(link, { method: "HEAD" }))).status, 404);
+  process.env.DISABLE_DELIVERIES = "false";
+  await pool().query("UPDATE post_targets SET attempt=attempt+1 WHERE post_id=$1", [post.postId]);
+  assert.equal((await serveVideo(new Request(link, { method: "HEAD" }))).status, 404);
+  await pool().query("UPDATE post_targets SET attempt=attempt-1 WHERE post_id=$1", [post.postId]);
   assert.equal((await serveVideo(new Request(link + "&anything=1"))).status, 404);
+  await pool().query(
+    "UPDATE social_accounts SET authorization_version=authorization_version+1 WHERE id=$1",
+    [accountId],
+  );
+  assert.equal((await serveVideo(new Request(link, { method: "HEAD" }))).status, 404);
+  await pool().query(
+    "UPDATE social_accounts SET authorization_version=authorization_version-1 WHERE id=$1",
+    [accountId],
+  );
+  const whole = await serveVideo(new Request(link));
+  assert.equal(whole.status, 200);
+  assert.deepEqual(Buffer.from(await whole.arrayBuffer()), body);
   for (const [range, size] of [
     ["bytes=7-12", 6],
     ["bytes=-101", 101],
@@ -183,6 +226,7 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
     [workspaceId],
   );
   assert.deepEqual(await workspaceNetworks(pool(), workspaceId), []);
+  assert.equal((await serveVideo(new Request(link, { method: "HEAD" }))).status, 404);
   await pool().query(
     "UPDATE cloud_workspaces SET status='internal',suspended_at=now() WHERE workspace_id=$1",
     [workspaceId],
@@ -198,6 +242,28 @@ test("TikTok Direct Post checks latest preferences, requires review and exposes 
   ]);
   assert.equal(result?.error_code, "private_or_moderating");
   assert.equal((await serveVideo(new Request(link))).status, 404);
+  // A pull-from-URL request can already be downloading without returning its
+  // publish_id. An ambiguous init must never automatically post again.
+  loseResponse = true;
+  const copied = await execute(actor, "duplicate_post", {
+    brandId,
+    postId: draft.postId,
+    requestId: randomUUID(),
+  });
+  const second = { ...post, postId: copied.postId };
+  assert.equal((await execute(actor, "preview_post", second)).valid, true);
+  await execute(actor, "publish_now", { ...second, requestId: randomUUID(), creatorMode: "direct" });
+  assert(await deliverOne({ live, workspaceId, now: new Date(Date.now() + 2000) }));
+  const pending = await first(
+    pool(),
+    "SELECT state, run_at,checkpoint FROM post_targets WHERE post_id=$1",
+    [second.postId],
+  );
+  assert.equal(pending?.state, "uncertain");
+  assert.equal(pending.run_at, null);
+  assert(pending.checkpoint);
+  assert.equal(await deliverOne({ live, workspaceId, now: new Date(Date.now() + 60000) }), false);
+  assert.equal(init, 2);
 });
 
 test("only a matching verified storage prefix can bypass the relay", async (t) => {

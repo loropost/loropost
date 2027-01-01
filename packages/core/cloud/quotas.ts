@@ -1,5 +1,5 @@
 import { plans, limitsFor, gigabyte, type Plan } from "../../contracts/cloud";
-import { effectiveContent, type Content } from "../../contracts/index";
+import { allMedia, effectiveContent, type Content } from "../../contracts/index";
 import { first, type Db } from "../../db/index";
 import { ensure, requireSubscription, limit, origin } from "../security";
 import { mailEnabled, enqueue } from "./mail";
@@ -29,49 +29,49 @@ export async function machineLimit(db: Db, id: string) {
   ensure(row, "subscription_required", 402);
   await limit("workspace-api:" + id, plans[row.plan].requests, 60, db);
 }
-export async function inventory(db: Db, id: string) {
-  const row = await first<{ brands: number; accounts: number; members: number; storage: string }>(
-    db,
-    `
- SELECT (SELECT count(*)::int FROM brands WHERE workspace_id=$1) brands,
- (SELECT count(*)::int FROM social_accounts WHERE workspace_id=$1 AND state<>'disconnected') accounts,
- (SELECT count(*)::int FROM memberships WHERE workspace_id=$1 AND removed_at IS NULL)
- + (SELECT count(*)::int FROM cloud_invitations WHERE workspace_id=$1 AND expires_at>now()) members,
- (SELECT coalesce(sum(size_bytes),0) FROM media_assets WHERE workspace_id=$1 AND status<>'deleted') storage`,
-    [id],
-  );
-  return { ...row!, storage: Number(row!.storage) };
+const counts = {
+  brands: "(SELECT count(*)::int FROM brands WHERE workspace_id=$1) brands",
+  accounts:
+    "(SELECT count(*)::int FROM social_accounts WHERE workspace_id=$1 AND state<>'disconnected') accounts",
+  members:
+    "(SELECT count(*)::int FROM memberships WHERE workspace_id=$1 AND removed_at IS NULL) + (SELECT count(*)::int FROM cloud_invitations WHERE workspace_id=$1 AND expires_at>now()) members",
+  storage:
+    "(SELECT coalesce(sum(size_bytes),0)::float8 FROM media_assets WHERE workspace_id=$1 AND status<>'deleted') storage",
+};
+type Resource = keyof typeof counts;
+async function countResources<R extends Resource>(db: Db, id: string, keys: R[]) {
+  const row = await first<Record<R, number>>(db, "SELECT " + keys.map((key) => counts[key]).join(","), [
+    id,
+  ]);
+  return row!;
 }
-export async function enforceInventory(
-  db: Db,
-  id: string,
-  resource: "brands" | "accounts" | "members" | "storage",
-) {
+export const inventory = (db: Db, id: string) =>
+  countResources(db, id, ["brands", "accounts", "members", "storage"]);
+export async function enforceInventory(db: Db, id: string, resource: Resource, ...also: Resource[]) {
   if (!cloud()) return;
   const limits = await capacity(db, id);
-  const usage = await inventory(db, id);
-  ensure(
-    usage[resource] <= limits[resource] * (resource === "storage" ? gigabyte : 1),
-    resource + "_quota",
-    409,
-  );
+  const keys = [resource, ...also];
+  const usage = await countResources(db, id, keys);
+  for (const key of keys)
+    ensure(usage[key] <= limits[key] * (key === "storage" ? gigabyte : 1), key + "_quota", 409);
 }
+type Usage = { sends: number; transfer: number };
+// A trial shares its delivery allowance across months. Transfer always
+// belongs to a single UTC month, including for a trial crossing month end.
+const usageSql = `SELECT count(*) FILTER(WHERE kind='delivery')::int AS sends,
+  coalesce(sum(bytes) FILTER(WHERE month=$2),0)::float8 AS transfer
+  FROM cloud_usage WHERE workspace_id=$1 AND ($3::boolean OR month=$2)`;
+
 export async function usageFor(db: Db, id: string, month: string, trial = false) {
-  const row = await first<{ sends: number; transfer: string }>(
+  return (await first<Usage>(db, usageSql, [id, month, trial]))!;
+}
+
+export async function overviewUsage(db: Db, id: string, month: string, trial: boolean) {
+  return (await first<Usage & { accounts: number; storage: number }>(
     db,
-    `
- SELECT count(*) FILTER(WHERE kind='delivery')::int AS sends,coalesce(sum(bytes),0) AS transfer
- FROM cloud_usage WHERE workspace_id=$1 AND month=$2`,
-    [id, month],
-  );
-  const all = trial
-    ? await first<{ sends: number }>(
-        db,
-        "SELECT count(*)::int AS sends FROM cloud_usage WHERE workspace_id=$1 AND kind='delivery'",
-        [id],
-      )
-    : undefined;
-  return { sends: all?.sends ?? row!.sends, transfer: Number(row!.transfer) };
+    `SELECT ${counts.accounts},${counts.storage},u.* FROM (${usageSql}) u`,
+    [id, month, trial],
+  ))!;
 }
 // Publish at most one warning per resource and threshold each UTC month.
 async function warnUsage(
@@ -138,7 +138,7 @@ export async function reserveUpload(db: Db, id: string, mediaId: string, size: n
   if (!cloud()) return;
   const limits = await capacity(db, id);
   const month = monthOf(new Date());
-  const { storage } = await inventory(db, id);
+  const { storage } = await countResources(db, id, ["storage"]);
   ensure(storage <= limits.storage * gigabyte, "storage_quota", 413);
   await warnUsage(db, id, month, "storage", storage, limits.storage * gigabyte);
   await db.query(
@@ -155,6 +155,7 @@ export async function reserveDeliveries(
   revision: number,
   at: Date,
   content: Content,
+  bookings?: Destination[],
   only?: string[],
 ) {
   if (!cloud()) return;
@@ -163,20 +164,22 @@ export async function reserveDeliveries(
   const rows = await db.query<Destination>(
     `
  SELECT t.id,t.account_id AS "accountId",a.network,t.workspace_id AS "workspaceId",t.brand_id AS "brandId",
- a.remote_id AS "remoteId",a.grant_id AS "grantId",b.simulated,t.run_at AS "runAt"
+ a.remote_id AS "remoteId",a.grant_id AS "grantId",a.authorization_version AS "authorizationVersion",b.simulated,t.run_at AS "runAt"
  FROM post_targets t JOIN social_accounts a ON t.account_id=a.id JOIN brands b ON b.id=t.brand_id
  WHERE t.workspace_id=$1 AND t.post_id=$2 AND t.revision=$3 AND t.state='queued' AND ($4::uuid[] IS NULL OR t.account_id=ANY($4))`,
     [id, postId, revision, only],
   );
   const assets = new Map(
-    (
-      await db.query<{ id: string; size_bytes: string; mime: string }>(
-        `
+    allMedia(content).length
+      ? (
+          await db.query<{ id: string; size_bytes: string; mime: string }>(
+            `
  SELECT m.id,m.size_bytes,m.mime FROM post_media pm JOIN media_assets m ON pm.media_id=m.id
  WHERE pm.workspace_id=$1 AND pm.post_id=$2 AND pm.revision=$3`,
-        [id, postId, revision],
-      )
-    ).rows.map((m) => [m.id, m]),
+            [id, postId, revision],
+          )
+        ).rows.map((m) => [m.id, m] as const)
+      : [],
   );
   ensure(rows.rowCount === (only ?? content.targets).length, "invalid_destination", 409);
   const slots: Destination[] = [];
@@ -198,5 +201,6 @@ export async function reserveDeliveries(
     [id, month, JSON.stringify(reserved)],
   );
   await checkMonth(db, id, month, limits);
-  await reserveProviderSlots(db, slots);
+  if (bookings) bookings.push(...slots);
+  else await reserveProviderSlots(db, slots);
 }

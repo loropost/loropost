@@ -47,9 +47,9 @@ function collector(account: SyncAccount, token: string) {
         });
     }
   }
-  async function optional(work: () => Promise<void>) {
+  async function optional<T>(work: () => Promise<T>) {
     try {
-      await work();
+      return await work();
     } catch (error) {
       if (error instanceof ProviderError && ["reconnect", "rate_limited"].includes(error.kind))
         throw error;
@@ -71,14 +71,17 @@ function collector(account: SyncAccount, token: string) {
     });
     return date.getTime();
   }
-  // Listings go from newest to oldest. Later pages never put the first one at risk.
+  // Absence from a complete listing can erase a local record. A missing
+  // date or an invalid continuation must never count as proof of absence.
   async function listing(
-    read: (cursor?: string) => Promise<{ dates: (number | undefined)[]; next?: string }>,
+    read: (cursor?: string) => Promise<{ dates: (number | undefined)[]; next?: string | null }>,
   ) {
+    const seen = new Set<string>();
     let cursor: string | undefined,
       count = 0,
-      pages = 0,
-      oldest = Infinity;
+      oldest = Infinity,
+      dated = true,
+      ordered = true;
     for (;;) {
       let page;
       try {
@@ -89,19 +92,28 @@ function collector(account: SyncAccount, token: string) {
         return;
       }
       count += page.dates.length;
-      pages++;
-      oldest = Math.min(oldest, ...page.dates.map((date) => date ?? Infinity));
-      if (!page.next || page.next === cursor) {
-        output.listedFrom = beginning;
+      for (const date of page.dates) {
+        if (date === undefined || !Number.isFinite(date) || date <= 0 || date > Date.now() + 86400000) {
+          dated = false;
+          continue;
+        }
+        if (date > oldest) ordered = false;
+        oldest = Math.min(oldest, date);
+      }
+      if (page.next === undefined) return dated ? beginning : undefined;
+      if (!page.next || seen.has(page.next)) {
+        output.warning ??= "partial_metrics";
         return;
       }
+      seen.add(page.next);
       if (!account.deep) return;
       if (
         count >= history.posts ||
-        pages >= history.pages ||
+        seen.size >= history.pages ||
         oldest < Date.now() - history.days * 86400000
       ) {
-        if (Number.isFinite(oldest)) output.listedFrom = new Date(oldest).toISOString();
+        // A tie can continue onto the unread page.
+        if (dated && ordered && Number.isFinite(oldest)) return new Date(oldest + 1).toISOString();
         return;
       }
       cursor = page.next;
@@ -112,9 +124,10 @@ function collector(account: SyncAccount, token: string) {
 const paging = z
   .object({ next: z.string().optional(), cursors: z.object({ after: z.string().max(2048) }).nullish() })
   .nullish()
-  .catch(undefined);
+  .catch({ next: "" });
 // Never follow arbitrary paging links. Only their cursor is used.
-const after = (page: z.infer<typeof paging>) => (page?.next ? page.cursors?.after : undefined);
+const after = (page: z.infer<typeof paging>) =>
+  page?.next === undefined ? undefined : (page.next && page.cursors?.after?.trim()) || null;
 const instant = z.union([z.string(), z.number()]).optional().catch(undefined);
 const count = z.union([z.number(), z.string()]).nullish();
 const insights = z.object({
@@ -143,7 +156,7 @@ async function instagramStats(account: SyncAccount, token: string) {
   output.profileImage = await thumbnail("instagram", profile.profile_picture_url);
   add({}, { followers: profile.followers_count, posts: profile.media_count });
   let expanded = true;
-  await listing(async (cursor) => {
+  output.listedFrom = await listing(async (cursor) => {
     const read = (fields: string) =>
       request(
         instagramMedia,
@@ -254,6 +267,7 @@ const pageReels = z.object({
       picture: photoField,
     }),
   ),
+  paging,
 });
 const pagePostFields = "id,message,shares,full_picture,created_time,permalink_url";
 const pagePostInsights =
@@ -309,7 +323,7 @@ async function facebookStats(account: SyncAccount, token: string) {
   // Read every post's counters in one Graph request with field expansion.
   const items: z.infer<typeof pagePosts>["data"] = [];
   let expanded = true;
-  await optional(() =>
+  const feedFrom = await optional(() =>
     listing(async (cursor) => {
       const read = (fields: string) =>
         request(
@@ -337,30 +351,55 @@ async function facebookStats(account: SyncAccount, token: string) {
       };
     }),
   );
-  let reels: z.infer<typeof pageReels>["data"] = [];
-  await optional(async () => {
-    const result = await request(
-      pageReels,
-      query(path + "/video_reels", {
-        fields: "id,description,views,created_time,permalink_url,picture",
-        limit: "25",
-      }),
-      options,
-    );
-    reels = result.data;
-  });
+  const reels: z.infer<typeof pageReels>["data"] = [];
+  const reelsFrom = await optional(() =>
+    listing(async (cursor) => {
+      const result = await request(
+        pageReels,
+        query(path + "/video_reels", {
+          fields: "id,description,views,created_time,permalink_url,picture",
+          limit: "25",
+          ...(cursor ? { after: cursor } : {}),
+        }),
+        options,
+      );
+      reels.push(...result.data);
+      return {
+        dates: result.data.map((item) => Date.parse(String(item.created_time)) || undefined),
+        next: after(result.paging),
+      };
+    }),
+  );
+  if (feedFrom && reelsFrom) output.listedFrom = feedFrom > reelsFrom ? feedFrom : reelsFrom;
   // A Reel is also a Page post with another identifier. Keep only the video one, which is
   // what publishing returns, so nothing is counted twice.
   const known = new Map(reels.map((reel) => [reel.id, reel]));
+  const matches = new Map<string, string>();
+  const distinct = [...new Map(items.map((item) => [item.id, item])).values()];
+  for (const item of distinct) {
+    const direct = /\/(?:reel|videos(?:\/[^/]+)*)\/(\d+)/.exec(item.permalink_url ?? "")?.[1];
+    if (direct || known.has(item.id)) matches.set(item.id, direct ?? item.id);
+  }
+  // Prefer an explicit link. Only infer a pairing when unambiguous in
+  // both directions. Reused captions alone are not unique identifiers.
+  const unlinked = distinct.filter((item) => item.message && !matches.has(item.id));
+  const linked = new Set(matches.values());
+  const candidates = [...known.values()].filter((reel) => reel.description && !linked.has(reel.id));
+  for (const item of unlinked) {
+    const possible = candidates.filter((reel) => sameReel(reel, item));
+    if (
+      possible.length === 1 &&
+      !unlinked.some((other) => other !== item && sameReel(possible[0], other))
+    )
+      matches.set(item.id, possible[0].id);
+  }
   output.merged = [];
-  for (const item of items) {
-    const video =
-      /\/(?:reel|videos(?:\/[^/]+)*)\/(\d+)/.exec(item.permalink_url ?? "")?.[1] ??
-      reels.find((reel) => sameReel(reel, item))?.id;
+  for (const item of distinct) {
+    const video = matches.get(item.id);
     const reel = video ? known.get(video) : undefined;
     if (video) {
       known.delete(video);
-      output.merged.push({ from: item.id, to: video });
+      if (item.id !== video) output.merged.push({ from: item.id, to: video });
     }
     const entry = {
       id: video ?? item.id,
@@ -423,7 +462,7 @@ async function tiktokStats(account: SyncAccount, token: string) {
   output.profileName = user.display_name;
   output.profileImage = await thumbnail("tiktok", user.avatar_url, undefined, user.avatar_url_100);
   add({}, { followers: user.follower_count, likes: user.likes_count, videos: user.video_count });
-  await optional(() =>
+  output.listedFrom = await optional(() =>
     listing(async (cursor) => {
       const { data } = await request(
         tiktokVideos,
@@ -452,7 +491,15 @@ async function tiktokStats(account: SyncAccount, token: string) {
           image: item.cover_image_url,
         });
       });
-      return { dates, next: data.has_more && data.cursor ? String(data.cursor) : undefined };
+      return {
+        dates,
+        next:
+          data.has_more === false
+            ? undefined
+            : data.has_more && data.cursor
+              ? String(data.cursor)
+              : null,
+      };
     }),
   );
   return output;
@@ -474,7 +521,7 @@ const tiktokVideos = z.object({
       }),
     ),
     has_more: z.boolean().optional(),
-    cursor: z.number().optional().catch(undefined),
+    cursor: z.number().int().positive().optional().catch(undefined),
   }),
 });
 const cover = z.object({ url: photoField }).nullish();
@@ -516,14 +563,14 @@ async function youtubeStats(account: SyncAccount, token: string, posts: string[]
     },
   );
   const ids = new Set(posts.filter((id) => identifier.safeParse(id).success));
-  await optional(() =>
+  output.listedFrom = await optional(() =>
     listing(async (cursor) => {
       const videos = await request(
         z.object({
           items: z.array(
             z.object({ contentDetails: z.object({ videoId: identifier, videoPublishedAt: instant }) }),
           ),
-          nextPageToken: identifier.optional().catch(undefined),
+          nextPageToken: z.string().min(1).max(2048).optional().catch(""),
         }),
         query(youtube("playlistItems"), {
           playlistId: channel.contentDetails.relatedPlaylists.uploads,
@@ -710,21 +757,25 @@ export async function collectNetwork(
 }
 // Pictures rarely change. Each pass fetches a limited number of missing ones, newest first.
 async function attachCovers(account: SyncAccount, report: Collection) {
+  const pictures = new Map((report.published ?? []).map((post) => [post.id, post]));
+  const candidates = [...pictures.values()].filter((post) => post.image);
+  if (!candidates.length) return report;
   const known = await pool().query<{ remote_id: string }>(
-    "SELECT remote_id FROM remote_posts WHERE account_id=$1 AND thumbnail_at>now()-interval '21 days'",
-    [account.id],
+    "SELECT remote_id FROM remote_posts WHERE account_id=$1 AND remote_id=ANY($2) AND thumbnail_at>now()-interval '21 days'",
+    [account.id, candidates.map((post) => post.id)],
   );
   const done = new Set(known.rows.map((row) => row.remote_id));
-  const missing = (report.published ?? [])
-    .filter((post) => post.image && !done.has(post.id))
+  const missing = candidates
+    .filter((post) => !done.has(post.id))
     .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
     .slice(0, 80);
+  if (!missing.length) return report;
   const deadline = Date.now() + 90000;
   const fetchNext = async () => {
     for (let post; Date.now() < deadline && (post = missing.shift());)
       post.thumbnail = await postCover(account.network, post.image);
   };
-  await Promise.all(Array.from({ length: 6 }, fetchNext));
+  await Promise.all(Array.from({ length: Math.min(6, missing.length) }, fetchNext));
   return report;
 }
 export async function collect(account: SyncAccount, posts: string[]) {

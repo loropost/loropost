@@ -44,6 +44,7 @@ after(async () => {
   await pool().query("DELETE FROM posts WHERE workspace_id=ANY($1)", [workspaces]);
   await pool().query("DELETE FROM workspaces WHERE id=ANY($1)", [workspaces]);
   await pool().query("DELETE FROM users WHERE id=ANY($1)", [ids]);
+  await pool().query("DELETE FROM cloud_installation WHERE singleton");
   await closeDb();
 });
 async function login(email: string) {
@@ -67,7 +68,23 @@ async function login(email: string) {
   await assert.rejects(redeem(browser), /invalid_link/);
   return authenticate(passed[0].value.session?.token, "web");
 }
+test("a Cloud flag alone cannot issue a sign-in challenge against an unassigned database", async () => {
+  const context = {
+    method: "email",
+    email: primary,
+    locale: "es",
+    acceptedPolicy: operatorPolicy().fingerprint,
+  };
+  await assert.rejects(beginLogin(context), /invalid_configuration/);
+  await assert.rejects(
+    beginLogin({ ...context, email: "unlisted@example.org" }),
+    /invalid_configuration/,
+  );
+  assert.equal((await pool().query("SELECT 1 FROM cloud_challenges")).rowCount, 0);
+  assert.equal((await pool().query("SELECT 1 FROM cloud_mail WHERE purpose='signin'")).rowCount, 0);
+});
 test("a closed registration never bootstraps the service, magic links require consent, one browser and one use", async () => {
+  await pool().query("INSERT INTO cloud_installation(singleton) VALUES(true)");
   assert.deepEqual(signInOptions(), { email: true, open: false, google: false, apple: false });
   assert.throws(() => validAddress("bad@incoming.mailinator.com"), /temporary_email/);
   assert.equal(validAddress("relay@privaterelay.appleid.com"), "relay@privaterelay.appleid.com");

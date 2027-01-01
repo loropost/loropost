@@ -1,7 +1,10 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { createHmac, hkdfSync, randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { first, transaction, type Db } from "../../db/index";
-import { ensure, lockGrant, limit, digest, seal, unseal, audit } from "../security";
+import type Stripe from "stripe";
+import { first, type Db } from "../../db/index";
+import { checkedTransaction } from "../checked-transaction";
+import { billingFailure, liveBilling, stripeClient } from "./billing";
+import { ensure, lockGrant, limit, keys, seal, unseal, audit } from "../security";
 import type { Actor } from "../security";
 import { planLabel, type Plan, type Cadence } from "../../contracts/cloud";
 import { requireOwner } from "./workspaces";
@@ -33,7 +36,17 @@ const command = z.discriminatedUnion("action", [
   }),
 ]);
 export type Receipt = { reference: string; submittedAt: string; text: string };
-const closureHash = (grant: string, code: string) => digest("closure:" + grant + ":" + code);
+// Use a purpose-specific server secret for short codes. A pending code
+// survives rotation while its issuing key is still in the keyring.
+const closureHashes = (grant: string, code: string) =>
+  Array.from(keys().values(), (key) =>
+    createHmac(
+      "sha256",
+      Buffer.from(hkdfSync("sha256", key, grant, "LoroPost workspace closure v1", 32)),
+    )
+      .update(code)
+      .digest("hex"),
+  );
 type Workspace = {
   name: string;
   status: string;
@@ -41,6 +54,7 @@ type Workspace = {
   cadence: Cadence;
   contract_id: string | null;
   subscription_id: string | null;
+  customer_id: string | null;
   cancel_at_end: boolean;
 };
 async function canClose(db: Db, id: string, workspace: Workspace) {
@@ -52,6 +66,14 @@ async function canClose(db: Db, id: string, workspace: Workspace) {
     "cancel_renewal_first",
     409,
   );
+  if (workspace.subscription_id) {
+    const changing = await first(
+      db,
+      "SELECT 1 FROM cloud_billing_leases WHERE resource=$1 AND expires_at>clock_timestamp()",
+      ["subscription:" + workspace.subscription_id],
+    );
+    ensure(!changing, "subscription_changed", 409);
+  }
   const pending = await first(
     db,
     `SELECT 1 FROM cloud_checkouts WHERE workspace_id=$1 AND completed_at IS NULL
@@ -63,6 +85,7 @@ async function canClose(db: Db, id: string, workspace: Workspace) {
 export async function rights(
   actor: Actor,
   raw: unknown,
+  client?: Stripe,
 ): Promise<{ receipt?: Receipt; closed?: boolean }> {
   requireOwner(actor);
   const input = command.parse(raw);
@@ -72,12 +95,12 @@ export async function rights(
   await limit("rights:" + actor.userId, 12, 600);
   if (input.action === "request_closure") await limit("closure:" + actor.userId, 3, 900);
   if (input.action === "close") await limit("closure-code:" + actor.userId, 6, 900);
-  return transaction(async (db) => {
+  return checkedTransaction(async (db, outside) => {
     await db.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [actor.userId]);
     await lockGrant(db, actor, undefined, "account");
     const w = await first<Workspace>(
       db,
-      `SELECT w.name,c.status,c.plan,c.cadence,c.contract_id,c.subscription_id,c.cancel_at_end
+      `SELECT w.name,c.status,c.plan,c.cadence,c.contract_id,c.subscription_id,c.customer_id,c.cancel_at_end
    FROM cloud_workspaces c JOIN workspaces w ON w.id=c.workspace_id
    WHERE c.workspace_id=$1 AND c.closing_at IS NULL FOR UPDATE OF c,w`,
       [id],
@@ -152,7 +175,11 @@ export async function rights(
       await db.query(
         `INSERT INTO cloud_closure_challenges(workspace_id,grant_id,code_hash,expires_at)
      VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id) DO UPDATE SET grant_id=$2,code_hash=$3,expires_at=$4`,
-        [id, actor.grantId, closureHash(actor.grantId, code), expires],
+        [id, actor.grantId, closureHashes(actor.grantId, code)[0], expires],
+      );
+      await db.query(
+        "DELETE FROM cloud_mail WHERE workspace_id=$1 AND purpose='closure' AND sent_at IS NULL",
+        [id],
       );
       await enqueue(
         db,
@@ -170,10 +197,44 @@ export async function rights(
     }
     ensure(input.name === w.name, "wrong_workspace", 422);
     const challenge = await db.query(
-      "DELETE FROM cloud_closure_challenges WHERE workspace_id=$1 AND grant_id=$2 AND code_hash=$3 AND expires_at>clock_timestamp()",
-      [id, actor.grantId, closureHash(actor.grantId, input.code)],
+      "DELETE FROM cloud_closure_challenges WHERE workspace_id=$1 AND grant_id=$2 AND code_hash=ANY($3::text[]) AND expires_at>clock_timestamp()",
+      [id, actor.grantId, closureHashes(actor.grantId, input.code)],
     );
     ensure(challenge.rowCount, "invalid_closure_code", 422);
+    // A portal can have resumed billing ahead of its webhook. Confirm the
+    // same contract after verifying the code and before losing owner access.
+    // The first pass is rolled back, including consumption of the challenge.
+    if (w.subscription_id && w.status !== "ended") {
+      const subscription = w.subscription_id;
+      const verified = outside(
+        JSON.stringify([id, w.customer_id, w.contract_id, subscription]),
+        async () => {
+          const stripe = client ?? stripeClient();
+          const sub = await stripe.subscriptions.retrieve(subscription).catch((error: unknown) => {
+            throw billingFailure(error);
+          });
+          ensure(
+            sub.id === subscription &&
+              w.customer_id &&
+              (typeof sub.customer === "string" ? sub.customer : sub.customer?.id) === w.customer_id &&
+              sub.livemode === liveBilling() &&
+              sub.managed_payments?.enabled &&
+              sub.metadata?.loropost_workspace === id,
+            "subscription_changed",
+            409,
+          );
+          ensure(
+            ["canceled", "incomplete_expired"].includes(sub.status) ||
+              sub.cancel_at_period_end ||
+              !!sub.cancel_at,
+            "cancel_renewal_first",
+            409,
+          );
+          return Date.now();
+        },
+      );
+      ensure(Date.now() - verified < 10000, "subscription_changed", 409);
+    }
     await db.query("UPDATE cloud_workspaces SET closing_at=now() WHERE workspace_id=$1", [id]);
     await db.query("UPDATE workspaces SET paused=true WHERE id=$1", [id]);
     await db.query("DELETE FROM auth_flows WHERE workspace_id=$1", [id]);

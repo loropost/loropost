@@ -24,7 +24,7 @@ export function billingReady() {
     cloud() &&
     ["test", "live"].includes(process.env.CLOUD_BILLING_MODE ?? "") &&
     (liveBilling() ? /^(sk|rk)_live_[A-Za-z0-9_-]+$/.test(key) : stripeTestKey(key)) &&
-    process.env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_") === true &&
+    /^whsec_[A-Za-z0-9_-]+$/.test(process.env.STRIPE_WEBHOOK_SECRET ?? "") &&
     items.every((item) => /^price_[A-Za-z0-9]+$/.test(item.price)) &&
     new Set(items.map((item) => item.price)).size === 6
   );

@@ -88,7 +88,8 @@ function PricePicker({
   const [picked, setPicked] = useState<Plan>();
   const [recovery, setRecovery] = useState(cloud.recovery);
   const [useDiscount, setUseDiscount] = useState(false);
-  const [showOffer, setShowOffer] = useState(cloud.view === "cancelled");
+  const [showOffer, setShowOffer] = useState(cloud.recovery);
+  const [checkout, setCheckout] = useState(cloud.pendingCheckout);
   const trial = cloud.eligible && !useDiscount;
   const label = period === "year" ? (es ? "año" : "year") : es ? "mes" : "month";
   function close() {
@@ -109,6 +110,122 @@ function PricePicker({
       offer: useDiscount ? "recovery" : trial ? "trial" : "standard",
       locale: language,
     });
+  if (cloud.pendingElsewhere)
+    return (
+      <section className="card padded flow">
+        <p>
+          {es
+            ? "Hay un pago en curso en otro espacio. Cambia a ese espacio para retomarlo o cerrarlo."
+            : "A checkout is open in another workspace. Switch to that workspace to resume or close it."}
+        </p>
+        <a className="secondary fit" href="/?cloud=team">
+          {es ? "Cambiar de espacio" : "Switch workspace"}
+        </a>
+      </section>
+    );
+  if (checkout)
+    return (
+      <section className="card padded flow">
+        <h2>{es ? "Pago pendiente" : "Pending checkout"}</h2>
+        {checkout.plan && checkout.cadence && (
+          <p>
+            {planLabel(checkout.plan, language)} ·{" "}
+            {checkout.cadence === "year" ? (es ? "Anual" : "Yearly") : es ? "Mensual" : "Monthly"}
+            {checkout.offer === "recovery"
+              ? es
+                ? " · 80 % de descuento el primer mes"
+                : " · 80% off the first month"
+              : checkout.offer === "trial"
+                ? es
+                  ? " · 3 días de prueba"
+                  : " · 3-day trial"
+                : ""}
+          </p>
+        )}
+        {checkout.unconfirmed ? (
+          <div className="flow">
+            <p>
+              {es
+                ? "Stripe aún no ha confirmado esta solicitud. Si ya has pagado, comprueba el estado antes de continuar."
+                : "Stripe has not confirmed this request yet. If you already paid, check the status before continuing."}
+            </p>
+            {checkout.resumable && cloud.billing ? (
+              <p>
+                {es
+                  ? "Retomar el pago recupera la misma solicitud."
+                  : "Resuming uses the same checkout request."}
+              </p>
+            ) : (
+              <p>
+                {es
+                  ? "Si sigue pendiente, contacta con soporte e indica esta referencia."
+                  : "If it stays pending, contact support with this reference."}{" "}
+                <code style={{ overflowWrap: "anywhere" }}>{checkout.id}</code>
+                {cloud.contact && (
+                  <>
+                    {" "}
+                    · <a href={"mailto:" + cloud.contact}>{cloud.contact}</a>
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p>
+            {es
+              ? "Cierra el pago pendiente antes de elegir otro plan. Si ya has pagado, comprueba el estado."
+              : "Close this checkout before choosing a different plan. If you already paid, check its status."}
+          </p>
+        )}
+        <div className="row wrap">
+          {checkout.resumable && cloud.billing && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                void sendAction("billing", {
+                  action: "checkout",
+                  checkoutId: checkout.id,
+                  offer: checkout.offer,
+                  plan: checkout.plan,
+                  cadence: checkout.cadence,
+                  locale: language,
+                })
+              }
+            >
+              {es ? "Retomar el pago" : "Resume checkout"}
+            </button>
+          )}
+          {!checkout.unconfirmed && (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void sendAction(
+                  "billing",
+                  {
+                    action: "dismiss",
+                    checkoutId: checkout.id,
+                    plan: checkout.plan ?? "creator",
+                    cadence: checkout.cadence ?? "month",
+                  },
+                  (response) => {
+                    setCheckout(undefined);
+                    setRecovery(!!response.recovery);
+                    setShowOffer(!!response.recovery);
+                  },
+                )
+              }
+            >
+              {es ? "Cerrar el pago pendiente" : "Close pending checkout"}
+            </button>
+          )}
+          <a className="secondary fit" href="/?cloud=billing">
+            {es ? "Comprobar el estado" : "Check status"}
+          </a>
+        </div>
+      </section>
+    );
   return (
     <section className="flow cloud-pricing">
       <div className="cloud-line">
@@ -146,32 +263,12 @@ function PricePicker({
         </div>
       </div>
       {trial && <p>{trialDescription(language)}</p>}
-      {showOffer && !recovery && cloud.billing && (
-        <div className="card padded flow">
-          <p>
-            {es
-              ? "¿Has dejado el pago a medias? Puedes retomarlo o cerrar la sesión de pago."
-              : "Left checkout early? Resume it or close the payment session."}
-          </p>
-          <button
-            className="secondary fit"
-            disabled={busy}
-            onClick={() =>
-              void sendAction(
-                "billing",
-                { action: "dismiss", plan: "creator", cadence: period },
-                (response) => {
-                  setRecovery(!!response.recovery);
-                  setShowOffer(!!response.recovery);
-                },
-              )
-            }
-          >
-            {es ? "Cerrar el pago pendiente" : "Close pending checkout"}
-          </button>
-        </div>
+      {recovery && !showOffer && cloud.billing && (
+        <button className="text-btn fit" onClick={() => setShowOffer(true)}>
+          {es ? "Ver descuento del primer mes" : "View first-month discount"}
+        </button>
       )}
-      {(recovery || useDiscount) && showOffer && (
+      {cloud.billing && (recovery || useDiscount) && showOffer && (
         <div className="cloud-offer card padded flow">
           <h3>{es ? "80 % de descuento el primer mes" : "80% off your first month"}</h3>
           <p>
@@ -337,27 +434,46 @@ export function CloudConsole({ cloud, language, change, email, source }: Props) 
   const [error, setError] = useState("");
   const [role, setRole] = useState("editor");
   const [confirm, setConfirm] = useState(false);
-  const pending = view === "confirm" && !space.enabled;
+  const submitting = useRef(false);
+  const checkoutId = cloud.pendingCheckout?.id;
+  const pending = owner && view === "confirm" && !space.enabled && !space.suspended && !!checkoutId;
   useEffect(() => {
-    if (!pending) return;
+    if (!pending || tab !== "billing") return;
     let attempts = 0;
-    const timer = setInterval(async () => {
-      if (++attempts >= 10) clearInterval(timer);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      if (controller.signal.aborted) return;
       try {
-        const response = await fetch("/api/cloud/team", { cache: "no-store" });
-        if (response.ok) {
-          const { current } = await response.json();
-          if (current.workspaceId !== space.workspaceId) clearInterval(timer);
-          else if (current.enabled) location.replace("/");
+        const result = await send<{ enabled: boolean; pending: boolean }>(
+          "/api/cloud/billing/status",
+          { checkoutId },
+          AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
+        );
+        if (controller.signal.aborted) return;
+        if (result.enabled || !result.pending) {
+          location.replace(result.enabled ? "/" : "/?cloud=billing");
+          return;
         }
-      } catch {
-        /* The manual refresh button remains available. */
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const code = (error as Error).message;
+        if (["session_changed", "unauthorized", "forbidden", "workspace_unavailable"].includes(code)) {
+          setError(translator(language)(code));
+          return;
+        }
       }
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [pending, space.workspaceId]);
+      if (++attempts < 10) timer = setTimeout(check, 2500);
+    }
+    timer = setTimeout(check, 2500);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [pending, checkoutId, tab, language]);
   const sendAction: Action = async (path, data, next) => {
-    if (busy) return;
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
@@ -368,13 +484,23 @@ export function CloudConsole({ cloud, language, change, email, source }: Props) 
     } catch (e) {
       setError(t((e as Error).message));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
-  function signOut() {
-    void send("/api/session", { action: "logout" })
-      .then(() => location.replace("/"))
-      .catch(() => location.replace("/"));
+  async function signOut() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      await send("/api/session", { action: "logout" });
+      location.replace("/");
+    } catch (error) {
+      submitting.current = false;
+      setBusy(false);
+      if ((error as Error).message === "unauthorized") location.replace("/");
+      else setError(t((error as Error).message));
+    }
   }
   function team(data: object, goHome = false) {
     void sendAction("team", data, () => location.assign(goHome ? "/" : "/?cloud=team"));
@@ -426,6 +552,7 @@ export function CloudConsole({ cloud, language, change, email, source }: Props) 
             className="icon-btn"
             title={t("signOut")}
             aria-label={t("signOut")}
+            disabled={busy}
             onClick={signOut}
           >
             <LogOut size={18} />
@@ -565,7 +692,9 @@ export function CloudConsole({ cloud, language, change, email, source }: Props) 
                   <button
                     className="secondary"
                     disabled={busy}
-                    onClick={() => void sendAction("billing", { action: "portal" })}
+                    onClick={() =>
+                      void sendAction("billing", { action: "portal", contractId: space.contractId })
+                    }
                   >
                     {es ? "Facturas y pagos" : "Invoices and payments"}
                   </button>
@@ -703,7 +832,10 @@ export function CloudConsole({ cloud, language, change, email, source }: Props) 
                 className="primary"
                 disabled={busy}
                 onClick={() =>
-                  void sendAction("billing", { action: space.cancelAtEnd ? "resume" : "cancel" })
+                  void sendAction("billing", {
+                    action: space.cancelAtEnd ? "resume" : "cancel",
+                    contractId: space.contractId,
+                  })
                 }
               >
                 {es ? "Confirmar" : "Confirm"}

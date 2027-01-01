@@ -7,7 +7,7 @@ import { signIn, authenticate, grant } from "../../packages/core/security";
 import { execute } from "../../packages/core/operations";
 import { monthOf, usageFor, inventory } from "../../packages/core/cloud/quotas";
 import { drain } from "../../apps/worker/queue";
-import { openWorkspace, team } from "../../packages/core/cloud/workspaces";
+import { accountOverview, openWorkspace, team } from "../../packages/core/cloud/workspaces";
 import { transaction } from "../../packages/db/index";
 process.env.DEPLOYMENT_MODE = "cloud";
 after(closeDb);
@@ -204,4 +204,60 @@ test("my browser sessions span all my memberships, even if a plan lapses, and ne
   assert.equal((await authenticate(viewer.token, "web")).role, "viewer");
   assert.equal((await authenticate(other.token, "web")).userId, other.actor.userId);
   assert.equal((await authenticate(machine.token, "api")).grantId, machine.id);
+});
+
+test("abandoned and explicitly canceled uploads release transfer reservations, deletion of a verified file does not reset usage", async (t) => {
+  const f = await fixture(true);
+  t.after(f.dispose);
+  const { actor, brandId, workspaceId } = f;
+  const current = async () =>
+    Number(
+      (await first(
+        pool(),
+        "SELECT coalesce(sum(bytes),0) AS total FROM cloud_usage WHERE workspace_id=$1",
+        [workspaceId],
+      ))!.total,
+    );
+  const create = async () =>
+    execute(actor, "create_upload", {
+      brandId,
+      requestId: randomUUID(),
+      name: "video.mp4",
+      size: 500,
+      mime: "video/mp4",
+    });
+  const [a, b, c] = await Promise.all([create(), create(), create()]);
+  assert.equal(await current(), 1500);
+  await execute(actor, "delete_media", { brandId, mediaId: a.mediaId, requestId: randomUUID() });
+  assert.equal(await current(), 1000);
+  await pool().query("UPDATE media_assets SET status='deleting' WHERE id=$1", [b.mediaId]);
+  assert.equal(await current(), 500);
+  await pool().query("UPDATE media_assets SET status='ready' WHERE id=$1", [c.mediaId]);
+  await execute(actor, "delete_media", { brandId, mediaId: c.mediaId, requestId: randomUUID() });
+  assert.equal(await current(), 500);
+});
+
+test("owner overview reuses the visible inventory and separates lifetime trial sends from monthly bytes", async (t) => {
+  const space = await fixture(true);
+  t.after(space.dispose);
+  const { actor, workspaceId } = space;
+  await space.addAccount();
+  await pool().query(
+    "UPDATE cloud_workspaces SET plan='creator',status='trialing',paid_until=now()+interval '3 days' WHERE workspace_id=$1",
+    [workspaceId],
+  );
+  const month = monthOf(new Date());
+  await pool().query(
+    `INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes) VALUES
+    ($1,gen_random_uuid(),$2,'upload',80),
+    ($1,gen_random_uuid(),$2,'delivery',30),
+    ($1,gen_random_uuid(),($2::date+interval '1 month')::date,'delivery',55)`,
+    [workspaceId, month],
+  );
+  const view = await accountOverview(actor);
+  assert.deepEqual(view.usage, { ...(await inventory(pool(), workspaceId)), sends: 2, transfer: 110 });
+  assert.equal(view.usage?.members, view.members.length);
+  assert.equal(view.usage?.brands, view.brands.length);
+  assert.deepEqual(await usageFor(pool(), workspaceId, month, true), { sends: 2, transfer: 110 });
+  assert.deepEqual(await usageFor(pool(), workspaceId, month), { sends: 1, transfer: 110 });
 });

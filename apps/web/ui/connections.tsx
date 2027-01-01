@@ -218,13 +218,13 @@ export function Connections() {
       setReview(undefined);
       setSelectionError("");
       try {
-        await send("/api/connect/confirm", {
+        const result = await send<{ paused?: boolean }>("/api/connect/confirm", {
           brandId,
           pending: selection.pending,
           identity,
           acceptedPolicy,
         });
-        notify(t("connected"));
+        notify(t(result.paused ? "reconnectedPaused" : "connected"));
         finish();
       } catch (error) {
         if (
@@ -236,7 +236,9 @@ export function Connections() {
           t(
             error instanceof Error && error.message === "account_already_connected"
               ? "account_already_connected"
-              : "connectFailed",
+              : error instanceof Error && error.message === "revocation_pending"
+                ? "revocation_pending"
+                : "connectFailed",
           ),
         );
       }
@@ -245,7 +247,9 @@ export function Connections() {
     run(async () => {
       if (
         operation === "disconnect_account" &&
-        !confirm(`${networkLabels[item.network]} · ${item.name}\n\n${t("disconnectWarning")}`)
+        !confirm(
+          `${networkLabels[item.network]} · ${item.name}\n\n${t(!brand.simulated && item.network === "youtube" ? "youtubeDisconnectWarning" : "disconnectWarning")}`,
+        )
       )
         return;
       const result = await api(operation, {

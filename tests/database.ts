@@ -22,7 +22,14 @@ export function localServices() {
   return { database, endpoint };
 }
 
-export async function testDatabase() {
+export function testImageTag() {
+  const tag =
+    process.env.LOROPOST_TEST_TAG ??
+    (process.env.TEST_RAILWAY_IMAGES === "1" ? "railway-check" : "local");
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(tag)) throw new Error("Invalid local image tag");
+  return tag;
+}
+export async function testDatabase(mode: "cloud" | "self-hosted" = "self-hosted") {
   const { database, endpoint } = localServices();
   const name = "loropost_test_" + randomBytes(8).toString("hex");
   const admin = new pg.Client({ connectionString: database.href });
@@ -56,7 +63,7 @@ export async function testDatabase() {
       DISABLE_DELIVERIES: "false",
       MAX_LATE_SECONDS: "3600",
       LIVE_PROVIDERS: "",
-      DEPLOYMENT_MODE: "self-hosted",
+      DEPLOYMENT_MODE: mode,
       PUBLIC_SITE_URL: "",
       INSTAGRAM_CONFIG_ID: "",
       FACEBOOK_CONFIG_ID: "",
@@ -75,6 +82,7 @@ export async function testDatabase() {
       BOOTSTRAP_HASH: "",
       S3_FORCE_PATH_STYLE: "true",
       TIKTOK_MODE: "inbox",
+      TIKTOK_PULL_PREFIX: "",
       TIKTOK_AUDITED: "false",
       YOUTUBE_NATIVE_SCHEDULE: "false",
       ENGAGEMENT_PROVIDERS: "",

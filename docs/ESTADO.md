@@ -2,6 +2,15 @@
 
 Development preview. These checks use isolated data and simulated destinations. They make no changes to live social accounts.
 
+## Local prelaunch review on 2027-01-01
+
+The [upgrade notes](cloud.md#upgrade-from-schema-029) cover the proposed migrations 030 through 038. This entry describes local checks with disposable data and controlled provider responses. It does not record a deployment, real charge, live post or provider approval.
+
+- The production build passed 28 browser scenarios. Type checking, formatting, 94 unit tests and 143 integration tests passed. All 143 integration tests also passed with `DB_POOL_SIZE=1`. Tests that simulate another process holding a lock use independent database clients.
+- The billing tests cover out-of-order notifications, a lost session response, actual discount on the hosted session, subscription ownership, renewal dates, stale tabs and closure during a pending update. The queue tests cover concurrent approval changes, stale provider responses, independent retries, interrupted TikTok transfers and a lost acknowledgment after publication.
+- A populated schema 029 upgraded locally. A separate [Docker rehearsal](cloud-migration.md) ran the restricted roles and restored the database into a second PostgreSQL cluster. The tests exercise per-workspace isolation and retention, including a 5,001-row cleanup and simultaneous changes to a webhook.
+- Long maintenance intervals were tested with a simulated clock. Incomplete media and analytics responses leave partial data distinguishable from a successful upload or a complete listing.
+
 ## Closed Cloud preview on 2026-12-31
 
 [Cloud](cloud.md) uses a separate database, passwordless sign-in and a closed registration gate. [Review preparation](cloud-review.md) covers the evidence to collect before turning on each network. The [portability rehearsal](cloud-migration.md) exercises the actual images and restores a custom-format archive to a second isolated PostgreSQL cluster.

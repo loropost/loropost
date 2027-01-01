@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import type { Brand, Input, Network } from "../contracts/index";
 import { first, pool, transaction, type Db } from "../db/index";
 import { external, externalUrl, type Transport } from "./outgoing";
+import { lockInventory } from "./planning";
 import { ensure, nonce, seal, unseal, type Actor } from "./security";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
@@ -66,11 +67,13 @@ export async function listWebhooks({ db, actor, brand }: Context) {
 type Endpoint = { url: string; secret: string };
 export async function createWebhook({ db, actor, brand }: Context, input: Input<"create_webhook">) {
   const url = externalUrl(input.url);
+  // Serialize the per-brand count and insert without blocking other brands.
+  await lockInventory(db, brand.id);
   const secret = "whsec_" + nonce();
   const row = await first<{ id: string }>(
     db,
-    `INSERT INTO webhooks(workspace_id,brand_id,name,format,language,host,endpoint,events)
-     SELECT $1,$2,$3,$4,$5,$6,'',$7 WHERE (SELECT count(*) FROM webhooks WHERE brand_id=$2)<10 RETURNING id`,
+    `INSERT INTO webhooks(workspace_id,brand_id,name,format,language,host,endpoint,events,approved_by)
+     SELECT $1,$2,$3,$4,$5,$6,'',$7,$8 WHERE (SELECT count(*) FROM webhooks WHERE brand_id=$2)<10 RETURNING id`,
     [
       actor.workspaceId,
       brand.id,
@@ -79,6 +82,7 @@ export async function createWebhook({ db, actor, brand }: Context, input: Input<
       input.language,
       url.hostname,
       [...new Set(input.events)],
+      actor.userId,
     ],
   );
   ensure(row, "limit_reached", 409);
@@ -93,13 +97,18 @@ export async function createWebhook({ db, actor, brand }: Context, input: Input<
 export async function updateWebhook({ db, actor, brand }: Context, input: Input<"update_webhook">) {
   const row = await first(
     db,
-    `UPDATE webhooks SET active=$4,events=COALESCE($5,events),last_error=NULL
+    `UPDATE webhooks SET active=$4,events=COALESCE($5,events),last_error=NULL,approved_by=CASE WHEN $4 AND NOT active THEN $6 ELSE approved_by END
      WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 RETURNING id,active`,
-    [actor.workspaceId, brand.id, input.webhookId, input.active, input.events],
+    [actor.workspaceId, brand.id, input.webhookId, input.active, input.events, actor.userId],
   );
   ensure(row);
-  if (!input.active)
-    await db.query("UPDATE webhook_deliveries SET next_at=NULL WHERE webhook_id=$1", [row.id]);
+  if (!input.active || input.events)
+    await db.query(
+      `UPDATE webhook_deliveries d SET next_at=NULL FROM alerts a
+      WHERE d.webhook_id=$1 AND d.alert_id=a.id AND d.next_at IS NOT NULL
+      AND (NOT $2::boolean OR (a.event<>'webhook.test' AND NOT a.event=ANY($3::text[])))`,
+      [row.id, input.active, input.events],
+    );
   return row;
 }
 export async function deleteWebhook({ db, actor, brand }: Context, input: Input<"delete_webhook">) {
@@ -114,7 +123,7 @@ export async function deleteWebhook({ db, actor, brand }: Context, input: Input<
 export async function testWebhook({ db, actor, brand }: Context, input: Input<"test_webhook">) {
   const hook = await first(
     db,
-    "SELECT id FROM webhooks WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 AND active",
+    "SELECT id FROM webhooks WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 AND active FOR SHARE",
     [actor.workspaceId, brand.id, input.webhookId],
   );
   ensure(hook);
@@ -218,17 +227,19 @@ export async function sendAlert(transport: Transport = external, now = new Date(
        LEFT JOIN oauth_grants g ON g.id=s.grant_id LEFT JOIN post_targets t ON t.id=a.target_id
        LEFT JOIN posts p ON p.id=a.post_id
        LEFT JOIN post_revisions r ON r.post_id=p.id AND r.revision=COALESCE(t.revision,p.revision)
-       WHERE d.next_at<=$1 AND w.active AND workspace_available(a.workspace_id,${cloud()}) ORDER BY d.next_at,d.alert_id FOR UPDATE OF d SKIP LOCKED LIMIT 1`,
+       WHERE d.next_at<=$1 AND w.active AND (a.event='webhook.test' OR a.event=ANY(w.events))
+       AND workspace_available(a.workspace_id,${cloud()}) ORDER BY d.next_at,d.alert_id FOR SHARE OF w SKIP LOCKED FOR UPDATE OF d SKIP LOCKED LIMIT 1`,
       [now],
     );
     if (!row) return;
     const wait = retries[row.attempts];
     // Book the following attempt first, so a crash can delay an alert but never lose it.
-    await db.query(
-      "UPDATE webhook_deliveries SET attempts=attempts+1,next_at=$3 WHERE webhook_id=$1 AND alert_id=$2",
+    const ticket = await first<{ version: string }>(
+      db,
+      "UPDATE webhook_deliveries SET attempts=attempts+1,next_at=$3 WHERE webhook_id=$1 AND alert_id=$2 RETURNING xmin::text AS version",
       [row.webhookId, row.id, wait ? new Date(now.getTime() + wait * 1000) : null],
     );
-    return row;
+    return ticket && { ...row, version: ticket.version };
   });
   if (!claimed) return false;
   let error: string | null = null;
@@ -257,9 +268,18 @@ export async function sendAlert(transport: Transport = external, now = new Date(
     error = "network_error";
   }
   await pool().query(
-    `WITH done AS (UPDATE webhook_deliveries SET sent_at=now(),next_at=NULL WHERE $3::text IS NULL AND webhook_id=$1 AND alert_id=$2)
-     UPDATE webhooks SET last_error=$3,last_sent_at=CASE WHEN $3 IS NULL THEN now() ELSE last_sent_at END WHERE id=$1`,
-    [claimed.webhookId, claimed.id, error],
+    // Always lock the endpoint before its deliveries, like a settings change.
+    // The row version protects both results from cancellation or a newer retry.
+    `WITH active_hook AS (
+       SELECT id FROM webhooks WHERE id=$1 AND active FOR NO KEY UPDATE
+     ), done AS (
+       UPDATE webhook_deliveries d SET sent_at=CASE WHEN $3::text IS NULL THEN now() END,
+          next_at=CASE WHEN $3 IS NOT NULL THEN d.next_at END
+       FROM active_hook w WHERE d.webhook_id=w.id AND d.alert_id=$2 AND d.xmin::text=$4 AND d.sent_at IS NULL
+       RETURNING d.webhook_id
+     ) UPDATE webhooks w SET last_error=$3,last_sent_at=CASE WHEN $3 IS NULL THEN now() ELSE w.last_sent_at END
+       FROM done WHERE w.id=done.webhook_id`,
+    [claimed.webhookId, claimed.id, error, claimed.version],
   );
   return true;
 }

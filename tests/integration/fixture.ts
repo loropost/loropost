@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import { pool, transaction, first } from "../../packages/db/index";
 import { grant, authenticate, scopes, demoEnabled, liveNetworks } from "../../packages/core/security";
 export function localOnly() {
@@ -15,6 +16,19 @@ export function localOnly() {
     liveNetworks().length
   )
     throw new Error("Tests require an isolated local demo database");
+}
+// A competing database session is external to the process under test.
+// Connect inside try and always end it, even if a second peer cannot connect.
+export function competingSession() {
+  localOnly();
+  return new pg.Client({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
+    idle_in_transaction_session_timeout: 30000,
+    application_name: "loropost-test-peer",
+    options: "-c timezone=UTC",
+  });
 }
 export async function fixture(hosted = false) {
   localOnly();

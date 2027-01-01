@@ -8,10 +8,15 @@ import {
 import { storageEndpoint } from "./storage-endpoint";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { first, type Db } from "../db/index";
 import type { Input } from "../contracts/index";
 import { ensure, required, type Actor } from "./security";
 const clients = new Map<string, S3Client>();
+export function closeStorage() {
+  for (const client of clients.values()) client.destroy();
+  clients.clear();
+}
 export const bucket = () => required("S3_BUCKET");
 export function storage(external = false) {
   const { endpoint, forcePathStyle } = storageEndpoint(external);
@@ -43,15 +48,78 @@ export const readUrl = (key: string, seconds = 300) =>
   getSignedUrl(storage(true), new GetObjectCommand({ Bucket: bucket(), Key: key }), {
     expiresIn: seconds,
   });
-export const getObject = (key: string, range?: string) =>
+export const getObject = (key: string, range?: string, signal?: AbortSignal) =>
   storage().send(new GetObjectCommand({ Bucket: bucket(), Key: key, Range: range }), {
-    abortSignal: AbortSignal.timeout(120000),
+    abortSignal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(120000)])
+      : AbortSignal.timeout(120000),
   });
+
+export function objectBody(
+  object: Awaited<ReturnType<typeof getObject>>,
+  size: number,
+  error = "media_not_ready",
+  expectedRange?: string,
+) {
+  const stream = object.Body;
+  const valid =
+    stream instanceof Readable &&
+    object.ContentLength === size &&
+    (!expectedRange || object.ContentRange === expectedRange);
+  if (!valid && stream instanceof Readable) stream.destroy();
+  ensure(valid, error, error === "size_mismatch" ? 422 : 409);
+  return stream;
+}
+
+// A subset must describe the exact expected range, including the total.
+export async function objectRange(
+  key: string,
+  size: number,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+) {
+  ensure(
+    Number.isSafeInteger(start) &&
+      Number.isSafeInteger(end) &&
+      start >= 0 &&
+      end >= start &&
+      end < size,
+    "media_not_ready",
+    409,
+  );
+  const whole = start === 0 && end === size - 1;
+  const object = await getObject(key, whole ? undefined : `bytes=${start}-${end}`, signal);
+  return objectBody(
+    object,
+    end - start + 1,
+    "media_not_ready",
+    whole ? undefined : `bytes ${start}-${end}/${size}`,
+  );
+}
+
+// Count bytes rather than chunks. With the default toWeb strategy a slow
+// downstream consumer can otherwise queue thousands of full S3 chunks.
+export function mediaStream(stream: Readable, signal?: AbortSignal) {
+  const cancel = () => stream.destroy();
+  if (signal) {
+    if (signal.aborted) {
+      cancel();
+      signal.throwIfAborted();
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    stream.once("close", () => signal.removeEventListener("abort", cancel));
+  }
+  return Readable.toWeb(stream, {
+    strategy: { highWaterMark: 128 * 1024, size: (part: Uint8Array) => part.byteLength },
+  }) as ReadableStream<Uint8Array>;
+}
 export const removeObject = (key: string) =>
   storage().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }), {
     abortSignal: AbortSignal.timeout(20000),
   });
 import { reserveUpload } from "./cloud/quotas";
+import type { ReadOutside } from "./checked-transaction";
 export async function beginUpload(db: Db, actor: Actor, input: Input<"create_upload">) {
   const limit = Math.min(2048, Number(process.env.MAX_UPLOAD_MB || 512));
   ensure(input.size <= limit * 1024 * 1024, "file_too_large", 413);
@@ -103,7 +171,12 @@ export async function signedUpload(key: string, size: number, mime: string) {
   });
   return { url, headers: { "Content-Type": mime }, expiresIn: 600 };
 }
-export async function completeUpload(db: Db, actor: Actor, input: Input<"complete_upload">) {
+export async function completeUpload(
+  db: Db,
+  actor: Actor,
+  input: Input<"complete_upload">,
+  outside?: ReadOutside,
+) {
   const row = await first(
     db,
     "SELECT object_key,size_bytes,mime,status,created_at > now()-interval '1 hour' AS recent FROM media_assets WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE",
@@ -112,11 +185,19 @@ export async function completeUpload(db: Db, actor: Actor, input: Input<"complet
   ensure(row);
   if (row.status !== "uploading") return { mediaId: input.mediaId, status: row.status };
   ensure(row.recent, "upload_expired", 410);
-  const object = await storage()
-    .send(new HeadObjectCommand({ Bucket: bucket(), Key: row.object_key }), {
-      abortSignal: AbortSignal.timeout(8000),
-    })
-    .catch(() => null);
+  const inspect = () =>
+    storage()
+      .send(new HeadObjectCommand({ Bucket: bucket(), Key: row.object_key }), {
+        abortSignal: AbortSignal.timeout(8000),
+      })
+      .catch((error: unknown) => {
+        if ((error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404)
+          return null;
+        ensure(false, "storage_unavailable", 503);
+      });
+  const object = outside
+    ? outside(JSON.stringify([input.mediaId, row.object_key, row.size_bytes, row.mime]), inspect)
+    : await inspect();
   ensure(
     object && object.ContentLength === Number(row.size_bytes) && object.ContentType === row.mime,
     "upload_mismatch",

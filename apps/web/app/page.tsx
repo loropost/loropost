@@ -30,20 +30,28 @@ export default async function Page({
   const setup = !actor && (await setupAvailable(pool()));
   const view = (await searchParams).cloud;
   const account = !selfHosted() && actor ? await accountOverview(actor) : undefined;
-  const state = selfHosted()
+  const login = selfHosted() ? undefined : signInOptions();
+  const configured = !!login && billingReady();
+  const state = !login
     ? undefined
     : {
-        login: signInOptions(),
+        login,
         account,
         view:
+          !(view === "confirm" && account?.current.enabled) &&
           typeof view === "string" &&
           ["confirm", "cancelled", "billing", "team", "privacy", "operator", "withdraw"].includes(view)
             ? view
             : "",
-        billing: billingReady(),
+        billing: configured && (!liveBilling() || login.open),
         test: !liveBilling(),
         contact: z.email().safeParse(process.env.CLOUD_REPLY_TO).data,
-        ...(account && actor && actor.role === "owner"
+        ...(account &&
+        actor &&
+        actor.role === "owner" &&
+        ["pending", "ended"].includes(account.current.status) &&
+        !account.current.suspended &&
+        configured
           ? await offers(pool(), actor)
           : { eligible: false, recovery: false }),
       };

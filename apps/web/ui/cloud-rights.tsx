@@ -207,8 +207,8 @@ export function CloudRights({ language, email, account, withdraw, contact }: Pro
           <h2>{l("Close workspace", "Cerrar espacio")}</h2>
           <p>
             {l(
-              "Closing permanently deletes this workspace and its media for everyone. Posts already sent to a network, including scheduled posts, may remain there. Check each network first.",
-              "El cierre elimina este espacio y sus archivos para todo el equipo. Las publicaciones ya enviadas a una red, incluidas las programadas, pueden seguir en ella. Revisa antes cada red.",
+              "Closing permanently deletes this workspace and its media for everyone. Posts already sent to a network, including scheduled posts, may remain there. Check each network first. Other LoroPost channels using the same Google account may need to reconnect.",
+              "El cierre elimina este espacio y sus archivos para todo el equipo. Las publicaciones ya enviadas a una red, incluidas las programadas, pueden seguir en ella. Revisa antes cada red. Es posible que tengas que volver a conectar otros canales de LoroPost que usen la misma cuenta de Google.",
             )}
           </p>
           {space.hasCustomer && space.status !== "ended" && !space.cancelAtEnd ? (
@@ -314,10 +314,13 @@ export function Operations({ language }: { language: Language }) {
     active: l("Paid workspaces", "Espacios de pago"),
     trials: l("Active trials", "Pruebas activas"),
     overdue: l("Payment due", "Pagos pendientes"),
+    unresolvedCheckouts: l("Expired checkouts awaiting confirmation", "Pagos vencidos sin confirmar"),
     closing: l("Closing", "En cierre"),
+    delayedClosures: l("Closing for over 24 h", "En cierre desde hace más de 24 h"),
     suspended: l("Suspended", "En suspensión"),
     workers: l("Workers online", "Publicadores en línea"),
     waiting: l("Queued emails", "Correos en cola"),
+    failedMail: l("Undelivered emails · 24 h", "Correos sin entregar · 24 h"),
     sent: l("Emails today (UTC)", "Correos de hoy (UTC)"),
     delayed: l("Overdue deliveries", "Envíos atrasados"),
     revocations: l("Pending revocations", "Revocaciones pendientes"),

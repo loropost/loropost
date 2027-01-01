@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { expireProviderData, retryRevocation } from "../../packages/providers/tokens";
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
+import { createTicker } from "./tick";
 import { pool, closeDb } from "../../packages/db/index";
 import { syncOne } from "../../packages/core/analytics";
 import { deliverMail, housekeepCloud, remindTrial } from "../../packages/core/cloud/mail";
@@ -10,7 +10,9 @@ import { sendAlert, warnExpiring } from "../../packages/core/alerts";
 import { readFeed } from "../../packages/core/feeds";
 import { repeatOne } from "../../packages/core/planning";
 import { configurationIssues, deliveryWindowMs } from "../../packages/core/runtime";
-import { demoEnabled, liveNetworks } from "../../packages/core/security";
+import { approvedNetworks, publishingNetworks } from "../../packages/core/cloud/networks";
+import { demoEnabled } from "../../packages/core/security";
+import { closeStorage } from "../../packages/core/storage";
 import { workMedia, purgeIncoming, purgeStaging } from "./media";
 import { deliverOne } from "./queue";
 import { closeWorkspace } from "./closure";
@@ -23,29 +25,12 @@ const issues = configurationIssues("worker");
 if (issues.length) throw new Error("Invalid or missing settings: " + issues.join(", "));
 const concurrency = Number(process.env.WORKER_CONCURRENCY || 4);
 for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
-async function tick(name: string, work: () => Promise<boolean>, interval: number) {
-  let failures = 0;
-  while (!stop.signal.aborted) {
-    try {
-      const active = await work();
-      failures = 0;
-      if (active) continue;
-    } catch (error) {
-      failures++;
-      console.error("Worker operation failed", name, error instanceof Error ? error.name : "unknown");
-    }
-    await delay(
-      Math.min(60000, interval * 2 ** Math.min(6, failures)) + Math.random() * 200,
-      undefined,
-      { signal: stop.signal },
-    ).catch(() => {});
-  }
-}
+const tick = createTicker(stop.signal);
 async function heartbeat() {
   await pool().query(
-    `INSERT INTO worker_heartbeats(id,last_seen_at,version,delivery_enabled,demo_enabled,live_networks) VALUES ($1,clock_timestamp(),'0.1.0',$2,$3,$4)
-    ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp(),delivery_enabled=excluded.delivery_enabled,demo_enabled=excluded.demo_enabled,live_networks=excluded.live_networks`,
-    [id, deliveryWindowMs() !== null, demoEnabled(), liveNetworks()],
+    `INSERT INTO worker_heartbeats(id,last_seen_at,version,delivery_enabled,demo_enabled,live_networks,public_networks) VALUES ($1,clock_timestamp(),'0.1.0',$2,$3,$4,$5)
+    ON CONFLICT(id) DO UPDATE SET last_seen_at=clock_timestamp(),delivery_enabled=excluded.delivery_enabled,demo_enabled=excluded.demo_enabled,live_networks=excluded.live_networks,public_networks=excluded.public_networks`,
+    [id, deliveryWindowMs() !== null, demoEnabled(), publishingNetworks(), approvedNetworks()],
   );
   if (process.env.WORKER_HEARTBEAT_PATH)
     await writeFile(process.env.WORKER_HEARTBEAT_PATH, id, { mode: 0o600 });
@@ -56,7 +41,7 @@ await heartbeat();
 console.info("LoroPost worker ready");
 try {
   await Promise.all([
-    tick("heartbeat", heartbeat, 12000),
+    tick("heartbeat", heartbeat, 12000, true),
     ...(cloud()
       ? [
           tick("workspace closure", closeWorkspace, 30000),
@@ -85,6 +70,7 @@ try {
   await pool()
     .query("DELETE FROM worker_heartbeats WHERE id=$1", [id])
     .catch(() => {});
+  closeStorage();
   await closeDb();
   console.info("LoroPost worker stopped");
 }

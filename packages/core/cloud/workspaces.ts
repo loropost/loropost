@@ -15,7 +15,7 @@ import {
 import { cloud } from "../deployment";
 import { endOtherBrowsers } from "../grants";
 import { roles, type Locale, type Plan, type Cadence } from "../../contracts/cloud";
-import { inventory, enforceInventory, monthOf, usageFor } from "./quotas";
+import { enforceInventory, monthOf, overviewUsage } from "./quotas";
 import { enqueue, mailEnabled } from "./mail";
 import { validAddress } from "./email";
 
@@ -82,7 +82,7 @@ export async function openWorkspace(db: Db, userId: string, workspaceId: string)
     `
  SELECT m.role,m.brand_id FROM memberships m JOIN cloud_workspaces c USING(workspace_id)
  WHERE user_id=$1 AND workspace_id=$2 AND m.removed_at IS NULL AND c.closing_at IS NULL
- FOR SHARE OF m`,
+ FOR SHARE OF c,m`,
     [userId, workspaceId],
   );
   ensure(membership, "workspace_unavailable", 403);
@@ -174,8 +174,9 @@ export async function accountOverview(actor: Actor) {
       : [];
     const usage = owner
       ? {
-          ...(await inventory(db, id)),
-          ...(await usageFor(db, id, monthOf(new Date()), current.status === "trialing")),
+          brands: brands.length,
+          members: members.length,
+          ...(await overviewUsage(db, id, monthOf(new Date()), current.status === "trialing")),
         }
       : undefined;
     return {
@@ -216,7 +217,7 @@ const commands = z.discriminatedUnion("action", [
 export async function withdraw(db: Db, id: string, userId: string) {
   const member = await first(
     db,
-    "UPDATE memberships SET removed_at=now() WHERE workspace_id=$1 AND user_id=$2 AND removed_at IS NULL AND role<>'owner' RETURNING user_id",
+    "UPDATE memberships SET removed_at=now() WHERE workspace_id=$1 AND user_id=$2 AND removed_at IS NULL AND role<>'owner' RETURNING user_id,role",
     [id, userId],
   );
   ensure(member);
@@ -226,9 +227,20 @@ export async function withdraw(db: Db, id: string, userId: string) {
  WHERE workspace_id=$1 AND user_id=$2 AND withdrawn_at IS NULL`,
     [id, userId],
   );
+  if (member.role === "admin") {
+    // Older endpoints have no approver. On an admin's removal they also
+    // require explicit re-approval before receiving any more events.
+    await db.query(
+      `WITH paused AS (
+      UPDATE webhooks SET active=false,last_error='approval_revoked'
+      WHERE workspace_id=$1 AND active AND (approved_by=$2 OR approved_by IS NULL) RETURNING id
+    ) UPDATE webhook_deliveries SET next_at=NULL WHERE next_at IS NOT NULL AND webhook_id IN (SELECT id FROM paused)`,
+      [id, userId],
+    );
+  }
   for (const table of ["recurrences", "rss_feeds"])
     await db.query(
-      `UPDATE ${table} SET state='paused',last_error='approval_revoked'
+      `UPDATE ${table} SET state='paused',${table === "recurrences" ? "next_at=NULL," : "lease_until=NULL,"}last_error='approval_revoked'
  WHERE workspace_id=$1 AND state='active' AND grant_id IN (SELECT id FROM access_grants WHERE workspace_id=$1 AND user_id=$2)`,
       [id, userId],
     );
@@ -238,6 +250,9 @@ export async function withdraw(db: Db, id: string, userId: string) {
  AND t.state='queued' AND ok.invalidated_at IS NULL AND EXISTS (SELECT 1 FROM access_grants g WHERE g.workspace_id=$1 AND g.user_id=$2 AND g.id IN (ok.grant_id,t.retry_grant_id))`,
     [id, userId],
   );
+}
+async function cancelInviteMail(db: Db, id: string) {
+  await db.query("DELETE FROM cloud_mail WHERE dedupe=$1 AND sent_at IS NULL", ["invitation:" + id]);
 }
 export async function team(actor: Actor, raw: unknown): Promise<{ token?: string; ended?: number }> {
   ensure(cloud() && actor.kind === "session", "forbidden", 403);
@@ -256,7 +271,8 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
     const change = async (next: string) => {
       const session = await openWorkspace(db, actor.userId, next);
       await db.query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [actor.grantId]);
-      await audit(db, actor, "workspace_" + input.action, next);
+      // The old team must not learn which other workspace the user joined.
+      await audit(db, actor, "workspace_" + input.action);
       return { token: session.token };
     };
     if (input.action === "switch") return change(input.id);
@@ -270,12 +286,22 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
       return change(await makeWorkspace(db, actor.userId, input.name, input.locale));
     }
     if (input.action === "accept" || input.action === "decline") {
+      // Lock in the same order as replacement and closure. Then recheck
+      // the exact invitation and address in a fresh statement.
+      const current = await first(
+        db,
+        `SELECT 1 FROM cloud_workspaces c JOIN cloud_invitations i USING(workspace_id)
+        WHERE i.id=$1 AND i.email=$2 AND c.closing_at IS NULL FOR UPDATE OF c`,
+        [input.id, actor.email],
+      );
+      ensure(current);
       const invite = await first(
         db,
-        `DELETE FROM cloud_invitations WHERE id=$1 AND email=$2 AND expires_at>now() RETURNING workspace_id,role,brand_id`,
+        `DELETE FROM cloud_invitations WHERE id=$1 AND email=$2 AND expires_at>clock_timestamp() RETURNING workspace_id,role,brand_id`,
         [input.id, actor.email],
       );
       ensure(invite);
+      await cancelInviteMail(db, input.id);
       if (input.action === "decline") return {};
       await memberAllowed(db, invite.workspace_id, actor.email);
       const inserted = await db.query(
@@ -293,6 +319,7 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
     }
     requireOwner(actor);
     if (input.action === "invite") {
+      await db.query("SELECT 1 FROM cloud_workspaces WHERE workspace_id=$1 FOR UPDATE", [id]);
       await requireSubscription(db, id);
       ensure(mailEnabled(), "email_unavailable", 503);
       const email = validAddress(input.email);
@@ -311,11 +338,16 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
         "already_member",
         409,
       );
+      const previous = await first(
+        db,
+        "DELETE FROM cloud_invitations WHERE workspace_id=$1 AND email=$2 RETURNING id",
+        [id, email],
+      );
+      if (previous) await cancelInviteMail(db, previous.id);
       const invite = await first(
         db,
         `INSERT INTO cloud_invitations(workspace_id,invited_by,email,role,brand_id,expires_at)
-   VALUES($1,$2,$3,$4,$5,now()+interval '72 hours') ON CONFLICT(workspace_id,email)
-   DO UPDATE SET id=gen_random_uuid(),expires_at=excluded.expires_at,role=excluded.role,brand_id=excluded.brand_id RETURNING id`,
+   VALUES($1,$2,$3,$4,$5,now()+interval '72 hours') RETURNING id`,
         [id, actor.userId, email, input.role, input.brandId],
       );
       await enforceInventory(db, id, "members");
@@ -330,7 +362,7 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
             ? `Tienes una invitación a un espacio de LoroPost. Entra con esta dirección y revisa la invitación en las próximas 72 horas. ${origin()}/?cloud=team`
             : `You have an invitation to a LoroPost workspace. Sign in with this address to review it within 72 hours. ${origin()}/?cloud=team`,
         },
-        { workspaceId: id },
+        { workspaceId: id, dedupe: "invitation:" + invite!.id },
       );
       await audit(db, actor, "invite_member", invite!.id);
     } else if (input.action === "remove") {
@@ -345,6 +377,7 @@ export async function team(actor: Actor, raw: unknown): Promise<{ token?: string
           ])
         ).rowCount,
       );
+      await cancelInviteMail(db, input.id);
       await audit(db, actor, "revoke_invite", input.id);
     } else {
       await db.query("UPDATE workspaces SET name=$2 WHERE id=$1", [id, input.name]);

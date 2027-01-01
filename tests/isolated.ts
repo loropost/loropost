@@ -7,6 +7,11 @@ const suite = process.argv[2];
 const only = process.argv.slice(3);
 if (!["integration", "bench", "cloud-bench", "owner-image"].includes(suite))
   throw new Error("Missing test suite");
+const tests = readdirSync("tests/integration").filter((name) => name.endsWith(".test.ts"));
+if (suite === "integration") {
+  const unknown = only.filter((name) => !tests.includes(name + ".test.ts"));
+  if (unknown.length) throw new Error("Unknown integration test files " + unknown.join(", "));
+}
 const database = await testDatabase();
 try {
   const args =
@@ -19,8 +24,7 @@ try {
           : [
               "--test",
               "--test-concurrency=1",
-              ...readdirSync("tests/integration")
-                .filter((name) => name.endsWith(".test.ts"))
+              ...tests
                 .filter((name) => !only.length || only.includes(name.replace(".test.ts", "")))
                 .map((name) => "tests/integration/" + name),
             ];

@@ -1,5 +1,6 @@
 import type { Db } from "../db/index";
 import { first } from "../db/index";
+import { workerNetworks } from "./cloud/networks";
 import type { Actor } from "./security";
 import type { Brand, Network } from "../contracts/index";
 
@@ -52,11 +53,12 @@ export async function monitor(db: Db, actor: Actor, brand: Brand): Promise<Monit
     db,
     `SELECT
    count(*) FILTER(WHERE last_seen_at>now()-interval '45 seconds')::int AS workers,
-   count(*) FILTER(WHERE delivery_enabled AND last_seen_at>now()-interval '45 seconds')::int AS enabled,
+   count(*) FILTER(WHERE delivery_enabled AND last_seen_at>now()-interval '45 seconds'
+    AND CASE WHEN $2::boolean THEN demo_enabled ELSE cardinality(${workerNetworks})>0 END)::int AS enabled,
    max(last_seen_at) AS "latestHeartbeat",
    (SELECT count(*)::int FROM pending_revocations r JOIN oauth_grants g ON g.id=r.grant_id WHERE g.workspace_id=$1) AS "pendingRevocations"
-   FROM worker_heartbeats`,
-    [actor.workspaceId],
+   FROM worker_heartbeats worker LEFT JOIN cloud_workspaces coverage ON coverage.workspace_id=$1`,
+    [actor.workspaceId, brand.simulated],
   );
   const space = await first<Pick<Monitoring, "usedBytes" | "reservedBytes" | "pending">>(
     db,
@@ -96,8 +98,9 @@ export async function monitor(db: Db, actor: Actor, brand: Brand): Promise<Monit
     count(t.lag)::int AS samples,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY t.lag) AS "medianSeconds",
     percentile_cont(0.95) WITHIN GROUP (ORDER BY t.lag) AS "p95Seconds",coalesce(l.hits,0) AS limited,
-    EXISTS(SELECT 1 FROM worker_heartbeats w WHERE w.delivery_enabled AND w.last_seen_at>now()-interval '45 seconds'
-     AND CASE WHEN $3::boolean THEN w.demo_enabled ELSE d.network=ANY(w.live_networks) END) AS available
+    EXISTS(SELECT 1 FROM worker_heartbeats worker LEFT JOIN cloud_workspaces coverage ON coverage.workspace_id=$1
+     WHERE worker.delivery_enabled AND worker.last_seen_at>now()-interval '45 seconds'
+     AND CASE WHEN $3::boolean THEN worker.demo_enabled ELSE d.network=ANY(${workerNetworks}) END) AS available
  FROM destinations d LEFT JOIN targets t ON d.network=t.network LEFT JOIN limits l ON l.network=d.network
  GROUP BY d.network,d.accounts,d.reconnect,d."syncErrors",d."lastSync",l.hits ORDER BY d.network`,
     [...params, brand.simulated],

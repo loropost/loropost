@@ -69,7 +69,7 @@ export async function revokeMachineGrant(
     [row.id],
   );
   await db.query(
-    "UPDATE rss_feeds SET state='paused',last_error='approval_revoked' WHERE grant_id=$1 AND state='active'",
+    "UPDATE rss_feeds SET state='paused',lease_until=NULL,last_error='approval_revoked' WHERE grant_id=$1 AND state='active'",
     [row.id],
   );
   return { id: row.id, revoked: true };

@@ -323,8 +323,12 @@ export const messages = {
   accountDisconnected: ["Account disconnected", "Cuenta desconectada"],
   disconnect: ["Disconnect", "Desconectar"],
   disconnectWarning: [
-    "Disconnect this account and remove its synced metrics? Pending posts will stop.",
-    "¿Desconectar esta cuenta y eliminar sus métricas sincronizadas? Los envíos pendientes se detendrán.",
+    "Disconnect this account and remove its synced metrics? LoroPost will stop new deliveries. Check any posts already sent to the network there.",
+    "¿Desconectar esta cuenta y eliminar sus métricas sincronizadas? LoroPost detendrá los nuevos envíos. Revisa en la red las publicaciones que ya recibió.",
+  ],
+  youtubeDisconnectWarning: [
+    "Disconnect this channel and remove its synced metrics? Videos already scheduled on YouTube may still go live. Cancel those first. Other LoroPost channels using this Google account may need to reconnect.",
+    "¿Desconectar este canal y eliminar sus métricas sincronizadas? Los vídeos programados en YouTube pueden publicarse igualmente. Cancélalos primero. Es posible que tengas que volver a conectar otros canales de LoroPost que usen esta cuenta de Google.",
   ],
   noAccounts: ["No accounts connected", "Sin cuentas conectadas"],
   connectHelp: [
@@ -373,6 +377,7 @@ export const messages = {
   ],
   invalid_timezone: ["Choose a valid time zone.", "Elige una zona horaria válida."],
   network_error: ["Could not connect to the server.", "No se pudo conectar al servidor."],
+  delivery_disabled: ["Deliveries are paused.", "Los envíos están en pausa."],
   provider_disabled: [
     "This provider is disabled on your server.",
     "Esta red está desactivada en el servidor.",
@@ -1041,6 +1046,10 @@ export const messages = {
     "TikTok has temporarily limited requests. Wait a few minutes before reconnecting.",
     "TikTok ha limitado las solicitudes temporalmente. Espera unos minutos antes de volver a conectar.",
   ],
+  revocation_pending: [
+    "This profile is still being disconnected. Start a new connection when it finishes.",
+    "La desconexión de este perfil sigue en curso. Inicia una conexión nueva cuando termine.",
+  ],
   account_already_connected: [
     "This account is already connected to another brand.",
     "Esta cuenta ya está conectada a otra marca.",
@@ -1062,6 +1071,10 @@ export const messages = {
     "En la página, abre Información → Transparencia de la página y copia el ID de la página. Volverás a Facebook con tus permisos actuales. Podrás revisar el resultado antes de conectar.",
   ],
   connected: ["Account connected", "Cuenta conectada"],
+  reconnectedPaused: [
+    "Connection renewed. This account is still paused.",
+    "Conexión renovada. Esta cuenta sigue en pausa.",
+  ],
   done: ["Done", "Listo"],
   linkHelp: [
     "Review the identity and permissions before connecting.",

@@ -134,6 +134,17 @@ test("readiness separates heartbeat, worker capabilities and paused accounts wit
   await status(false, 1, "worker_unavailable");
   await pool().query("UPDATE worker_heartbeats SET delivery_enabled=true WHERE id=$1", [worker]);
   await status(true, 0);
+  const lease = randomUUID();
+  await pool().query(
+    "UPDATE social_accounts SET sync_lease_id=$1,sync_lease_until=now()+interval '10 minutes' WHERE id=$2",
+    [lease, accountId],
+  );
+  await execute(actor, "pause_account", { brandId, accountId, paused: false, requestId: randomUUID() });
+  assert.equal(
+    (await pool().query("SELECT sync_lease_id FROM social_accounts WHERE id=$1", [accountId])).rows[0]
+      .sync_lease_id,
+    lease,
+  );
   await execute(actor, "pause_account", { brandId, accountId, paused: true, requestId: randomUUID() });
   await status(true, 1, "account_paused");
   await execute(actor, "pause_account", { brandId, accountId, paused: false, requestId: randomUUID() });

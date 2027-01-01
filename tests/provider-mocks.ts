@@ -92,7 +92,11 @@ export function storedFile(size: number) {
     const Body = Object.assign(Readable.from([bytes]), {
       transformToByteArray: async () => new Uint8Array(bytes),
     });
-    return { Body, ContentLength: bytes.length };
+    return {
+      Body,
+      ContentLength: bytes.length,
+      ContentRange: range ? `bytes ${start}-${end}/${size}` : undefined,
+    };
   } as unknown as typeof originalSend;
   return ranges;
 }

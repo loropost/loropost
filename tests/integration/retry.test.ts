@@ -121,3 +121,176 @@ test("revoking a retry-only key preserves the other destinations of an owner-app
   );
   assert.deepEqual(receipts.rows[0], { receipts: 2, sends: 2 });
 });
+
+test("a request to retry now cannot inherit an expired native time or a previous polling budget", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const account = await room.addAccount();
+  const plan = await prepare(room, [account]);
+  await pool().query(
+    "UPDATE post_targets SET state='failed',attempt=1,polls=240,native_at=now()-interval '1 hour' WHERE post_id=$1",
+    [plan.piece.postId],
+  );
+  await plan.retry(account);
+  const target = (
+    await pool().query("SELECT native_at,polls,attempt FROM post_targets WHERE post_id=$1", [
+      plan.piece.postId,
+    ])
+  ).rows[0];
+  assert.deepEqual(target, { native_at: null, polls: 0, attempt: 1 });
+  await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 2000) });
+  assert.equal((await plan.get()).state, "published");
+});
+
+test("a never-started approval can be withdrawn after the time window closes", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const plan = await prepare(room, [await room.addAccount()]);
+  await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 86400000) });
+  assert.equal((await plan.get()).targets[0].errorCode, "too_late");
+  await execute(room.actor, "cancel_schedule", { ...plan.piece, requestId: randomUUID() });
+  assert.equal((await plan.get()).status, "cancelled");
+});
+
+test("losing approval during a first comment preserves a durable receipt and stops all further requests", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const plan = await prepare(room, [await room.addAccount()]);
+  t.mock.method(
+    simulated,
+    "send",
+    async (task: import("../../packages/providers/delivery").Delivery) => {
+      await task.save({
+        step: "commenting",
+        remoteId: "already-live",
+        url: "https://example.org/post",
+      });
+      await pool().query("UPDATE approvals SET invalidated_at=now() WHERE post_id=$1", [
+        plan.piece.postId,
+      ]);
+      await task.check("read");
+      throw new Error("should fail");
+    },
+  );
+  const calls = t.mock.method(simulated, "reconcile", async () => ({
+    state: "uncertain",
+    reason: "no_receipt",
+  }));
+  await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 1000) });
+  const target = (await plan.get()).targets[0];
+  assert.equal(target.remoteId, "already-live");
+  assert.equal(target.state, "published");
+  assert.equal(target.errorCode, "comment_unconfirmed");
+  assert.equal(calls.mock.calls.length, 0);
+});
+
+test("a serialization failure while recording a receipt retries only the local commit", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const plan = await prepare(room, [await room.addAccount()]);
+  // Sequences survive rollbacks, so fail exactly once after the provider has replied.
+  await pool().query(`CREATE SEQUENCE receipt_retries;
+    CREATE FUNCTION fail_first_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF nextval('receipt_retries')=1 THEN
+        RAISE EXCEPTION 'concurrent update' USING ERRCODE='40001';
+      END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER fault_in_receipt BEFORE UPDATE ON post_targets
+      FOR EACH ROW WHEN(NEW.state='published' AND OLD.state='sending')
+      EXECUTE FUNCTION fail_first_receipt()`);
+  t.after(async () => {
+    await pool().query(
+      "DROP TRIGGER fault_in_receipt ON post_targets; DROP FUNCTION fail_first_receipt(); DROP SEQUENCE receipt_retries",
+    );
+  });
+  assert.equal(await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 1000) }), 1);
+  const post = await plan.get();
+  assert.equal(post.targets[0].state, "published");
+  const calls = await pool().query("SELECT requests FROM simulation_receipts WHERE target_id=$1", [
+    post.targets[0].id,
+  ]);
+  assert.equal(calls.rows[0].requests, 1);
+});
+
+test("a late conflicting result never replaces an already persisted public receipt", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const plan = await prepare(room, [await room.addAccount()]);
+  t.mock.method(
+    simulated,
+    "send",
+    async (task: import("../../packages/providers/delivery").Delivery) => {
+      await task.save({ step: "commenting", remoteId: "original" });
+      return { state: "published", remoteId: "other" };
+    },
+  );
+  await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 1000) });
+  const target = (await plan.get()).targets[0];
+  assert.equal(target.remoteId, "original");
+  assert.equal(target.errorCode, "receipt_conflict");
+});
+
+test("a missing or unreadable comment checkpoint never erases a known live receipt or repeats a send", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const account = await room.addAccount();
+  const send = t.mock.method(simulated, "send", async () => {
+    throw new Error("unexpected send");
+  });
+  const lookup = t.mock.method(simulated, "reconcile", async () => {
+    throw new Error("unexpected lookup");
+  });
+  for (const [state, progress] of [
+    ["sending", null],
+    ["processing", "broken"],
+  ] as const) {
+    const plan = await prepare(room, [account]);
+    const id = randomUUID();
+    await pool().query(
+      "UPDATE post_targets SET state=$2,attempt=1,checkpoint=$3,remote_id=$4,remote_url='https://example.org/live',published_at=now() WHERE post_id=$1",
+      [plan.piece.postId, state, progress, id],
+    );
+    await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 1000) });
+    const target = (await plan.get()).targets[0];
+    assert.equal(target.remoteId, id);
+    assert.equal(target.state, "published");
+    assert.equal(target.errorCode, "comment_unconfirmed");
+  }
+  assert.equal(send.mock.calls.length, 0);
+  assert.equal(lookup.mock.calls.length, 0);
+});
+
+test("disconnecting an account settles only its active attempts and preserves a pending comment as published", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const account = await room.addAccount();
+  const plan = await prepare(room, [account]);
+  t.mock.method(
+    simulated,
+    "send",
+    async (task: import("../../packages/providers/delivery").Delivery) => {
+      await task.save({ step: "commenting", remoteId: "known" });
+      await execute(room.actor, "disconnect_account", {
+        brandId: room.brandId,
+        accountId: account,
+        requestId: randomUUID(),
+      });
+      return { state: "published", remoteId: "known" };
+    },
+  );
+  await drain(1, { workspaceId: room.workspaceId, now: new Date(Date.now() + 1000) });
+  const target = (await plan.get()).targets[0];
+  assert.equal(target.state, "published");
+  assert.equal(target.remoteId, null);
+  assert.equal(
+    (
+      await pool().query("SELECT 1 FROM delivery_attempts WHERE target_id=$1 AND finished_at IS NULL", [
+        target.id,
+      ])
+    ).rowCount,
+    0,
+  );
+  assert.equal(target.attempts?.[0].outcome, "published");
+});

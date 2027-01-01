@@ -5,6 +5,7 @@ import { ThemeSwitch } from "./theme";
 import { Group, Logo, LanguageSwitch, send, Spinner, translator, type Language } from "./common";
 import { PolicyLinks } from "./policy";
 import type { signInOptions } from "@loro/core/cloud/identity";
+import type { offers } from "@loro/core/cloud/billing";
 import type { AccountOverview } from "@loro/core/cloud/workspaces";
 
 export type CloudState = {
@@ -15,6 +16,8 @@ export type CloudState = {
   test: boolean;
   eligible: boolean;
   recovery: boolean;
+  pendingCheckout?: Awaited<ReturnType<typeof offers>>["pendingCheckout"];
+  pendingElsewhere?: boolean;
   contact?: string;
 };
 type Props = {

@@ -209,3 +209,73 @@ test("an interrupted verification leaves only its own private copies eligible fo
     await Promise.all([key, key + ".jpg", original].map(removeObject));
   }
 });
+
+test("an upload check holds no SQL locks during storage I/O and rechecks the grant before promotion", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const { actor, brandId } = room;
+  const { mediaId } = await execute(actor, "create_upload", {
+    brandId,
+    requestId: randomUUID(),
+    name: "file.jpg",
+    mime: "image/jpeg",
+    size: 256,
+  });
+  let unlocked = false;
+  t.mock.method(storage(), "send", async () => {
+    await pool().query("SELECT 1 FROM media_assets WHERE id=$1 FOR UPDATE NOWAIT", [mediaId]);
+    await pool().query("SELECT 1 FROM access_grants WHERE id=$1 FOR UPDATE NOWAIT", [actor.grantId]);
+    unlocked = true;
+    await pool().query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [actor.grantId]);
+    return { ContentLength: 256, ContentType: "image/jpeg" };
+  });
+  const result = await execute(actor, "complete_upload", {
+    brandId,
+    mediaId,
+    requestId: randomUUID(),
+  }).catch((error: Error) => error.message);
+  assert(unlocked);
+  assert.equal(result, "unauthorized");
+  assert.equal(
+    (await first(pool(), "SELECT status FROM media_assets WHERE id=$1", [mediaId]))?.status,
+    "uploading",
+  );
+});
+
+test("a broken storage key never blocks the rest of a cleanup batch", async (t) => {
+  const room = await fixture();
+  t.after(room.dispose);
+  const a = randomUUID(),
+    b = randomUUID();
+  await pool().query(
+    `INSERT INTO media_assets(id,workspace_id,brand_id,name,object_key,mime,size_bytes,status,purge_incoming_at)
+    VALUES($1::uuid,$3,$4,'first','first-'||$1::text,'image/jpeg',30,'invalid',now()-interval '2 minutes'),
+          ($2::uuid,$3,$4,'second','second-'||$2::text,'image/jpeg',30,'invalid',now()-interval '1 minute')`,
+    [a, b, room.workspaceId, room.brandId],
+  );
+  await pool().query(
+    `INSERT INTO media_staging(lease_id,media_id,object_key,collect_at)
+      VALUES(gen_random_uuid(),$1::uuid,'verified/'||$1::text,now()-interval '2 minutes'),
+            (gen_random_uuid(),$2::uuid,'verified/'||$2::text,now()-interval '1 minute')`,
+    [a, b],
+  );
+  t.mock.method(storage(), "send", async (command: { input: { Key: string } }) => {
+    if (command.input.Key.includes(a)) throw new Error("offline");
+    return {};
+  });
+  await assert.rejects(purgeIncoming());
+  const pending = async () =>
+    (
+      await pool().query(
+        "SELECT id FROM media_assets WHERE workspace_id=$1 AND purge_incoming_at IS NOT NULL",
+        [room.workspaceId],
+      )
+    ).rows;
+  assert.deepEqual(await pending(), [{ id: a }]);
+  await assert.rejects(purgeStaging());
+  assert.deepEqual(
+    (await pool().query("SELECT media_id FROM media_staging WHERE media_id=ANY($1::uuid[])", [[a, b]]))
+      .rows,
+    [{ media_id: a }],
+  );
+});

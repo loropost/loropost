@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { fixture } from "./fixture";
+import { competingSession, fixture } from "./fixture";
 import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { grant, authenticate } from "../../packages/core/security";
@@ -179,8 +179,9 @@ test("a revocation racing an authenticated request also blocks cached and fresh 
     content: { text: "One copy", targets: [{ accountId }] },
   };
   await execute(agent, "create_draft", input);
-  const db = await pool().connect();
+  const db = competingSession();
   try {
+    await db.connect();
     await db.query("BEGIN");
     await db.query("UPDATE access_grants SET revoked_at=now() WHERE id=$1", [issued.id]);
     // The pending update is invisible to the initial authentication read.
@@ -192,8 +193,7 @@ test("a revocation racing an authenticated request also blocks cached and fresh 
     await db.query("COMMIT");
     await result;
   } finally {
-    await db.query("ROLLBACK");
-    db.release();
+    await db.end();
   }
   await assert.rejects(execute(agent, "create_draft", input), /unauthorized/);
   assert.equal((await execute(actor, "get_calendar", { brandId })).items.length, 1);

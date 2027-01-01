@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { discardBody } from "../core/http-body";
 import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { ensure } from "../core/security";
-import { files, readAll, streamRange } from "./assets";
+import { files, streamRange } from "./assets";
 import type { Checkpoint, Receipt } from "./contract";
 import type { Delivery, DeliveryMedia } from "./delivery";
 import { bearer, parse, ProviderError, query, remote, request, trustedUrl } from "./http";
@@ -60,26 +61,30 @@ function uploadTarget(value: string) {
   return url;
 }
 async function put(
+  task: Delivery,
   url: string,
-  body: RequestInit,
-  length: number,
+  item: DeliveryMedia,
+  first: number,
+  last: number,
   headers: Record<string, string> = {},
 ) {
+  const destination = uploadTarget(url);
+  const body = await streamRange(task, item, first, last);
   const response = await remote(
-    uploadTarget(url),
+    destination,
     {
       ...body,
       method: "PUT",
       headers: {
         "Content-Type": "application/octet-stream",
-        "Content-Length": String(length),
+        "Content-Length": String(last - first + 1),
         ...headers,
       },
     },
     120000,
     ["www.linkedin.com"],
   );
-  await response.body?.cancel();
+  await discardBody(response);
   // The token has just been accepted. A refusal here says nothing about the account's access.
   if (!response.ok)
     throw new ProviderError(response.status >= 500 ? "network_error" : "provider_rejected");
@@ -93,12 +98,7 @@ async function uploadImage(task: Delivery, item: DeliveryMedia, token: string) {
     action({ initializeUploadRequest: { owner: linkedinOwner(task.remoteId) } }, token),
   );
   // Images need the token here. Videos must be uploaded without it.
-  await put(
-    value.uploadUrl,
-    { body: new Blob([await readAll(item.key, item.size)]) },
-    item.size,
-    bearer(token),
-  );
+  await put(task, value.uploadUrl, item, 0, item.size - 1, bearer(token));
   return value.image;
 }
 const session = z.object({
@@ -135,12 +135,7 @@ async function uploadVideo(task: Delivery, item: DeliveryMedia, token: string, c
     // Trust neither the order nor the ranges. A gap would publish a corrupt clip.
     if (part.firstByte !== next || part.lastByte < next || part.lastByte >= item.size)
       throw new ProviderError("invalid_response");
-    await task.check();
-    const tag = await put(
-      part.uploadUrl,
-      await streamRange(item.key, part.firstByte, part.lastByte),
-      part.lastByte - part.firstByte + 1,
-    );
+    const tag = await put(task, part.uploadUrl, item, part.firstByte, part.lastByte);
     if (!tag) throw new ProviderError("invalid_response");
     parts.push(tag.replace(/^"|"$/g, ""));
     next = part.lastByte + 1;
@@ -150,8 +145,9 @@ async function uploadVideo(task: Delivery, item: DeliveryMedia, token: string, c
   if (cover)
     covered = await (async () => {
       if (!value.thumbnailUploadUrl) return false;
-      const body = new Blob([await readAll(cover.key, cover.size)]);
-      await put(value.thumbnailUploadUrl, { body }, cover.size, { "media-type-family": "STILLIMAGE" });
+      await put(task, value.thumbnailUploadUrl, cover, 0, cover.size - 1, {
+        "media-type-family": "STILLIMAGE",
+      });
       return true;
     })().catch(() => false);
   await task.check();
@@ -169,7 +165,7 @@ async function uploadVideo(task: Delivery, item: DeliveryMedia, token: string, c
     ),
   );
   if (!response.ok) await parse(response);
-  await response.body?.cancel();
+  await discardBody(response);
   return { video: value.video, covered };
 }
 async function videoStatus(id: string, token: string) {
@@ -200,8 +196,8 @@ async function createPost(
       ? { multiImage: { images: ids.map((id) => ({ id })) } }
       : { media: { id: ids[0], ...(title && { title }) } };
   await spendProviderSlot(task, token);
-  await task.check();
   await task.save({ step: "publishing", ids, cover });
+  await task.check();
   const response = await remote(
     linkedinUrl("posts"),
     action(
@@ -234,7 +230,7 @@ async function createPost(
       return waiting({ step: "linkedin_ready", ids, cover }, error.delay);
     return missing;
   }
-  await response.body?.cancel();
+  await discardBody(response);
   const receipt = postUrn.safeParse(response.headers.get("x-restli-id"));
   if (!receipt.success) return missing;
   const checkpoint = { step: "accepted", remoteId: receipt.data, cover };

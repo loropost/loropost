@@ -27,7 +27,7 @@ async function deliver(task: Delivery, recover: boolean): Promise<Receipt> {
   let token: string | undefined;
   const intent = recover ? "read" : task.nativeAt ? "native" : "publish";
   try {
-    token = await accessToken(task, undefined, undefined, intent);
+    token = await accessToken(task, undefined, intent);
     return await adapters[task.network](task, token, recover);
   } catch (error) {
     if (
@@ -37,15 +37,22 @@ async function deliver(task: Delivery, recover: boolean): Promise<Receipt> {
       task.network !== "facebook"
     ) {
       try {
-        const next = await accessToken(task, token, undefined, intent);
+        await task.check("read");
+        const next = await accessToken(task, token, intent);
         return await adapters[task.network](task, next, recover || !!task.checkpoint);
       } catch (second) {
         return providerFailure(second, task, recover);
       }
     }
-    if (task.checkpoint && error instanceof ProviderError && error.kind === "network_error") {
+    if (
+      !recover &&
+      task.checkpoint &&
+      error instanceof ProviderError &&
+      error.kind === "network_error"
+    ) {
       // Defer all requests with a possible external side effect to a read-only check.
       try {
+        await task.check("read");
         return await adapters[task.network](task, token || (await accessToken(task)), true);
       } catch {
         return providerFailure(error, task);

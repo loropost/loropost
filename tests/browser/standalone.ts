@@ -10,7 +10,7 @@ const port = process.env.TEST_PORT || "3411";
 export const root = "http://127.0.0.1:" + port;
 import { expect, type Page } from "@playwright/test";
 import { unseal } from "../../packages/core/security";
-import { secret, testDatabase } from "../database";
+import { secret, testDatabase, testImageTag } from "../database";
 export { secret };
 export async function cloudHeaders(page: Page) {
   const view = await page.locator('meta[name="loropost-view"]').getAttribute("content");
@@ -34,7 +34,7 @@ export async function standalone(
     publicFacebookPolicy?: boolean;
   } = {},
 ) {
-  const test = await testDatabase();
+  const test = await testDatabase(options.mode);
   const { database, endpoint } = test;
   const db = new pg.Pool({ connectionString: database.href });
   const setupCode = secret();
@@ -183,7 +183,7 @@ export async function standalone(
         test.name + "_" + service,
         ...(service === "web" ? ["-p", `127.0.0.1:${port}:3410`] : []),
         ...Object.keys(variables).flatMap((name) => ["--env", name]),
-        "loropost-" + service + (process.env.TEST_RAILWAY_IMAGES === "1" ? ":railway-check" : ":local"),
+        "loropost-" + service + ":" + testImageTag(),
       ],
       { env: { ...process.env, ...variables }, stdio },
     );
@@ -202,8 +202,11 @@ export async function standalone(
     const done = once(child, "exit");
     child.kill("SIGTERM");
     const timer = setTimeout(() => child.kill("SIGKILL"), 7000);
-    await done;
-    clearTimeout(timer);
+    try {
+      await done;
+    } finally {
+      clearTimeout(timer);
+    }
   }
   const stopWorker = async () => stop(worker);
   async function close() {
@@ -237,16 +240,23 @@ export async function standalone(
   }
   try {
     web = start("web");
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (web.exitCode !== null) throw new Error("Server startup failed");
-      if (
-        await fetch(root + "/api/health")
-          .then((res) => res.ok)
-          .catch(() => false)
-      )
-        break;
+    const deadline = Date.now() + 20000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (web.exitCode !== null || web.signalCode) throw new Error("Server startup failed");
+      ready = await fetch(root + "/api/health", {
+        redirect: "error",
+        signal: AbortSignal.timeout(1500),
+      })
+        .then(async (res) => {
+          await res.body?.cancel().catch(() => {});
+          return res.ok;
+        })
+        .catch(() => false);
+      if (ready) break;
       await delay(150);
     }
+    if (!ready) throw new Error("Web health check failed");
     await startWorker();
     async function signInCloud(page: Page) {
       await page.goto("/");

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { randomBytes, createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { strict as assert } from "node:assert";
@@ -9,6 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 // Rehearse the portable stack on an isolated Docker network. No production
 // .env, provider keys, ports, database volumes or cloud APIs are used.
 const key = () => randomBytes(32).toString("base64url");
+const tag = process.env.LOROPOST_TEST_TAG || "local";
+assert(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(tag));
 const project = "loropost-rehearsal-" + randomBytes(7).toString("hex");
 const db = readFileSync("compose.yaml", "utf8").match(
   /image: (postgres:18-alpine@sha256:[a-f0-9]{64})/,
@@ -64,7 +66,7 @@ const compose = (...args) =>
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 135000,
-      env: { ...process.env, LOROPOST_TAG: "local", LOROPOST_PORT: "0", LOROPOST_SECRETS: directory },
+      env: { ...process.env, LOROPOST_TAG: tag, LOROPOST_PORT: "0", LOROPOST_SECRETS: directory },
     },
   );
 let stage = "test configuration";
@@ -109,7 +111,7 @@ try {
   destination:
     <<: *temporary-db
   reprovision:
-    image: loropost-worker:local
+    image: loropost-worker:${tag}
     pull_policy: never
     profiles: [restore]
     env_file: ${JSON.stringify(path("destination.env"))}
@@ -152,6 +154,21 @@ networks:
       "-c",
       statement,
     ).trim();
+  // Two matching clusters are insufficient if both used stale images.
+  const migrations = "packages/db/migrations";
+  const expected = readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()
+    .map(
+      (name) =>
+        name +
+        ":" +
+        createHash("sha256")
+          .update(readFileSync(join(migrations, name)))
+          .digest("hex"),
+    )
+    .join("\n");
+  assert.equal(sql("SELECT name||':'||digest FROM migrations ORDER BY name"), expected);
   assert.equal(sql("SELECT count(*) FROM cloud_installation"), "1");
   assert.equal(sql("SELECT count(*) FROM installation"), "0");
   assert.equal(
@@ -184,11 +201,41 @@ networks:
   await delay(800);
   const logs = compose("logs", "--no-color", "worker");
   assert(logs.includes("LoroPost worker ready") && !logs.includes("Worker operation failed"));
-  stage = "freeze and synthetic recovery inventory";
+  stage = "least-privilege cleanup and closure";
   compose("stop", "web", "worker");
+  sql(`SET LOCAL ROLE loro_web;
+    INSERT INTO workspaces(name,paused) VALUES('Closing sample',true);
+    INSERT INTO users(email,password_hash) VALUES('fixture@example.invalid','passwordless');
+    INSERT INTO memberships(workspace_id,user_id,role) SELECT w.id,u.id,'owner' FROM workspaces w CROSS JOIN users u;
+    INSERT INTO cloud_identities(user_id,provider,subject) SELECT id,'email','fixture' FROM users;
+    INSERT INTO cloud_workspaces(workspace_id,status,closing_at) SELECT id,'ended',now() FROM workspaces;
+    INSERT INTO audit_events(workspace_id,action,outcome) SELECT id,'close_workspace','success' FROM workspaces;`);
+  compose(
+    "run",
+    "--rm",
+    "--no-deps",
+    "worker",
+    "node",
+    "--import",
+    "tsx",
+    "--input-type=module",
+    "-e",
+    `import {closeWorkspace} from "./apps/worker/closure.ts";
+     import {cleanup,prune} from "./apps/worker/retention.ts";
+     import {housekeepCloud} from "./packages/core/cloud/mail.ts";
+     import {expireProviderData} from "./packages/providers/tokens.ts";
+     import {closeDb} from "./packages/db/index.ts";
+     try {
+       await cleanup(); await prune(); await housekeepCloud(); await expireProviderData();
+       if(!await closeWorkspace()) throw new Error("Missing closure");
+     } finally {await closeDb();}`,
+  );
+  assert.equal(sql("SELECT count(*) FROM users"), "0");
+  assert.equal(sql("SELECT count(*) FROM cloud_identities"), "0");
+  assert.equal(sql("SELECT count(*) FROM cloud_erased"), "1");
+  stage = "freeze and synthetic recovery inventory";
   sql(`WITH staging AS (INSERT INTO workspaces(name,paused) VALUES('Recovery sample',true) RETURNING id)
     INSERT INTO cloud_workspaces(workspace_id,status,suspended_at) SELECT id,'internal',now() FROM staging;
-    INSERT INTO cloud_erased(workspace_id) VALUES(gen_random_uuid());
     INSERT INTO cloud_events(id) VALUES('sample_received');
     INSERT INTO cloud_usage(workspace_id,item_id,month,kind,bytes)
       SELECT workspace_id,gen_random_uuid(),current_date,'delivery',128 FROM cloud_workspaces;
@@ -233,6 +280,11 @@ networks:
     AND NOT has_table_privilege('loro_worker','cloud_identities','SELECT')
     AND NOT has_column_privilege('loro_worker','cloud_workspaces','status','UPDATE')
     AND NOT has_column_privilege('loro_worker','memberships','role','UPDATE')
+    AND NOT has_table_privilege('loro_worker','access_grants','INSERT')
+    AND NOT has_column_privilege('loro_worker','users','email','UPDATE')
+    AND NOT has_column_privilege('loro_worker','auth_flows','data','SELECT')
+    AND NOT has_table_privilege('loro_worker','creator_reviews','INSERT')
+    AND NOT has_table_privilege('loro_web','worker_heartbeats','INSERT')
     AND NOT has_table_privilege('loro_web','cloud_erased','DELETE')
     AND NOT has_table_privilege('loro_web','migrations','UPDATE')
     AND NOT has_schema_privilege('loro_worker','public','CREATE')

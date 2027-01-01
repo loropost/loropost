@@ -47,11 +47,15 @@ async function status(db: Db) {
  count(*) FILTER(WHERE status='trialing' AND paid_until>now() AND suspended_at IS NULL AND closing_at IS NULL)::int AS trials,
  count(*) FILTER(WHERE status='past_due' AND closing_at IS NULL)::int AS overdue,
  count(*) FILTER(WHERE closing_at IS NOT NULL)::int AS closing,
+ count(*) FILTER(WHERE closing_at<now()-interval '24 hours')::int AS "delayedClosures",
  count(*) FILTER(WHERE suspended_at IS NOT NULL)::int AS suspended,
  (SELECT count(*)::int FROM worker_heartbeats WHERE last_seen_at>now()-interval '60 seconds') AS workers,
- (SELECT count(*)::int FROM cloud_mail WHERE sent_at IS NULL AND expires_at>now()) AS waiting,
+ (SELECT count(*)::int FROM cloud_mail WHERE sent_at IS NULL AND failed_at IS NULL AND expires_at>now()) AS waiting,
+ (SELECT count(*)::int FROM cloud_mail WHERE failed_at>now()-interval '24 hours') AS "failedMail",
  (SELECT count(*)::int FROM cloud_mail WHERE sent_at>date_trunc('day',now())) AS sent,
  (SELECT count(*)::int FROM post_targets t WHERE t.state='queued' AND run_at<now()-interval '1 minute') AS delayed,
+ (SELECT count(*)::int FROM cloud_checkouts WHERE completed_at IS NULL AND abandoned_at IS NULL
+  AND requested_at IS NOT NULL AND expires_at<now()) AS "unresolvedCheckouts",
  (SELECT count(*)::int FROM pending_revocations) AS revocations
  FROM cloud_workspaces`,
   );
@@ -127,6 +131,15 @@ export async function operations(
           [task.workspaceId],
         );
         await db.query("DELETE FROM auth_flows WHERE workspace_id=$1", [task.workspaceId]);
+        await db.query(
+          "UPDATE rss_feeds SET lease_until=NULL WHERE workspace_id=$1 AND lease_until IS NOT NULL",
+          [task.workspaceId],
+        );
+        await db.query(
+          `UPDATE social_accounts SET sync_lease_id=NULL,sync_lease_until=NULL,next_sync_at=coalesce(next_sync_at,now())
+          WHERE workspace_id=$1 AND sync_lease_id IS NOT NULL`,
+          [task.workspaceId],
+        );
         await db.query(
           "UPDATE post_targets SET state='action_required',run_at=NULL,error_code='approval_revoked' WHERE workspace_id=$1 AND state='queued'",
           [task.workspaceId],

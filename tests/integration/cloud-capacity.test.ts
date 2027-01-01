@@ -1,6 +1,7 @@
 import { test, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import { fixture, localOnly } from "./fixture";
 import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
@@ -9,6 +10,7 @@ import { reserveProviderSlots, type Destination } from "../../packages/core/clou
 import { instagramCapacity } from "../../packages/providers/instagram-capacity";
 import { live } from "../../packages/providers/live";
 import { deliverOne } from "../../apps/worker/queue";
+import { repeatOne } from "../../packages/core/planning";
 
 const original = process.env,
   realFetch = globalThis.fetch;
@@ -230,7 +232,10 @@ test("Instagram reserves on approval, rechecks before writing, releases refusals
       accountId,
     ],
   );
-  let usage = 2,
+  let onReading: (() => Promise<void>) | undefined;
+  let lockCheck = Promise.resolve();
+  let max = 2,
+    usage = 2,
     reads = 0,
     writes = 0,
     offline = false;
@@ -239,9 +244,20 @@ test("Instagram reserves on approval, rechecks before writing, releases refusals
     assert.equal(url.hostname, "graph.instagram.com");
     if (url.pathname.endsWith("/content_publishing_limit")) {
       reads++;
+      // Concurrent mock requests must not compete with each other's own
+      // exclusive probes. Keep NOWAIT for every application lock.
+      lockCheck = lockCheck.then(async () => {
+        await pool().query("SELECT 1 FROM cloud_workspaces WHERE workspace_id=$1 FOR UPDATE NOWAIT", [
+          workspaceId,
+        ]);
+        await pool().query("SELECT 1 FROM oauth_grants WHERE id=$1 FOR UPDATE NOWAIT", [gid]);
+        await pool().query("SELECT 1 FROM social_accounts WHERE id=$1 FOR UPDATE NOWAIT", [accountId]);
+      });
+      await lockCheck;
       if (offline) throw new Error("offline");
+      await onReading?.();
       return Response.json({
-        data: [{ quota_usage: usage, config: { quota_total: 2, quota_duration: 86400 } }],
+        data: [{ quota_usage: usage, config: { quota_total: max, quota_duration: 86400 } }],
       });
     }
     if (url.pathname.endsWith("/container")) return Response.json({ status_code: "FINISHED" });
@@ -301,4 +317,138 @@ test("Instagram reserves on approval, rechecks before writing, releases refusals
   await execute(actor, "publish_now", await draft());
   await assert.rejects(execute(actor, "publish_now", await draft()), /instagram_capacity/);
   assert.equal(writes, 1);
+
+  max = 12;
+  const time = (hours: number) => new Date(Date.now() + hours * 3600000).toISOString().slice(11, 16);
+  const cadence = { timezone: "UTC", days: [1, 2, 3, 4, 5, 6, 7] };
+  const recurrence = await execute(actor, "save_recurrence", {
+    ...(await draft()),
+    ...cadence,
+    time: time(1),
+  });
+  const shifted = new Date(Date.now() + 2 * 3600000);
+  onReading = async () => {
+    await pool().query("UPDATE recurrences SET next_at=$2 WHERE id=$1", [recurrence.id, shifted]);
+  };
+  await repeatOne();
+  assert.deepEqual(
+    await first(pool(), "SELECT next_at,last_error,last_post_id FROM recurrences WHERE id=$1", [
+      recurrence.id,
+    ]),
+    { next_at: shifted, last_error: null, last_post_id: null },
+  );
+  onReading = undefined;
+
+  const queue = await execute(actor, "save_queue", {
+    brandId,
+    requestId: randomUUID(),
+    name: "Later",
+    ...cadence,
+    times: [time(4), time(12)],
+    spreadMinutes: 240,
+  });
+  const rows = await Promise.all([draft(), draft()]);
+  const before = reads;
+  const approval = {
+    brandId,
+    queueId: queue.id,
+    requestId: randomUUID(),
+    rows: rows.map(({ postId, revision }) => ({ postId, revision })),
+  };
+  const statements = t.mock.method(pg.Client.prototype, "query");
+  const scheduled = await execute(actor, "add_to_queue", approval);
+  const credentials = statements.mock.calls.filter((call) =>
+    String(call.arguments[0]).includes("SELECT g.credentials FROM"),
+  );
+  statements.mock.restore();
+  assert.equal(credentials.length, 1, "share the credential across windows for the same profile");
+  assert.equal(scheduled.scheduled.length, 2);
+  assert.deepEqual(await execute(actor, "add_to_queue", approval), scheduled);
+  assert.equal(reads - before, 2);
+});
+
+test("LinkedIn is never dispatched from internal Cloud workspaces without scheduling authorization", async (t) => {
+  const room = await fixture(true);
+  t.after(room.dispose);
+  const { actor, brandId, workspaceId } = room;
+  const accountId = await room.addAccount("success", "linkedin");
+  const post = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "Hello", targets: [{ accountId }] },
+  });
+  const piece = { brandId, postId: post.postId, revision: 1, requestId: randomUUID() };
+  await execute(actor, "publish_now", piece);
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  Object.assign(process.env, {
+    LIVE_PROVIDERS: "linkedin",
+    DISABLE_DELIVERIES: "false",
+    CLOUD_LINKEDIN_SCHEDULING_APPROVED: "false",
+  });
+  const send = async () => ({ state: "published" as const, remoteId: "test" });
+  const options = { live: { send, reconcile: send }, workspaceId, now: new Date(Date.now() + 2000) };
+  assert.equal(await deliverOne(options), false);
+  assert.equal((await execute(actor, "get_capabilities", { brandId })).items[0].enabled, false);
+  process.env.CLOUD_LINKEDIN_SCHEDULING_APPROVED = "true";
+  assert.equal(await deliverOne(options), true);
+});
+
+test("internal worker coverage is not shown to paid customers for an unapproved network", async (t) => {
+  const room = await fixture(true);
+  t.after(room.dispose);
+  const { actor, brandId, workspaceId } = room;
+  const accountId = await room.addAccount("success", "instagram");
+  const post = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "Hello", targets: [{ accountId }] },
+  });
+  await execute(actor, "publish_now", {
+    brandId,
+    postId: post.postId,
+    revision: 1,
+    requestId: randomUUID(),
+  });
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  Object.assign(process.env, {
+    LIVE_PROVIDERS: "instagram",
+    CLOUD_PUBLIC_PROVIDERS: "",
+    DISABLE_DELIVERIES: "false",
+  });
+  const worker = randomUUID();
+  await pool().query(
+    "INSERT INTO worker_heartbeats(id,last_seen_at,version,delivery_enabled,live_networks) VALUES($1,now(),'test',true,'{instagram}')",
+    [worker],
+  );
+  t.after(async () => {
+    await pool().query("DELETE FROM worker_heartbeats WHERE id=$1", [worker]);
+  });
+  const coverage = async () => {
+    const [cap] = (await execute(actor, "get_capabilities", { brandId })).items;
+    const overview = await execute(actor, "get_overview", { brandId });
+    const { networks, enabled } = await execute(actor, "get_operations", { brandId });
+    const { items } = await execute(actor, "get_calendar", { brandId, state: "blocked" });
+    return [
+      cap.enabled,
+      overview.deliveryEnabled,
+      overview.blockedDeliveries,
+      networks[0].available,
+      enabled,
+      items.length,
+    ];
+  };
+  const yes = [true, true, 0, true, 1, 0];
+  assert.deepEqual(await coverage(), yes);
+  await pool().query(
+    "UPDATE cloud_workspaces SET status='active',paid_until=now()+interval '1 month' WHERE workspace_id=$1",
+    [workspaceId],
+  );
+  assert.deepEqual(await coverage(), [false, false, 1, false, 0, 1]);
+  process.env.CLOUD_PUBLIC_PROVIDERS = "instagram";
+  // A web deployment alone cannot activate a worker.
+  assert.deepEqual(await coverage(), [true, false, 1, false, 0, 1]);
+  await pool().query("UPDATE worker_heartbeats SET public_networks='{instagram}' WHERE id=$1", [
+    worker,
+  ]);
+  assert.deepEqual(await coverage(), yes);
 });

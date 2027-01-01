@@ -1,4 +1,5 @@
 import type { Content, Input, Target } from "../contracts/index";
+import { workerNetworks } from "./cloud/networks";
 import { displayState } from "../contracts/index";
 import { first, type Db } from "../db/index";
 import { ensure, checkAccounts, type Actor } from "./security";
@@ -54,7 +55,8 @@ export async function findPost(db: Db, actor: Actor, brandId: string, postId: st
 }
 // Diagnose each queued destination without changing its durable state. The same
 // expression powers the overview, calendar filter and post detail.
-const readinessJoins = `JOIN brands b ON b.id=t.brand_id JOIN workspaces w ON w.id=t.workspace_id`;
+const coverageJoin = "LEFT JOIN cloud_workspaces coverage ON coverage.workspace_id=w.id";
+const readinessJoins = `JOIN brands b ON b.id=t.brand_id JOIN workspaces w ON w.id=t.workspace_id ${coverageJoin}`;
 const readiness = `CASE
   WHEN w.paused THEN 'workspace_paused'
   WHEN a.state='paused' THEN 'account_paused'
@@ -63,7 +65,7 @@ const readiness = `CASE
   WHEN NOT EXISTS (
     SELECT 1 FROM worker_heartbeats worker
     WHERE worker.delivery_enabled AND worker.last_seen_at>now()-interval '45 seconds'
-      AND CASE WHEN b.simulated THEN worker.demo_enabled ELSE a.network=ANY(worker.live_networks) END
+      AND CASE WHEN b.simulated THEN worker.demo_enabled ELSE a.network=ANY(${workerNetworks}) END
   ) THEN 'worker_unavailable'
 END`;
 const blockedReason = `CASE WHEN t.state='queued' THEN ${readiness} END`;
@@ -71,7 +73,7 @@ const blockedReason = `CASE WHEN t.state='queued' THEN ${readiness} END`;
 export async function deliveryWarnings(db: Db, accountIds: string[]) {
   const rows = await db.query<{ accountId: string; code: string }>(
     `SELECT * FROM (SELECT a.id AS "accountId",${readiness} AS code
-     FROM social_accounts a JOIN brands b ON b.id=a.brand_id JOIN workspaces w ON w.id=a.workspace_id
+     FROM social_accounts a JOIN brands b ON b.id=a.brand_id JOIN workspaces w ON w.id=a.workspace_id ${coverageJoin}
      WHERE a.id=ANY($1) ORDER BY a.created_at,a.id) checked
      WHERE code IN ('workspace_paused','worker_unavailable')`,
     [accountIds],
@@ -203,9 +205,9 @@ export async function overview(db: Db, actor: Actor, brandId: string) {
   const status = await first(
     db,
     `SELECT w.paused, EXISTS(SELECT 1 FROM worker_heartbeats WHERE last_seen_at>now()-interval '45 seconds') AS "workerOnline",
-       EXISTS(SELECT 1 FROM worker_heartbeats WHERE last_seen_at>now()-interval '45 seconds'
-         AND delivery_enabled AND CASE WHEN b.simulated THEN demo_enabled ELSE cardinality(live_networks)>0 END) AS "deliveryEnabled"
-       FROM workspaces w JOIN brands b ON b.workspace_id=w.id WHERE w.id=$1 AND b.id=$2`,
+       EXISTS(SELECT 1 FROM worker_heartbeats worker WHERE last_seen_at>now()-interval '45 seconds'
+         AND delivery_enabled AND CASE WHEN b.simulated THEN demo_enabled ELSE cardinality(${workerNetworks})>0 END) AS "deliveryEnabled"
+       FROM workspaces w JOIN brands b ON b.workspace_id=w.id ${coverageJoin} WHERE w.id=$1 AND b.id=$2`,
     [actor.workspaceId, brandId],
   );
   return { ...counts, ...status };

@@ -97,9 +97,13 @@ export async function firstComment(
         };
   let token: string;
   try {
+    // A public receipt must survive even a crash during credential renewal.
+    if (task.checkpoint?.step !== "comment_pending") await task.save(pending);
     await task.check("read");
     token = await credentials();
     await task.save({ ...pending, step: "commenting" });
+    // Both renewal and checkpoint persistence can outlive the approval.
+    await task.check("read");
   } catch (error) {
     // Nothing has been sent yet.
     return error instanceof ProviderError && error.kind === "network_error"

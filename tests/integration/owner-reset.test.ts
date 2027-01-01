@@ -17,6 +17,7 @@ import { manageFactor } from "../../packages/core/factors";
 import { execute } from "../../packages/core/operations";
 import { drain } from "../../apps/worker/queue";
 import { fixture, localOnly } from "./fixture";
+import { testImageTag } from "../database";
 after(closeDb);
 
 const entry = ["--import", "tsx", "scripts/owner-reset-password.ts"];
@@ -30,7 +31,7 @@ function prompt(answers: (string | null)[], expected: string) {
     url.hostname = "db";
     url.port = "5432";
     env.DATABASE_URL = url.href;
-    const tag = env.TEST_RAILWAY_IMAGES === "1" ? "railway-check" : "local";
+    const tag = testImageTag();
     command = [
       "docker",
       "run",

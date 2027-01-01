@@ -24,16 +24,22 @@ export async function transaction<T>(work: (db: PoolClient) => Promise<T>) {
   const db = await pool().connect();
   // The pool only listens to idle connections. Without this, a connection that the server closes
   // between two queries stops the whole process. The next query reports the failure.
-  let closed = false;
+  let closed = false,
+    open = false;
   const lost = () => void (closed = true);
   db.on("error", lost);
   try {
     await db.query("BEGIN");
+    open = true;
     const result = await work(db);
-    await db.query("COMMIT");
+    // PostgreSQL answers COMMIT with a ROLLBACK tag when a caught statement
+    // error left the transaction aborted. Never run a deferred action on it.
+    const committed = await db.query("COMMIT");
+    open = false;
+    if (committed.command !== "COMMIT") throw new Error("Transaction did not commit");
     return result;
   } catch (error) {
-    await db.query("ROLLBACK").catch(() => {});
+    if (open && !closed) await db.query("ROLLBACK").catch(lost);
     throw error;
   } finally {
     db.off("error", lost);

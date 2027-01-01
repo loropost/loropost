@@ -6,10 +6,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
-import { Transform, type Readable } from "node:stream";
+import { Transform } from "node:stream";
 import { PutObjectCommand, CopyObjectCommand } from "@aws-sdk/client-s3";
 import { first, pool } from "../../packages/db/index";
-import { storage, bucket, getObject, removeObject } from "../../packages/core/storage";
+import { storage, bucket, getObject, removeObject, objectBody } from "../../packages/core/storage";
 import { ensure, AppError } from "../../packages/core/security";
 const run = promisify(execFile);
 const options = {
@@ -18,17 +18,24 @@ const options = {
   maxBuffer: 64000,
   env: { PATH: process.env.PATH, LANG: "C", NODE_ENV: process.env.NODE_ENV },
 };
-const put = (key: string, path: string, mime: string, size: number) =>
-  storage().send(
-    new PutObjectCommand({
-      Key: key,
-      Bucket: bucket(),
-      ContentType: mime,
-      Body: createReadStream(path),
-      ContentLength: size,
-    }),
-    { abortSignal: AbortSignal.timeout(120000) },
-  );
+async function put(key: string, path: string, mime: string, size: number) {
+  const stream = createReadStream(path);
+  try {
+    await storage().send(
+      new PutObjectCommand({
+        Key: key,
+        Bucket: bucket(),
+        ContentType: mime,
+        Body: stream,
+        ContentLength: size,
+        CacheControl: "private, no-store",
+      }),
+      { abortSignal: AbortSignal.timeout(120000) },
+    );
+  } finally {
+    stream.destroy();
+  }
+}
 type MediaRow = {
   id: string;
   workspace_id: string;
@@ -40,6 +47,20 @@ type MediaRow = {
   lease_id: string;
   verification_attempts: number;
 };
+// Claims cover at most twelve objects. Keep the parallelism bounded and
+// commit successful deletions even when another tenant's object fails.
+async function removeBatch(entries: { id: string; keys: string[] }[]) {
+  const removed: string[] = [];
+  for (let offset = 0; offset < entries.length; offset += 3) {
+    await Promise.all(
+      entries.slice(offset, offset + 3).map(async (entry) => {
+        const results = await Promise.allSettled(entry.keys.map(removeObject));
+        if (results.every((result) => result.status === "fulfilled")) removed.push(entry.id);
+      }),
+    );
+  }
+  return removed;
+}
 export async function purgeStaging() {
   const rows = await pool().query(`WITH claim AS (
    SELECT s.lease_id FROM media_staging s JOIN media_assets a ON a.id=s.media_id
@@ -47,11 +68,12 @@ export async function purgeStaging() {
    AND (a.lease_id IS DISTINCT FROM s.lease_id OR a.lease_until<now())
    ORDER BY s.collect_at FOR UPDATE OF s SKIP LOCKED LIMIT 12)
    UPDATE media_staging s SET collect_at=now()+interval '10 minutes' FROM claim WHERE claim.lease_id=s.lease_id RETURNING s.*`);
-  for (const item of rows.rows) {
-    await removeObject(item.object_key);
-    await removeObject(item.object_key + ".jpg");
-    await pool().query("DELETE FROM media_staging WHERE lease_id=$1", [item.lease_id]);
-  }
+  const removed = await removeBatch(
+    rows.rows.map((item) => ({ id: item.lease_id, keys: [item.object_key, item.object_key + ".jpg"] })),
+  );
+  if (removed.length)
+    await pool().query("DELETE FROM media_staging WHERE lease_id=ANY($1::uuid[])", [removed]);
+  ensure(removed.length === rows.rows.length, "storage_unavailable", 503);
   return rows.rows.length === 12;
 }
 export async function purgeIncoming() {
@@ -62,10 +84,14 @@ export async function purgeIncoming() {
     UPDATE media_assets m SET purge_incoming_at=now()+interval '10 minutes'
     FROM keys WHERE m.id=keys.id RETURNING m.workspace_id,m.id`,
   );
-  for (const row of claimed.rows) {
-    await removeObject(`incoming/${row.workspace_id}/${row.id}`);
-    await pool().query("UPDATE media_assets SET purge_incoming_at=NULL WHERE id=$1", [row.id]);
-  }
+  const removed = await removeBatch(
+    claimed.rows.map((item) => ({ id: item.id, keys: [`incoming/${item.workspace_id}/${item.id}`] })),
+  );
+  if (removed.length)
+    await pool().query("UPDATE media_assets SET purge_incoming_at=NULL WHERE id=ANY($1::uuid[])", [
+      removed,
+    ]);
+  ensure(removed.length === claimed.rows.length, "storage_unavailable", 503);
   return claimed.rows.length === 12;
 }
 export async function workMedia() {
@@ -100,6 +126,12 @@ export async function workMedia() {
       row.id,
       key,
     ]);
+    const size = Number(row.size_bytes);
+    ensure(
+      size <= Math.min(2048, Number(process.env.MAX_UPLOAD_MB || 512)) * 1048576,
+      "size_mismatch",
+      422,
+    );
     // Copy first, then inspect that exact private object. Replaying a signed PUT can
     // change the incoming object but cannot alter the bytes approved by verification.
     const copy = process.env.S3_COPY_ON_VERIFY !== "false";
@@ -115,19 +147,12 @@ export async function workMedia() {
         }),
         { abortSignal: AbortSignal.timeout(120000) },
       );
-    const object = await getObject(copy ? key : row.object_key);
-    const size = Number(row.size_bytes);
-    ensure(
-      object.Body &&
-        object.ContentLength === size &&
-        size <= Math.min(2048, Number(process.env.MAX_UPLOAD_MB || 512)) * 1048576,
-      "size_mismatch",
-      422,
-    );
+    const download = AbortSignal.timeout(120000);
+    const object = await getObject(copy ? key : row.object_key, undefined, download);
     let total = 0;
     const hash = createHash("sha256");
     await pipeline(
-      object.Body as Readable,
+      objectBody(object, size, "size_mismatch"),
       new Transform({
         transform(chunk, _, next) {
           total += chunk.length;
@@ -137,6 +162,7 @@ export async function workMedia() {
         },
       }),
       createWriteStream(file, { flags: "wx", mode: 0o600 }),
+      { signal: download },
     );
     ensure(total === size, "size_mismatch", 422);
     phase = "media";

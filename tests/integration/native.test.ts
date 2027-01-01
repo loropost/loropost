@@ -88,9 +88,11 @@ test("native YouTube requires verified update access, checks the exact booking a
     changes = 0,
     checks = 0;
   let channel = "channel";
+  let duringCancellation: (() => Promise<void>) | undefined;
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     assert.equal(url.origin, "https://www.googleapis.com");
+    if (duringCancellation) await duringCancellation();
     assert.equal(new Headers(init.headers).get("Authorization"), "Bearer " + auth.token);
     if (init.method === "POST") {
       const config = JSON.parse(String(init.body));
@@ -136,6 +138,11 @@ test("native YouTube requires verified update access, checks the exact booking a
   assert.equal(monitor.nativeCount, 1);
   assert.equal(monitor.native[0].started, true);
   const cancel = { brandId, postId, revision: 2, requestId: randomUUID() };
+  const unlocked = async () => {
+    await pool().query("SELECT id FROM posts WHERE id=$1 FOR UPDATE NOWAIT", [postId]);
+    await pool().query("SELECT id FROM post_targets WHERE post_id=$1 FOR UPDATE NOWAIT", [postId]);
+  };
+  duringCancellation = unlocked;
   channel = "unrelated";
   await assert.rejects(execute(actor, "cancel_schedule", cancel), /remote_schedule_changed/);
   channel = "channel";
@@ -150,11 +157,34 @@ test("native YouTube requires verified update access, checks the exact booking a
   );
   assert.equal((await status()).state, "action_required");
   remoteTime = at;
+  duringCancellation = async () => {
+    await unlocked();
+    await pool().query(
+      "UPDATE social_accounts SET authorization_version=authorization_version+1 WHERE id=$1",
+      [accountId],
+    );
+  };
+  await assert.rejects(execute(actor, "cancel_schedule", cancel), /publish_permission/);
+  assert.equal(changes, 0);
+  duringCancellation = async () => {
+    duringCancellation = unlocked;
+    await unlocked();
+    await assert.rejects(execute(actor, "cancel_schedule", cancel), /delivery_started/);
+  };
   await execute(actor, "cancel_schedule", cancel);
   await execute(actor, "cancel_schedule", cancel);
   assert.equal((await status()).state, "cancelled");
   assert.equal(changes, 1);
-  assert.equal(checks, 5);
+  assert.equal(checks, 6);
+  assert.equal(
+    (
+      await pool().query(
+        "SELECT lease_id,lease_until FROM post_targets WHERE post_id=$1 AND revision=2",
+        [postId],
+      )
+    ).rows[0].lease_id,
+    null,
+  );
   assert.equal((await execute(actor, "get_operations", { brandId })).nativeCount, 0);
   await assert.rejects(
     execute(actor, "delete_draft", { ...cancel, requestId: randomUUID() }),

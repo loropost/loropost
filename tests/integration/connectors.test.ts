@@ -1,4 +1,5 @@
 import { test, after } from "node:test";
+import pg from "pg";
 import assert from "node:assert/strict";
 import { randomUUID, createHmac } from "node:crypto";
 import { fixture } from "./fixture";
@@ -139,7 +140,11 @@ test("Instagram Unified Login isolates selected assets, enforces expiry and acce
       nativeSchedule: false,
     },
   );
+  const statements = t.mock.method(pg.Client.prototype, "query");
   assert.equal(await accessToken(who), token);
+  const readCount = statements.mock.callCount();
+  statements.mock.restore();
+  assert.equal(readCount, 1, "reuse a valid token without opening a transaction");
   assert.equal(new URL(graph("instagram", "second/media")).hostname, "graph.facebook.com");
   await assert.rejects(accessToken(who, token), /reconnect/);
   delete process.env.INSTAGRAM_CONFIG_ID;
@@ -207,9 +212,12 @@ test("TikTok browser authorization consumes each state once and only connects th
   const scope = authorization.searchParams.get("scope");
   assert.equal(scope, "user.info.basic,user.info.stats,video.list,video.upload");
   let openId = "example";
+  let refuseRevoke = true;
   globalThis.fetch = async (input, options) => {
     const url = new URL(String(input));
     assert.equal(url.hostname, "open.tiktokapis.com");
+    if (url.pathname === "/v2/oauth/revoke/")
+      return refuseRevoke ? new Response("", { status: 503 }) : Response.json({});
     if (url.pathname === "/v2/oauth/token/") {
       assert.equal(new URLSearchParams(String(options?.body)).get("code"), code);
       return Response.json({
@@ -236,8 +244,26 @@ test("TikTok browser authorization consumes each state once and only connects th
     (await pool().query("SELECT id FROM social_accounts WHERE brand_id=$1", [brandId])).rowCount,
     0,
   );
-  const result = await selectConnection(actor, { brandId, pending, identity: "example" }, true);
+  const racing = await callback(
+    actor,
+    "tiktok",
+    new URLSearchParams({ state: (await start()).searchParams.get("state")!, code }),
+  );
+  const [result, again] = await Promise.all(
+    [pending, racing].map((key) =>
+      selectConnection(actor, { brandId, pending: key, identity: "example" }, true),
+    ),
+  );
   assert.ok(result.accountId);
+  assert.equal(again.accountId, result.accountId);
+  assert.equal(
+    (
+      await pool().query("SELECT authorization_version FROM social_accounts WHERE id=$1", [
+        result.accountId,
+      ])
+    ).rows[0].authorization_version,
+    1,
+  );
   openId = "second";
   const second = await callback(
     actor,
@@ -255,6 +281,44 @@ test("TikTok browser authorization consumes each state once and only connects th
     ).rowCount,
     2,
   );
+  const choose = async (id: string) => {
+    openId = id;
+    const pending = await callback(
+      actor,
+      "tiktok",
+      new URLSearchParams({ state: (await start()).searchParams.get("state")!, code }),
+    );
+    return () => selectConnection(actor, { brandId, pending, identity: id }, true);
+  };
+  const old = await choose("second");
+  const unrelated = await choose("example");
+  const removed = await execute(actor, "disconnect_account", {
+    brandId,
+    accountId: next.accountId,
+    requestId: randomUUID(),
+  });
+  assert.equal(removed.revocationPending, true);
+  await assert.rejects(old(), /invalid_state/);
+  await execute(actor, "pause_account", {
+    brandId,
+    accountId: result.accountId,
+    paused: true,
+    requestId: randomUUID(),
+  });
+  const renewed = await unrelated();
+  assert.equal(renewed.accountId, result.accountId);
+  assert.equal(
+    (await first(pool(), "SELECT state FROM social_accounts WHERE id=$1", [result.accountId]))!.state,
+    "paused",
+  );
+  assert.ok("paused" in renewed && renewed.paused);
+  const retry = await choose("second");
+  await assert.rejects(retry(), /revocation_pending/);
+  refuseRevoke = false;
+  await pool().query("UPDATE pending_revocations SET next_attempt=now()");
+  assert(await retryRevocation());
+  await assert.rejects(retry(), /invalid_state/);
+  assert.ok((await (await choose("second"))()).accountId);
 });
 test("OAuth state is single use, encrypted refreshes serialize and disconnect removes remote data", async (t) => {
   const context = await fixture();
@@ -403,10 +467,11 @@ test("disconnecting TikTok renews an expired token before revoking it and keeps 
       [grantId, context.workspaceId, context.brandId, nonce(), seal(saved, "grant:" + grantId)],
     );
     await pool().query("UPDATE social_accounts SET grant_id=$1 WHERE id=$2", [grantId, accountId]);
-    const leave = () => transaction((db) => disconnect(db, accountId));
+    const input = { accountId, brandId: context.brandId, requestId: randomUUID() };
+    const leave = () => execute(context.actor, "disconnect_account", input);
     const pending = () =>
       first(pool(), "SELECT credentials FROM pending_revocations WHERE grant_id=$1", [grantId]);
-    return { grantId, leave, pending };
+    return { grantId, accountId, leave, pending };
   };
   const calls: string[][] = [];
   let answers: Response[] = [];
@@ -439,8 +504,33 @@ test("disconnecting TikTok renews an expired token before revoking it and keeps 
   ]);
   // A valid token is revoked at once. A grant already removed at TikTok needs nothing else.
   const valid = await connect(Date.now() + 3600000);
+  const before = calls.length;
+  await assert.rejects(
+    transaction(async (db) => {
+      await disconnect(db, valid.accountId);
+      throw new Error("cancel");
+    }),
+    /cancel/,
+  );
+  assert.equal(calls.length, before, "a rolled-back transaction must never revoke a provider grant");
+  assert.equal(await valid.pending(), undefined);
+  const transport = globalThis.fetch;
+  globalThis.fetch = async (input, params) => {
+    const current = await first(
+      pool(),
+      "SELECT state FROM social_accounts WHERE id=$1 FOR UPDATE NOWAIT",
+      [valid.accountId],
+    );
+    assert.equal(current?.state, "disconnected");
+    assert(await valid.pending());
+    return transport(input, params);
+  };
   answers = [new Response("")];
   assert.equal((await valid.leave()).revocationPending, false);
+  assert.equal((await valid.leave()).revocationPending, false);
+  assert.equal(calls.length, before + 1);
+  assert.equal(await valid.pending(), undefined);
+  globalThis.fetch = transport;
   const gone = await connect(Date.now() - 1000);
   await gone.leave();
   answers = [Response.json({ error: "invalid_grant" }, { status: 400 })];

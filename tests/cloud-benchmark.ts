@@ -5,6 +5,7 @@ import { reserveProviderSlots } from "../packages/core/cloud/provider-capacity";
 import { pool, transaction, first, closeDb } from "../packages/db/index";
 import { localOnly } from "./integration/fixture";
 import { deliverOne } from "../apps/worker/queue";
+import { closeWorkspace } from "../apps/worker/closure";
 
 localOnly();
 process.env.DEPLOYMENT_MODE = "cloud";
@@ -48,7 +49,7 @@ async function seed(start: number, total: number) {
   });
   await pool().query("ANALYZE");
 }
-async function run(spaces: number) {
+async function run(spaces: number, previous: number) {
   const latencies: number[] = [];
   const start = performance.now();
   let next = 0;
@@ -68,7 +69,11 @@ async function run(spaces: number) {
     `SELECT count(*)::int AS n,count(DISTINCT workspace_id)::int AS distinct_workspaces,
     coalesce(sum(requests-1),0)::int AS duplicates FROM post_targets t JOIN simulation_receipts r ON t.id=r.target_id WHERE state='published'`,
   );
-  assert(published && published.n === published.distinct_workspaces && published.duplicates === 0);
+  assert(published);
+  assert.equal(latencies.length, batch);
+  assert.equal(published.n, previous + batch);
+  assert.equal(published.distinct_workspaces, published.n);
+  assert.equal(published.duplicates, 0);
   console.log(
     JSON.stringify({
       activeWorkspaces: spaces,
@@ -154,13 +159,63 @@ async function creatorBurst(spaces: number) {
     }),
   );
 }
+async function eraseTenant() {
+  const size = 1000;
+  const { w, b, g, u } = (await first(
+    pool(),
+    `SELECT w.id AS w,b.id AS b,g.id AS g,g.user_id AS u
+    FROM workspaces w JOIN brands b ON b.workspace_id=w.id JOIN access_grants g ON g.workspace_id=w.id WHERE w.name='Lab 1'`,
+  ))!;
+  await transaction(async (db) => {
+    await db.query(
+      `WITH made AS (INSERT INTO posts(workspace_id,brand_id,timezone,status,scheduled_at)
+      SELECT $1,$2,'UTC','scheduled',now() FROM generate_series(1,$3) RETURNING id),
+      revisions AS (INSERT INTO post_revisions(workspace_id,brand_id,post_id,revision,content,author_id)
+      SELECT $1,$2,id,1,'{"text":"Bench"}'::jsonb,$4 FROM made RETURNING post_id)
+      INSERT INTO approvals(workspace_id,brand_id,post_id,revision,grant_id,scheduled_at,timezone)
+        SELECT $1,$2,post_id,1,$5,now(),'UTC' FROM revisions`,
+      [w, b, size, u, g],
+    );
+    await db.query("UPDATE cloud_workspaces SET closing_at=now() WHERE workspace_id=$1", [w]);
+  });
+  const began = performance.now();
+  let batches = 0,
+    slowest = 0;
+  for (;;) {
+    const time = performance.now();
+    const removed = await closeWorkspace();
+    if (!removed) break;
+    batches++;
+    slowest = Math.max(slowest, performance.now() - time);
+    assert(batches <= size);
+  }
+  const elapsed = performance.now() - began;
+  const result = await first(
+    pool(),
+    "SELECT count(*)::int AS n,count(*) FILTER(WHERE id=$1)::int AS erased FROM workspaces",
+    [w],
+  );
+  assert.deepEqual(result, { n: 29999, erased: 0 });
+  assert.equal((await pool().query("SELECT 1 FROM approvals WHERE workspace_id=$1", [w])).rowCount, 0);
+  console.log(
+    JSON.stringify({
+      closingPosts: size + 1,
+      retainedWorkspaces: result.n,
+      batches,
+      totalMs: Math.round(elapsed),
+      maxBatchMs: Math.round(slowest),
+    }),
+  );
+}
+
 try {
   await seed(1, 10000);
-  await run(10000);
+  await run(10000, 0);
   await seed(10001, 30000);
-  await run(30000);
+  await run(30000, batch);
   await creatorBurst(10000);
   await creatorBurst(30000);
+  await eraseTenant();
 } finally {
   await closeDb();
 }

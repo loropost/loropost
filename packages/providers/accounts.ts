@@ -12,7 +12,7 @@ import { acceptedCurrentPolicy, operatorPolicy, recordAcceptance } from "../core
 import { redeemTikTok, TikTokLoginError } from "./tiktok-login";
 import { InstagramLoginError, instagramScopes, redeemUnifiedInstagram } from "./instagram-login";
 import { linkedinScopes, redeemLinkedIn } from "./linkedin-login";
-import { renewalDeadline } from "./tokens";
+import { connectionKey, renewalDeadline } from "./tokens";
 import { pool, transaction, first, type Db } from "../db/index";
 import {
   type Actor,
@@ -64,6 +64,7 @@ type Pending = {
   facebookApp?: string;
   facebookPageId?: string;
   candidates?: Candidate[];
+  startedAt?: string;
 };
 export class FacebookLoginError extends Error {
   constructor(
@@ -117,8 +118,15 @@ async function storeFlow(actor: Actor, purpose: string, key: string, data: Pendi
   await transaction(async (db) => {
     await lockGrant(db, actor, data.brandId);
     await db.query(
-      "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at) VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes')",
-      [id, actor.workspaceId, actor.userId, purpose, { sealed: seal(data, "flow:" + id) }],
+      "INSERT INTO auth_flows(digest,workspace_id,user_id,purpose,data,expires_at,related_accounts) VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes',$6)",
+      [
+        id,
+        actor.workspaceId,
+        actor.userId,
+        purpose,
+        { sealed: seal(data, "flow:" + id) },
+        data.candidates?.map((item) => connectionKey(actor.workspaceId, data.network, item.id)),
+      ],
     );
   });
 }
@@ -127,11 +135,12 @@ async function loadFlow(db: Db, actor: Actor, key: string, purpose: string, cons
   const id = digest(key);
   const row = await first(
     db,
-    `${consume ? "DELETE" : "SELECT data"} FROM auth_flows WHERE digest=$1 AND workspace_id=$2 AND user_id=$3 AND purpose=$4 AND expires_at>now() ${consume ? "RETURNING data" : ""}`,
+    `${consume ? "DELETE" : "SELECT data"} FROM auth_flows WHERE digest=$1 AND workspace_id=$2 AND user_id=$3 AND purpose=$4 AND expires_at>clock_timestamp() ${consume ? "RETURNING data,(expires_at-interval '10 minutes')::text AS started" : ""}`,
     [id, actor.workspaceId, actor.userId, purpose],
   );
   ensure(row, "invalid_state", 400);
   const value = unseal<Pending>(row.data.sealed, "flow:" + id);
+  if (consume) value.startedAt = row.started;
   if (value.network === "instagram")
     ensure(value.instagramConfig === instagramConfigId(), "invalid_state", 400);
   if (value.network === "facebook")
@@ -537,6 +546,16 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
   await storeFlow(actor, "selection", key, { ...pending, verifier: undefined, candidates });
   return key;
 }
+type AccountChoices = {
+  network: Network;
+  items: Pick<Candidate, "id" | "name" | "handle" | "avatar">[];
+};
+type ConnectedAccount = { accountId: string; paused?: boolean };
+export function selectConnection<C extends boolean>(
+  actor: Actor,
+  input: unknown,
+  confirm: C,
+): Promise<C extends true ? ConnectedAccount : AccountChoices>;
 export async function selectConnection(actor: Actor, input: unknown, confirm: boolean) {
   const { pending, brandId, identity, acceptedPolicy } = z
     .strictObject({
@@ -549,7 +568,7 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
   return transaction(async (db) => {
     const brand = await lockGrant(db, actor, brandId);
     ensure(brand);
-    const context = await loadFlow(db, actor, pending, "selection", confirm);
+    const context = await loadFlow(db, actor, pending, "selection", false);
     ensure(context.brandId === brandId && context.candidates, "invalid_state", 400);
     ensure(!brand.simulated, "invalid_brand", 400);
     if (!confirm)
@@ -566,6 +585,36 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     ensure(chosen);
     const provider = context.network;
     if (provider === "youtube") await youtubeConsent(db, actor, acceptedPolicy);
+    // Two fresh callbacks can choose the same profile simultaneously, even
+    // under different brands. Disconnect also locks the account before the
+    // grant and invalidates outstanding selections. Consume this selection
+    // only after acquiring those locks.
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 57))", [
+      JSON.stringify([actor.workspaceId, provider, chosen.id]),
+    ]);
+    const current = await first(
+      db,
+      "SELECT brand_id FROM social_accounts WHERE workspace_id=$1 AND network=$2 AND remote_id=$3 FOR UPDATE",
+      [actor.workspaceId, provider, chosen.id],
+    );
+    ensure(!current || current.brand_id === brandId, "account_already_connected", 409);
+    // A late callback or a fresh selection during a remote revocation
+    // must not reconnect credentials that the worker is about to revoke.
+    const blocked = await first(
+      db,
+      `SELECT p.grant_id IS NOT NULL AS pending
+      FROM oauth_grants g LEFT JOIN pending_revocations p ON p.grant_id=g.id
+      WHERE g.revocation_key=$1 AND (p.grant_id IS NOT NULL OR $2::timestamptz IS NULL OR g.revoked_at>=$2)
+      ORDER BY pending DESC LIMIT 1`,
+      [connectionKey(actor.workspaceId, provider, chosen.id), context.startedAt],
+    );
+    ensure(!blocked?.pending, "revocation_pending", 409);
+    ensure(!blocked, "invalid_state", 400);
+    const consumed = await db.query(
+      "DELETE FROM auth_flows WHERE digest=$1 AND workspace_id=$2 AND user_id=$3 AND purpose='selection' AND expires_at>clock_timestamp()",
+      [digest(pending), actor.workspaceId, actor.userId],
+    );
+    ensure(consumed.rowCount, "invalid_state", 400);
     const existing = await first(
       db,
       "SELECT id FROM oauth_grants WHERE workspace_id=$1 AND brand_id=$2 AND provider=$3 AND identity=$4 FOR UPDATE",
@@ -574,8 +623,8 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     const grantId = existing?.id || randomUUID();
     const auth = chosen.auth;
     await db.query(
-      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified,renew_by)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials,renew_by=excluded.renew_by,scopes=excluded.scopes,expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
+      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified,renew_by,subject_fingerprint)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET subject_fingerprint=excluded.subject_fingerprint,credentials=excluded.credentials,renew_by=excluded.renew_by,scopes=excluded.scopes,expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
       [
         grantId,
         actor.workspaceId,
@@ -587,19 +636,18 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
         auth.expires ? new Date(auth.expires) : null,
         !!auth.scopesVerified,
         renewalDeadline(provider, auth),
+        auth.subject ? digest(auth.subject) : null,
       ],
     );
-    await db.query("UPDATE oauth_grants SET subject_fingerprint=$2 WHERE id=$1", [
-      grantId,
-      auth.subject ? digest(auth.subject) : null,
-    ]);
-    const row = await first(
+    const row = await first<{ id: string; state: string }>(
       db,
       `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at,profile_handle,profile_image,profile_image_at)
  VALUES($1,$2,$3,$4,$5,$6,now(),$7,$8,CASE WHEN $8::bytea IS NOT NULL THEN now() END)
- ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,state='active',next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL,
+ ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET authorization_version=social_accounts.authorization_version+1,grant_id=excluded.grant_id,name=excluded.name,
+ state=CASE WHEN social_accounts.state='paused' THEN 'paused' ELSE 'active' END,
+ next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL,
  profile_handle=excluded.profile_handle,profile_image=excluded.profile_image,profile_image_at=excluded.profile_image_at
- WHERE social_accounts.brand_id=excluded.brand_id RETURNING id`,
+ WHERE social_accounts.brand_id=excluded.brand_id RETURNING id,state`,
       [
         actor.workspaceId,
         brandId,
@@ -614,6 +662,6 @@ export async function selectConnection(actor: Actor, input: unknown, confirm: bo
     ensure(row, "account_already_connected", 409);
     await enforceInventory(db, actor.workspaceId, "accounts");
     await audit(db, actor, "connect_" + provider, row.id);
-    return { accountId: row.id };
+    return row.state === "paused" ? { accountId: row.id, paused: true } : { accountId: row.id };
   });
 }

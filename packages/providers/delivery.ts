@@ -10,6 +10,7 @@ export type Delivery = {
   network: Network;
   remoteId: string;
   grantId: string | null;
+  authorizationVersion?: number;
   revision: number;
   attempt: number;
   polls: number;

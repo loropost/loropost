@@ -42,7 +42,7 @@ const resend: Transport = async (message, id) => {
     },
     body: JSON.stringify({ ...sender(), ...message }),
   });
-  await response.body?.cancel();
+  await response.body?.cancel().catch(() => {});
   return response.ok;
 };
 export async function deliverMail(send: Transport = resend) {
@@ -50,10 +50,11 @@ export async function deliverMail(send: Transport = resend) {
   const row = await transaction(async (db) => {
     // Limit this installation independently of Resend's own account ceiling.
     // Leave room for sign-in and billing mail even on a busy day.
-    const item = await first<{ id: string; message: string; priority: number }>(
+    const item = await first<{ id: string; message: string; priority: number; attempt: number }>(
       db,
-      `SELECT id,message,priority FROM cloud_mail
-   WHERE sent_at IS NULL AND expires_at>now() AND send_after<=now() AND attempts<5
+      `SELECT id,message,priority,attempts+1 AS attempt FROM cloud_mail
+   WHERE sent_at IS NULL AND failed_at IS NULL AND expires_at>now() AND send_after<=now() AND attempts<5
+    AND (first_attempt_at IS NULL OR first_attempt_at>now()-interval '23 hours')
     AND (lease_until IS NULL OR lease_until<now())
    ORDER BY priority DESC,send_after,id FOR UPDATE SKIP LOCKED LIMIT 1`,
     );
@@ -61,50 +62,80 @@ export async function deliverMail(send: Transport = resend) {
     await db.query("SELECT pg_advisory_xact_lock(534820055)");
     const budget = await first(
       db,
-      `SELECT count(*) FILTER(WHERE coalesce(sent_at,lease_until)>=date_trunc('day',now()))::int AS today,
-    count(*)::int AS monthly FROM cloud_mail WHERE coalesce(sent_at,lease_until)>=date_trunc('month',now())`,
+      `SELECT count(*) FILTER(WHERE sent_at>=date_trunc('day',now()) OR sent_at IS NULL)::int AS today,
+    count(*)::int AS monthly FROM cloud_mail WHERE sent_at>=date_trunc('month',now())
+    OR (sent_at IS NULL AND lease_until>now())`,
     );
     const daily = Number(process.env.CLOUD_MAIL_DAILY ?? 90),
       monthly = Number(process.env.CLOUD_MAIL_MONTHLY ?? 2700);
     const fraction = item.priority >= 1 ? 1 : 0.65;
     if (!budget || !(budget.today < daily * fraction && budget.monthly < monthly * fraction)) return;
     await db.query(
-      "UPDATE cloud_mail SET attempts=attempts+1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1",
+      "UPDATE cloud_mail SET attempts=attempts+1,first_attempt_at=COALESCE(first_attempt_at,clock_timestamp()),lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1",
       [item.id],
     );
     return item;
   });
   if (!row) return false;
-  const message = unseal<Message>(row.message, "mail:" + row.id);
-  const sent = await send(message, row.id).catch(() => false);
-  if (sent)
-    await pool().query("UPDATE cloud_mail SET sent_at=now(),message='',lease_until=NULL WHERE id=$1", [
-      row.id,
-    ]);
-  else
-    await pool().query(
-      "UPDATE cloud_mail SET lease_until=NULL,send_after=now()+attempts*interval '30 seconds' WHERE id=$1",
-      [row.id],
-    );
+  let sent = false;
+  try {
+    sent = await send(unseal<Message>(row.message, "mail:" + row.id), row.id);
+  } catch {
+    // Network and configuration errors use the same bounded retry budget.
+  }
+  await pool().query(
+    `UPDATE cloud_mail SET lease_until=NULL,
+     sent_at=CASE WHEN $3 THEN now() END, failed_at=CASE WHEN NOT $3 AND attempts>=5 THEN now() END,
+     message=CASE WHEN $3 OR attempts>=5 THEN '' ELSE message END,
+     send_after=CASE WHEN $3 THEN send_after ELSE now()+attempts*interval '30 seconds' END
+    WHERE id=$1 AND attempts=$2 AND sent_at IS NULL AND failed_at IS NULL`,
+    [row.id, row.attempt, sent],
+  );
   return sent;
 }
 export async function housekeepCloud() {
   if (!cloud()) return false;
-  await pool().query("DELETE FROM creator_reviews WHERE expires_at<now()");
-  await pool().query(
-    "DELETE FROM cloud_provider_slots WHERE spent AND slot_at<now()-interval '48 hours'",
+  // The restricted worker can see only the expiration time in these tables.
+  await pool().query(`DELETE FROM cloud_closure_challenges WHERE expires_at<now();
+    DELETE FROM cloud_challenges WHERE expires_at<now();
+    DELETE FROM cloud_invitations WHERE expires_at<now();
+    DELETE FROM cloud_billing_leases WHERE expires_at<now()`);
+
+  // A monthly boundary or a long outage can expire millions of records at
+  // once. Keep each transaction bounded and let the next tick catch up.
+  const batch = 5000;
+  const backlog = await first<{ more: boolean }>(
+    pool(),
+    `WITH reviews AS (
+    DELETE FROM creator_reviews WHERE ctid=ANY(ARRAY(
+      SELECT ctid FROM creator_reviews WHERE expires_at<now() LIMIT $1)) RETURNING 1
+  ), slots AS (
+    DELETE FROM cloud_provider_slots WHERE ctid=ANY(ARRAY(
+      SELECT ctid FROM cloud_provider_slots WHERE spent AND slot_at<now()-interval '48 hours' LIMIT $1)) RETURNING 1
+  ), events AS (
+    DELETE FROM cloud_events WHERE ctid=ANY(ARRAY(
+      SELECT ctid FROM cloud_events WHERE processed_at<now()-interval '90 days' LIMIT $1)) RETURNING 1
+  ), usage AS (
+    DELETE FROM cloud_usage WHERE ctid=ANY(ARRAY(
+      SELECT ctid FROM cloud_usage WHERE month<date_trunc('month',now())-interval '13 months' LIMIT $1)) RETURNING 1
+  ) SELECT greatest((SELECT count(*) FROM reviews),(SELECT count(*) FROM slots),
+       (SELECT count(*) FROM events),(SELECT count(*) FROM usage))=$1 AS more`,
+    [batch],
   );
-  await pool().query("DELETE FROM cloud_closure_challenges WHERE expires_at<now()");
-  await pool().query("DELETE FROM cloud_challenges WHERE expires_at<now()");
-  await pool().query("DELETE FROM cloud_invitations WHERE expires_at<now()");
-  await pool().query(
-    "DELETE FROM cloud_mail WHERE (sent_at IS NULL AND expires_at<now()) OR sent_at<now()-interval '35 days'",
+  const expired = await pool().query(
+    `UPDATE cloud_mail SET failed_at=now(),message='',lease_until=NULL
+     WHERE ctid=ANY(ARRAY(SELECT ctid FROM cloud_mail
+     WHERE sent_at IS NULL AND failed_at IS NULL AND (lease_until IS NULL OR lease_until<now())
+     AND (expires_at<=now() OR attempts>=5 OR first_attempt_at<=now()-interval '23 hours')
+     LIMIT $1 FOR UPDATE SKIP LOCKED))`,
+    [batch],
   );
-  await pool().query("DELETE FROM cloud_events WHERE processed_at<now()-interval '90 days'");
-  await pool().query(
-    "DELETE FROM cloud_usage WHERE month<date_trunc('month',now())-interval '13 months'",
+  const removed = await pool().query(
+    `DELETE FROM cloud_mail WHERE ctid=ANY(ARRAY(SELECT ctid FROM cloud_mail
+      WHERE sent_at<now()-interval '35 days' OR failed_at<now()-interval '35 days' LIMIT $1))`,
+    [batch],
   );
-  return false;
+  return !!backlog?.more || expired.rowCount === batch || removed.rowCount === batch;
 }
 export async function remindTrial() {
   if (!mailEnabled()) return false;

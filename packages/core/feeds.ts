@@ -2,7 +2,7 @@ import { cloud } from "./deployment";
 import type { Brand, Content, Input } from "../contracts/index";
 import { first, pool, transaction, type Db } from "../db/index";
 import { external, externalUrl, type Transport } from "./outgoing";
-import { approver, enqueue, lockCalendar, notice } from "./planning";
+import { approver, enqueue, lockCalendar, lockInventory, notice } from "./planning";
 import { saveDraft } from "./posts";
 import {
   AppError,
@@ -113,9 +113,12 @@ export async function listFeeds({ db, actor, brand }: Context) {
     [actor.workspaceId, brand.id, actor.accountIds],
   );
   // A private feed keeps its password in the address. Only who can edit the feed needs it whole.
-  const whole = actor.kind === "session" || actor.scopes.includes("draft");
+  const draft = actor.scopes.includes("draft");
+  const schedule = actor.scopes.includes("schedule");
   return {
-    items: whole ? rows : rows.map((row) => ({ ...row, url: new URL("/", row.url).href })),
+    items: rows.map((row) =>
+      draft && (!row.queueId || schedule) ? row : { ...row, url: new URL(row.url).origin + "/" },
+    ),
   };
 }
 export async function saveFeed({ db, actor, brand }: Context, input: Input<"save_feed">) {
@@ -156,12 +159,13 @@ export async function saveFeed({ db, actor, brand }: Context, input: Input<"save
     // A paused feed stays paused. Only resuming it approves new publications.
     await db.query(
       `UPDATE rss_feeds SET grant_id=$3,name=$4,url=$5,template=$6,account_ids=$7,queue_id=$8,
-        next_at=now(),last_error=NULL,etag=NULL,modified=NULL,checked_at=CASE WHEN url=$5 THEN checked_at END
+        next_at=now(),lease_until=NULL,last_error=NULL,etag=NULL,modified=NULL,checked_at=CASE WHEN url=$5 THEN checked_at END
        WHERE workspace_id=$1 AND brand_id=$2 AND id=$9`,
       [...values, input.feedId],
     );
     return { id: input.feedId };
   }
+  await lockInventory(db, brand.id);
   const row = await first(
     db,
     `INSERT INTO rss_feeds(workspace_id,brand_id,grant_id,name,url,template,account_ids,queue_id)
@@ -196,7 +200,7 @@ export async function pauseFeed(context: Context, input: Input<"pause_feed">) {
   // What appeared during the pause is never published on its own, like a missed repeating date.
   const skip = !input.paused && row.state === "paused" && !!row.queueId;
   await context.db.query(
-    `UPDATE rss_feeds SET state=$2,grant_id=$3,next_at=now(),last_error=NULL,
+    `UPDATE rss_feeds SET state=$2,grant_id=$3,next_at=now(),lease_until=NULL,last_error=NULL,
       checked_at=CASE WHEN $4 THEN NULL ELSE checked_at END,etag=CASE WHEN $4 THEN NULL ELSE etag END,
       modified=CASE WHEN $4 THEN NULL ELSE modified END WHERE id=$1`,
     [row.id, state, context.actor.grantId, skip],
@@ -211,6 +215,7 @@ export async function deleteFeed(context: Context, input: Input<"delete_feed">) 
 
 type Feed = {
   id: string;
+  version: string;
   workspaceId: string;
   brandId: string;
   grantId: string;
@@ -254,11 +259,20 @@ async function importEntries(feed: Feed, entries: Entry[]) {
     const actor = await approver(db, feed.grantId);
     const current = await first(
       db,
-      `SELECT 1 FROM rss_feeds WHERE id=$1 AND state='active' AND url=$2 AND grant_id=$3 AND template=$4
-        AND account_ids=$5 AND queue_id IS NOT DISTINCT FROM $6 AND (checked_at IS NULL)=$7 FOR UPDATE`,
-      [feed.id, feed.url, feed.grantId, feed.template, feed.accountIds, feed.queueId, feed.fresh],
+      `SELECT 1 FROM rss_feeds f JOIN workspaces w ON w.id=f.workspace_id
+        WHERE f.id=$1 AND f.xmin::text=$2 AND f.state='active' AND NOT w.paused
+        AND workspace_available(w.id,${cloud()}) FOR UPDATE OF f`,
+      [feed.id, feed.version],
     );
     if (!current) return;
+    if (!actor) {
+      await db.query(
+        "UPDATE rss_feeds SET state='paused',lease_until=NULL,last_error='approval_revoked' WHERE id=$1",
+        [feed.id],
+      );
+      await notice(db, feed, "automation.failed", "approval_revoked");
+      return;
+    }
     const known = new Set(
       (
         await db.query<{ digest: string }>(
@@ -291,19 +305,13 @@ async function importEntries(feed: Feed, entries: Entry[]) {
       );
     if (replaced) {
       // Some sites invent new identifiers on every request. Stop instead of repeating the alert.
-      await db.query("UPDATE rss_feeds SET state='paused',last_error='feed_replaced' WHERE id=$1", [
-        feed.id,
-      ]);
+      await db.query(
+        "UPDATE rss_feeds SET state='paused',lease_until=NULL,last_error='feed_replaced' WHERE id=$1",
+        [feed.id],
+      );
       await notice(db, feed, "automation.failed", "feed_replaced");
     }
     if (!selected.length) return { more: false };
-    if (!actor) {
-      await db.query("UPDATE rss_feeds SET state='paused',last_error='approval_revoked' WHERE id=$1", [
-        feed.id,
-      ]);
-      await notice(db, feed, "automation.failed", "approval_revoked");
-      return { more: true };
-    }
     const brand = await first<Brand>(db, "SELECT id,name,timezone,simulated FROM brands WHERE id=$1", [
       feed.brandId,
     ]);
@@ -338,13 +346,14 @@ export async function readFeed(transport: Transport = external, now = new Date()
      WHERE id=(SELECT f.id FROM rss_feeds f JOIN workspaces w ON w.id=f.workspace_id
        WHERE f.state='active' AND NOT w.paused AND workspace_available(w.id,${cloud()}) AND f.next_at<=$1 AND (f.lease_until IS NULL OR f.lease_until<$1)
        ORDER BY f.next_at,f.id FOR UPDATE OF f SKIP LOCKED LIMIT 1)
-     RETURNING id,workspace_id AS "workspaceId",brand_id AS "brandId",grant_id AS "grantId",url,template,
+     RETURNING id,xmin::text AS version,workspace_id AS "workspaceId",brand_id AS "brandId",grant_id AS "grantId",url,template,
       account_ids AS "accountIds",queue_id AS "queueId",etag,modified,checked_at IS NULL AS fresh,
       checked_at>$1::timestamptz-interval '1 day' AS recent`,
     [now],
   );
   if (!feed) return false;
-  const release = () => pool().query("UPDATE rss_feeds SET lease_until=NULL WHERE id=$1", [feed.id]);
+  // The UPDATE's row version identifies this claim. Edits, pauses and a new
+  // worker invalidate it, even if the URL and all options look identical.
   let error: string | null = null,
     more = false;
   let reply;
@@ -356,7 +365,10 @@ export async function readFeed(transport: Transport = external, now = new Date()
       const result = await importEntries(feed, parseFeed(reply.body));
       // The next check starts over with the current settings.
       if (!result) {
-        await release();
+        await pool().query("UPDATE rss_feeds SET lease_until=NULL WHERE id=$1 AND xmin::text=$2", [
+          feed.id,
+          feed.version,
+        ]);
         return true;
       }
       more = result.more;
@@ -366,10 +378,10 @@ export async function readFeed(transport: Transport = external, now = new Date()
     error = publicError(cause).code;
   }
   await pool().query(
-    `UPDATE rss_feeds SET last_error=CASE WHEN state='paused' THEN last_error ELSE $2 END,
+    `UPDATE rss_feeds SET lease_until=NULL,last_error=$2,
       checked_at=CASE WHEN $2::text IS NULL THEN $3::timestamptz ELSE checked_at END,
       etag=CASE WHEN $4 THEN $5 ELSE etag END,modified=CASE WHEN $4 THEN $6 ELSE modified END
-     WHERE id=$1 AND url=$7`,
+     WHERE id=$1 AND xmin::text=$7`,
     [
       feed.id,
       error,
@@ -378,9 +390,8 @@ export async function readFeed(transport: Transport = external, now = new Date()
       !!reply && !error && !more,
       reply?.headers.etag?.slice(0, 300) ?? null,
       reply?.headers["last-modified"]?.slice(0, 100) ?? null,
-      feed.url,
+      feed.version,
     ],
   );
-  await release();
   return true;
 }

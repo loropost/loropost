@@ -1,3 +1,4 @@
+import { BodyLimit, readBytes, discardBody } from "@loro/core/http-body";
 import { cloud, selfHosted } from "@loro/core/deployment";
 import {
   requireSubscription,
@@ -33,33 +34,19 @@ export function checkOrigin(request: Request, strict = false) {
   if (strict) ensure(request.headers.get("sec-fetch-site") !== "cross-site", "invalid_origin", 403);
 }
 export async function readBody(request: Request | Response, max = 262144) {
-  ensure(Number(request.headers.get("content-length") || 0) <= max, "body_too_large", 413);
-  const stream = request.body?.getReader();
-  ensure(stream, "invalid_input", 400);
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
+  ensure(request.body, "invalid_input", 400);
   try {
-    while (true) {
-      const { done, value } = await stream.read();
-      if (done) break;
-      bytes += value.length;
-      if (bytes > max) {
-        await stream.cancel();
-        throw new AppError("body_too_large", 413);
-      }
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks).toString("utf8");
-  } finally {
-    stream.releaseLock();
+    return (await readBytes(request, max)).toString("utf8");
+  } catch (error) {
+    if (error instanceof BodyLimit) throw new AppError("body_too_large", 413);
+    throw error;
   }
 }
 export async function json(request: Request, max?: number) {
-  ensure(
-    request.headers.get("content-type")?.split(";")[0].trim() === "application/json",
-    "json_required",
-    415,
-  );
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    await discardBody(request);
+    throw new AppError("json_required", 415);
+  }
   return JSON.parse(await readBody(request, max));
 }
 export async function access(

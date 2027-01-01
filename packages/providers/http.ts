@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BodyLimit, readBytes } from "../core/http-body";
 import { sharedMetaApp, validConfigId } from "../core/meta-config";
 import { ensure, required } from "../core/security";
 import type { Network } from "./contract";
@@ -78,39 +79,39 @@ export async function remote(
   timeout = 18000,
   allow?: readonly string[],
 ) {
-  const safe = trustedUrl(url, allow);
+  let safe: URL | undefined;
   try {
+    safe = trustedUrl(url, allow);
+    const deadline = AbortSignal.timeout(timeout);
     return await fetch(safe, {
       ...options,
-      signal: AbortSignal.timeout(timeout),
+      signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
       redirect: "manual",
       cache: "no-store",
       credentials: "omit",
     });
-  } catch {
+  } catch (error) {
+    // When fetch never took ownership (invalid URL, pre-aborted, failed
+    // connection), cancel the S3 reader before returning to the worker.
+    if (options.body instanceof ReadableStream && !options.body.locked)
+      await options.body.cancel().catch(() => {});
+    if (!safe) throw error;
     throw new ProviderError("network_error");
   }
 }
-export async function parse(response: Response) {
-  const reader = response.body?.getReader();
-  if (!reader) throw new ProviderError("invalid_response");
-  let bytes = 0;
-  const chunks: Uint8Array[] = [];
-  while (true) {
-    const { done, value } = await reader.read().catch(() => {
-      throw new ProviderError("network_error");
-    });
-    if (done) break;
-    bytes += value.length;
-    if (bytes > 2_000_000) {
-      await reader.cancel();
-      throw new ProviderError("invalid_response");
-    }
-    chunks.push(value);
+export async function responseText(response: Response) {
+  if (!response.body) throw new ProviderError("invalid_response");
+  try {
+    return (await readBytes(response, 2_000_000)).toString("utf8");
+  } catch (error) {
+    throw new ProviderError(error instanceof BodyLimit ? "invalid_response" : "network_error");
   }
+}
+export async function parse(response: Response) {
+  const text = await responseText(response);
   let result;
   try {
-    result = JSON.parse(Buffer.concat(chunks).toString("utf8"), (_key, value, context) =>
+    result = JSON.parse(text, (_key, value, context) =>
       typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)
         ? context?.source
         : value,

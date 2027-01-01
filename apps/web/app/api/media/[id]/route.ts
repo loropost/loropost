@@ -17,7 +17,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
         [id, actor.workspaceId, actor.brandId],
       );
       ensure(row);
-      return readUrl(request.nextUrl.searchParams.has("original") ? row.object_key : row.preview_key);
+      const key = request.nextUrl.searchParams.has("original") ? row.object_key : row.preview_key;
+      ensure(typeof key === "string" && key.length);
+      return readUrl(key);
     });
     return NextResponse.redirect(url, {
       status: 307,

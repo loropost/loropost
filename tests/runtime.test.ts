@@ -63,6 +63,11 @@ test("Stripe sandbox keys can never enable live billing or an incomplete catalog
     assert.equal(billingReady(), false);
   }
   env.STRIPE_SECRET_KEY = "rkcs_test_" + nonce();
+  for (const malformed of ["whsec_", "whsec_ ", "whsec_a\nb"]) {
+    env.STRIPE_WEBHOOK_SECRET = malformed;
+    assert.equal(billingReady(), false);
+  }
+  env.STRIPE_WEBHOOK_SECRET = "whsec_" + nonce();
   delete env.STRIPE_CREATOR_MONTH;
   assert.equal(billingReady(), false);
 });
@@ -288,6 +293,7 @@ test("a Cloud launch preflight is strict without blocking account controls durin
     DATA_DELETION_URL: "https://example.org/deletion",
     POLICY_VERSION: "1",
     CLOUD_REGISTRATION: "open",
+    S3_PUBLIC_ENDPOINT: "https://objects.example.org",
     CLOUD_EMAIL: "true",
     CLOUD_FROM: "team@example.org",
     CLOUD_REPLY_TO: "help@example.org",
@@ -323,6 +329,13 @@ test("a Cloud launch preflight is strict without blocking account controls durin
   assert.deepEqual(preflight(), ["DISABLE_DELIVERIES"]);
   env.DISABLE_DELIVERIES = "false";
   assert.deepEqual(preflight(), []);
+  env.S3_PUBLIC_ENDPOINT = "http://127.0.0.1:18333";
+  assert.deepEqual(preflight(), ["S3_PUBLIC_ENDPOINT"]);
+  env.S3_PUBLIC_ENDPOINT = "https://objects.example.org";
+  env.CLOUD_EMAIL = "false";
+  assert.deepEqual(configurationIssues("worker", { launch: true }), ["CLOUD_EMAIL"]);
+  env.CLOUD_EMAIL = "true";
+  assert.deepEqual(configurationIssues("worker", { launch: true }), ["RESEND_API_KEY"]);
   env.GOOGLE_LOGIN_CLIENT_ID = env.YOUTUBE_CLIENT_ID;
   env.STRIPE_SECRET_KEY = "sk_test_" + nonce();
   env.PRIVACY_URL = "https://other.example.org/privacy";
@@ -333,4 +346,59 @@ test("a Cloud launch preflight is strict without blocking account controls durin
     "GOOGLE_LOGIN_CLIENT_ID",
     "PRIVACY_URL",
   ]);
+});
+
+test("worker cadence honors long intervals, retries failures and drains ready batches without extra waits", async (t) => {
+  const { createTicker } = await import("../apps/worker/tick");
+  t.mock.method(Math, "random", () => 0);
+  const warnings = t.mock.method(console, "error", () => {});
+  for (const [interval, firstRetry, secondRetry] of [
+    [1000, 2000, 4000],
+    [12000, 24000, 48000],
+    [60000, 60000, 60000],
+    [300000, 60000, 120000],
+    [3600000, 60000, 120000],
+  ]) {
+    const stop = new AbortController();
+    let elapsed = 0;
+    const times: number[] = [];
+    const tick = createTicker(stop.signal, async (ms) => {
+      elapsed += ms;
+      if (times.length === 6) stop.abort();
+    });
+    await tick(
+      "probe",
+      async () => {
+        times.push(elapsed);
+        if (times.length === 2 || times.length === 3) throw new Error("offline");
+        return times.length === 4;
+      },
+      interval,
+      true,
+    );
+    const afterFailure = 2 * interval + firstRetry + secondRetry;
+    assert.deepEqual(times, [
+      interval,
+      interval * 2,
+      interval * 2 + firstRetry,
+      afterFailure,
+      afterFailure,
+      afterFailure + interval,
+    ]);
+    assert.equal(elapsed, afterFailure + 2 * interval);
+  }
+  assert.equal(warnings.mock.callCount(), 10);
+  const stop = new AbortController();
+  const tick = createTicker(stop.signal);
+  let calls = 0;
+  await tick(
+    "exit",
+    async () => {
+      calls++;
+      stop.abort();
+      return false;
+    },
+    3600000,
+  );
+  assert.equal(calls, 1);
 });

@@ -105,18 +105,23 @@ export function seal(data: unknown, context: string) {
   ].join(".");
 }
 export function unseal<T>(value: string, context: string): T {
-  const [version, iv, body, tag] = value.split("."),
+  const [version, iv, body, tag, ...extra] = value.split("."),
     key = keys().get(version);
+  // One transport encoding per sealed value, including its rate-limit key.
+  ensure(!extra.length && iv?.length === 16 && body && tag?.length === 22, "invalid_envelope", 400);
   ensure(key, "missing_key", 503);
-  const cipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"), {
+  const decode = (part: string) => {
+    const bytes = Buffer.from(part, "base64url");
+    ensure(bytes.toString("base64url") === part, "invalid_envelope", 400);
+    return bytes;
+  };
+  const cipher = createDecipheriv("aes-256-gcm", key, decode(iv), {
     // Without this, Node also accepts a shortened tag.
     authTagLength: 16,
   });
   cipher.setAAD(Buffer.from(context));
-  cipher.setAuthTag(Buffer.from(tag, "base64url"));
-  return JSON.parse(
-    Buffer.concat([cipher.update(Buffer.from(body, "base64url")), cipher.final()]).toString("utf8"),
-  );
+  cipher.setAuthTag(decode(tag));
+  return JSON.parse(Buffer.concat([cipher.update(decode(body)), cipher.final()]).toString("utf8"));
 }
 async function derive(password: string, salt: string) {
   return new Promise<Buffer>((resolve, reject) =>
@@ -180,7 +185,7 @@ export async function lockGrant(
   const row = await first<{ id: string | null; name: string; timezone: string; simulated: boolean }>(
     db,
     `SELECT b.id,b.name,b.timezone,b.simulated
-     FROM access_grants g JOIN memberships m USING(user_id,workspace_id)
+     FROM memberships m JOIN access_grants g USING(user_id,workspace_id)
      LEFT JOIN brands b ON b.workspace_id=g.workspace_id AND b.id=$9
      WHERE g.id=$1 AND g.user_id=$2 AND g.workspace_id=$3 AND g.kind=$4
        AND m.role=$5 AND m.removed_at IS NULL AND (m.brand_id IS NULL OR g.brand_id=m.brand_id)
@@ -188,7 +193,8 @@ export async function lockGrant(
        AND g.brand_id IS NOT DISTINCT FROM $7::uuid
        AND g.account_ids IS NOT DISTINCT FROM $8::uuid[]
        AND g.fingerprint=$10 AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
-     FOR SHARE OF g,m`,
+     ${purpose === "account" && cloud() ? "AND EXISTS(SELECT 1 FROM cloud_workspaces c WHERE c.workspace_id=g.workspace_id AND c.closing_at IS NULL)" : ""}
+     FOR SHARE OF m,g`,
     [
       actor.grantId,
       actor.userId,
@@ -274,6 +280,21 @@ export async function limitVisitor(
   if (address) await limit(key + "@" + address, each, seconds);
   await limit(key, address ? each * 10 : each, seconds);
 }
+// Lock the workspace before the authorizing grant. Suspension and closure
+// either finish first or see and revoke the freshly issued credential.
+export async function lockIssuance(db: Db, workspaceId: string) {
+  if (selfHosted()) return;
+  ensure(
+    cloud() &&
+      (await first(
+        db,
+        "SELECT 1 FROM cloud_workspaces WHERE workspace_id=$1 AND closing_at IS NULL AND suspended_at IS NULL FOR SHARE",
+        [workspaceId],
+      )),
+    "subscription_required",
+    402,
+  );
+}
 export async function grant(
   db: Db,
   who: { workspaceId: string; userId: string },
@@ -311,13 +332,17 @@ export async function authenticate(
   token: string | undefined,
   audience: "web" | "mcp" | "api",
 ): Promise<Actor> {
-  ensure(token && /^lp_[a-zA-Z0-9_-]{43}$/.test(token), "unauthorized", 401);
+  ensure(
+    (selfHosted() || cloud()) && token && /^lp_[a-zA-Z0-9_-]{43}$/.test(token),
+    "unauthorized",
+    401,
+  );
   const actor = await first<Actor>(
     pool(),
     `SELECT a.fingerprint,a.id AS "grantId",a.workspace_id AS "workspaceId",a.user_id AS "userId",a.brand_id AS "brandId",a.account_ids AS "accountIds",a.kind,a.scopes,u.email,m.role FROM access_grants a JOIN memberships m USING(user_id,workspace_id) JOIN users u ON u.id=a.user_id WHERE a.fingerprint=$1 AND audience=$2 AND revoked_at IS NULL AND expires_at>now()
    AND a.withdrawn_at IS NULL AND m.removed_at IS NULL AND (m.brand_id IS NULL OR m.brand_id=a.brand_id)
-   AND EXISTS(SELECT 1 FROM cloud_workspaces WHERE workspace_id=a.workspace_id) = $3`,
-    [digest(token), audience, cloud()],
+   AND ${cloud() ? "EXISTS(SELECT 1 FROM cloud_workspaces WHERE workspace_id=a.workspace_id AND closing_at IS NULL)" : "NOT EXISTS(SELECT 1 FROM cloud_workspaces WHERE workspace_id=a.workspace_id)"}`,
+    [digest(token), audience],
   );
   ensure(actor && (actor.kind === "session") === (audience === "web"), "unauthorized", 401);
   return actor;

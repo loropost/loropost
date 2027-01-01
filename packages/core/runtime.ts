@@ -181,13 +181,14 @@ export function configurationIssues(service: Service = "all", options: { launch?
     if (process.env.CLOUD_REGISTRATION === "open" || options.launch) {
       check("APP_URL", () => origin().startsWith("https://"));
       check("DEMO_ENABLED", () => process.env.DEMO_ENABLED === "false");
+      check("S3_PUBLIC_ENDPOINT", () => storageEndpoint(true).publicOrigin.startsWith("https://"));
+      check("CLOUD_EMAIL", () => process.env.CLOUD_EMAIL === "true");
       check("CLOUD_PUBLIC_PROVIDERS", () => approvedNetworks().length > 0);
       // A deliberate emergency pause closes new sales without locking out
       // existing customers from cancellation, export or withdrawal.
       if (options.launch) check("DISABLE_DELIVERIES", () => process.env.DISABLE_DELIVERIES === "false");
       else requireValue("DISABLE_DELIVERIES");
       if (service !== "worker") {
-        check("CLOUD_EMAIL", () => process.env.CLOUD_EMAIL === "true");
         check("CLOUD_GOOGLE", () => process.env.CLOUD_GOOGLE === "true");
         check("CLOUD_BILLING_MODE", () => process.env.CLOUD_BILLING_MODE === "live" && billingReady());
         check("CLOUD_PUBLISH_LEGAL", legalIdentity);

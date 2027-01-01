@@ -2,7 +2,15 @@ import { randomUUID, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { CopyObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { z } from "zod";
-import { bucket, readUrl, removeObject, signedUpload, storage } from "../packages/core/storage";
+import { readBytes, discardBody } from "../packages/core/http-body";
+import {
+  bucket,
+  readUrl,
+  removeObject,
+  signedUpload,
+  storage,
+  closeStorage,
+} from "../packages/core/storage";
 import { origin } from "../packages/core/security";
 import { cloud } from "../packages/core/deployment";
 
@@ -39,8 +47,16 @@ async function run() {
   const key = "health/" + randomUUID();
   const verified = "health/" + randomUUID();
   const upload = await signedUpload(key, data.byteLength, "application/octet-stream");
-  const req = (url: string, options: RequestInit = {}) =>
-    fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const req = async (url: string, options: RequestInit = {}, expected?: Buffer) => {
+    const response = await fetch(url, {
+      ...options,
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (expected) verify((await readBytes(response, expected.byteLength)).equals(expected));
+    else await discardBody(response);
+    return response;
+  };
   const allowed = (r: Response) => r.headers.get("access-control-allow-origin") === app;
   stage = "CORS preflight for PUT";
   const pre = await req(upload.url, {
@@ -68,14 +84,16 @@ async function run() {
     verify(meta.ContentLength === data.length && meta.ContentType === "application/octet-stream");
     stage = "signed GET";
     const url = await readUrl(key, 60);
-    const get = await req(url, { headers: { Origin: app } });
-    verify(get.ok && allowed(get) && Buffer.from(await get.arrayBuffer()).equals(data));
+    const get = await req(url, { headers: { Origin: app } }, data);
+    verify(get.ok && allowed(get));
     stage = "range read";
-    const range = await req(url, { headers: { Origin: app, Range: "bytes=7-12" } });
+    const range = await req(
+      url,
+      { headers: { Origin: app, Range: "bytes=7-12" } },
+      data.subarray(7, 13),
+    );
     verify(
-      range.status === 206 &&
-        allowed(range) &&
-        Buffer.from(await range.arrayBuffer()).equals(data.subarray(7, 13)),
+      range.status === 206 && allowed(range) && range.headers.get("content-range") === "bytes 7-12/128",
     );
     // The browser can retry the same PUT while its signature is valid.
     // The worker verifies a separate, immutable copy of the exact bytes.
@@ -101,15 +119,14 @@ async function run() {
       headers: { ...upload.headers, Origin: app },
     });
     verify(retried.ok && allowed(retried));
-    const incoming = await req(url, { headers: { Origin: app } });
-    verify(incoming.ok && Buffer.from(await incoming.arrayBuffer()).equals(replacement));
+    const incoming = await req(url, { headers: { Origin: app } }, replacement);
+    verify(incoming.ok && allowed(incoming));
     stage = "verified copy contents and cache policy";
-    const immutable = await req(await readUrl(verified, 60), { headers: { Origin: app } });
+    const immutable = await req(await readUrl(verified, 60), { headers: { Origin: app } }, data);
     verify(
       immutable.ok &&
         allowed(immutable) &&
-        immutable.headers.get("cache-control")?.includes("no-store") &&
-        Buffer.from(await immutable.arrayBuffer()).equals(data),
+        immutable.headers.get("cache-control")?.includes("no-store"),
     );
     stage = "anonymous read must be denied";
     const unsigned = new URL(url);
@@ -149,7 +166,9 @@ async function run() {
     "Signed PUT and GET, HEAD, byte ranges, immutable copy, private access and CORS passed. 128 bytes per object.",
   );
 }
-run().catch(() => {
-  console.error("Storage check failed at " + stage);
-  process.exitCode = 1;
-});
+run()
+  .finally(closeStorage)
+  .catch(() => {
+    console.error("Storage check failed at " + stage);
+    process.exitCode = 1;
+  });

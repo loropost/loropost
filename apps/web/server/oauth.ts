@@ -15,6 +15,7 @@ import {
   audit,
   requireScope,
   lockGrant,
+  lockIssuance,
   type Actor,
 } from "@loro/core/security";
 import { transaction, first, pool } from "@loro/db/index";
@@ -132,11 +133,12 @@ export async function exchange(params: URLSearchParams) {
     400,
   );
   const result = await transaction(async (db) => {
+    await lockIssuance(db, row.workspace_id);
     const active = await first(
       db,
-      `SELECT 1 FROM access_grants g JOIN memberships m USING(user_id,workspace_id)
+      `SELECT 1 FROM memberships m JOIN access_grants g USING(user_id,workspace_id)
       WHERE g.id=$1 AND g.workspace_id=$2 AND g.user_id=$3 AND g.kind='session' AND g.audience='web'
-      AND m.role IN ('owner','admin') AND m.removed_at IS NULL AND g.withdrawn_at IS NULL AND workspace_available(g.workspace_id,${cloud()}) AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() FOR SHARE OF g,m`,
+      AND m.role IN ('owner','admin') AND m.removed_at IS NULL AND g.withdrawn_at IS NULL AND workspace_available(g.workspace_id,${cloud()}) AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() FOR SHARE OF m,g`,
       [row.data.sessionId, row.workspace_id, row.user_id],
     );
     ensure(active, "invalid_grant", 400);

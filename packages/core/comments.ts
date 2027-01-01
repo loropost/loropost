@@ -1,5 +1,7 @@
 import type { Brand, Input } from "../contracts/index";
-import { first, type Db } from "../db/index";
+import { first, transaction, type Db } from "../db/index";
+import { cloud } from "./deployment";
+import { deliveryWindowMs } from "./runtime";
 import { ProviderError } from "../providers/http";
 import {
   answerComment,
@@ -10,20 +12,30 @@ import {
 } from "../providers/inbox";
 import { accountPermissions, type PermissionSource } from "../providers/permissions";
 import { accessToken } from "../providers/tokens";
-import { AppError, checkAccounts, ensure, limit, missingPermission, type Actor } from "./security";
+import {
+  AppError,
+  checkAccounts,
+  ensure,
+  limit,
+  lockGrant,
+  missingPermission,
+  type Actor,
+} from "./security";
 
 type Context = { db: Db; actor: Actor; brand: Brand };
-type Account = PermissionSource & { id: string; name: string; grantId: string; remoteId: string };
-// Work for after the transaction. Waiting for a network inside it would hold a database
-// connection, and its locks, for as long as the network takes to answer.
-export class Deferred {
-  constructor(readonly run: () => Promise<unknown>) {}
-}
+type Account = PermissionSource & {
+  id: string;
+  name: string;
+  grantId: string;
+  remoteId: string;
+  authorizationVersion: number;
+};
+import { Deferred } from "./checked-transaction";
 async function open({ db, actor, brand }: Context, accountId: string) {
   checkAccounts(actor, [accountId]);
   const account = await first<Account>(
     db,
-    `SELECT a.id,a.name,a.network,a.state,a.remote_id AS "remoteId",a.grant_id AS "grantId",g.scopes,g.scopes_verified AS verified
+    `SELECT a.id,a.name,a.network,a.state,a.remote_id AS "remoteId",a.grant_id AS "grantId",a.authorization_version AS "authorizationVersion",g.scopes,g.scopes_verified AS verified
      FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL
      WHERE a.workspace_id=$1 AND a.brand_id=$2 AND a.id=$3`,
     [actor.workspaceId, brand.id, accountId],
@@ -46,12 +58,43 @@ async function open({ db, actor, brand }: Context, accountId: string) {
   const token = () =>
     accessToken({
       grantId: account.grantId,
+      authorizationVersion: account.authorizationVersion,
+      remoteId: account.remoteId,
       brandId: brand.id,
       workspaceId: actor.workspaceId,
       accountId: account.id,
       network: account.network,
     });
   return { account, token };
+}
+function allowWrites(context: Context) {
+  if (cloud() && !context.brand.simulated)
+    ensure(deliveryWindowMs() !== null, "delivery_disabled", 409);
+}
+
+// Looking up a comment can take several provider requests. Never keep locks
+// open for them, and revalidate the session and destination before the write.
+async function recheck({ actor, brand }: Context, account: Account, writing: boolean) {
+  await transaction(async (db) => {
+    await lockGrant(db, actor, brand.id);
+    const current = await first(
+      db,
+      `SELECT 1 FROM social_accounts a JOIN workspaces w ON w.id=a.workspace_id
+      JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL
+      WHERE a.id=$1 AND a.workspace_id=$2 AND a.brand_id=$3 AND a.grant_id=$4 AND a.remote_id=$5 AND a.state='active'
+      AND (NOT $6::boolean OR NOT w.paused) AND a.authorization_version=$7`,
+      [
+        account.id,
+        actor.workspaceId,
+        brand.id,
+        account.grantId,
+        account.remoteId,
+        writing && cloud(),
+        account.authorizationVersion,
+      ],
+    );
+    ensure(current, "account_unavailable", 409);
+  });
 }
 // Some networks let an account comment anywhere. Only comments received on its own posts are in reach.
 async function received(account: Account, token: string, commentId: string) {
@@ -118,7 +161,9 @@ export async function listComments(context: Context, input: Input<"list_comments
     );
   return new Deferred(async () => {
     try {
-      return present(await readComments(account, await token()));
+      const items = await readComments(account, await token());
+      await recheck(context, account, false);
+      return present(items);
     } catch (error) {
       explain(error);
     }
@@ -126,12 +171,15 @@ export async function listComments(context: Context, input: Input<"list_comments
 }
 export async function replyToComment(context: Context, input: Input<"reply_to_comment">) {
   const { account, token } = await open(context, input.accountId);
+  allowWrites(context);
   const longest = { instagram: 2200, facebook: 8000, youtube: 10000 }[account.network as "youtube"];
   ensure(input.text.length <= longest, "comment_too_long", 422);
   if (context.brand.simulated) return { commentId: input.commentId, replyId: "sample-reply" };
   return new Deferred(async () => {
     const access = await token().catch(explain);
     await received(account, access, input.commentId).catch(explain);
+    await recheck(context, account, true);
+    allowWrites(context);
     try {
       const { id } = await answerComment(account, access, input.commentId, input.text);
       return { commentId: input.commentId, replyId: id };
@@ -148,12 +196,15 @@ export async function replyToComment(context: Context, input: Input<"reply_to_co
 }
 export async function setCommentHidden(context: Context, input: Input<"hide_comment">) {
   const { account, token } = await open(context, input.accountId);
+  allowWrites(context);
   const done = { commentId: input.commentId, hidden: input.hidden };
   if (context.brand.simulated) return done;
   return new Deferred(async () => {
     try {
       const access = await token();
       await received(account, access, input.commentId);
+      await recheck(context, account, true);
+      allowWrites(context);
       await hideComment(account, access, input.commentId, input.hidden);
       return done;
     } catch (error) {

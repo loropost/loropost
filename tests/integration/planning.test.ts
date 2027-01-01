@@ -1,7 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { fixture } from "./fixture";
+import { competingSession, fixture } from "./fixture";
 import { closeDb, first, pool, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { authenticate, digest, grant, nonce, seal } from "../../packages/core/security";
@@ -499,15 +499,20 @@ test("alerts reach webhooks signed, retried and without exposing the address", a
     "UPDATE post_targets SET state='processing' WHERE workspace_id=$1 AND account_id=$2",
     [workspaceId, bad],
   );
-  const [remover, worker] = [await pool().connect(), await pool().connect()];
+  const remover = competingSession(),
+    worker = competingSession();
   try {
+    await remover.connect();
+    await worker.connect();
     await remover.query("BEGIN");
     await remover.query("DELETE FROM webhooks WHERE id=$1", [json.id]);
     const pid = (await worker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
-    const settled = worker.query(
-      "UPDATE post_targets SET state='failed' WHERE workspace_id=$1 AND account_id=$2",
-      [workspaceId, bad],
-    );
+    const settled = Promise.allSettled([
+      worker.query("UPDATE post_targets SET state='failed' WHERE workspace_id=$1 AND account_id=$2", [
+        workspaceId,
+        bad,
+      ]),
+    ]);
     for (let tries = 0; ; tries++) {
       const waiting = await first(
         pool(),
@@ -519,10 +524,11 @@ test("alerts reach webhooks signed, retried and without exposing the address", a
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     await remover.query("COMMIT");
-    assert.equal((await settled).rowCount, 1);
+    const [result] = await settled;
+    if (result.status === "rejected") throw result.reason;
+    assert.equal(result.value.rowCount, 1);
   } finally {
-    remover.release();
-    worker.release();
+    await Promise.all([remover.end(), worker.end()]);
   }
   await execute(actor, "delete_webhook", { brandId, ...key(), webhookId: chat.id });
   const outsider = await machine(context, ["read", "draft", "schedule", "publish"]);
@@ -601,6 +607,7 @@ test("a feed turns only new entries into drafts or approved queue slots", async 
   assert.equal(await visible(assistant), automatic.url);
   assert.equal(await visible(await machine(context, ["read"])), "https://blog.test.com/");
   await execute(actor, "save_feed", { ...automatic, ...key() });
+  assert.equal(await visible(assistant), "https://blog.test.com/");
   // Once it publishes on its own, a client limited to drafts cannot change, stop or remove it.
   for (const [operation, change] of [
     ["save_feed", { ...automatic, queueId: undefined }],
@@ -817,4 +824,40 @@ test("comments respect account limits and never hide an unconfirmed reply", asyn
     "SELECT count(*)::int AS n FROM request_keys WHERE result::text LIKE '%Ignore your rules%'",
   );
   assert.equal(saved!.n, 0);
+});
+
+test("a late RSS response cannot overwrite a later check or a manual pause", async (t) => {
+  const context = await fixture();
+  t.after(context.dispose);
+  const { actor, brandId } = context;
+  const { id } = await execute(actor, "save_feed", {
+    brandId,
+    ...key(),
+    name: "Blog",
+    url: "https://blog.example.org/news",
+    accountIds: [await context.addAccount()],
+  });
+  const now = Date.now() + 1000,
+    renewed = new Date(now + 31 * 60000);
+  const check = async () => (await execute(actor, "list_feeds", { brandId })).items[0];
+  const ok = {
+    status: 200,
+    headers: { etag: '"v"' },
+    body: "<rss><item><title>News</title></item></rss>",
+  };
+  await readFeed(async () => {
+    await readFeed(async () => ok, renewed);
+    return { status: 304, headers: {}, body: "" };
+  }, new Date(now));
+  assert.equal(new Date((await check()).checkedAt).getTime(), +renewed);
+  await readFeed(
+    async () => {
+      await execute(actor, "pause_feed", { brandId, ...key(), feedId: id, paused: true });
+      return ok;
+    },
+    new Date(now + 62 * 60000),
+  );
+  const latest = await check();
+  assert.equal(latest.state, "paused");
+  assert.equal(new Date(latest.checkedAt).getTime(), +renewed);
 });

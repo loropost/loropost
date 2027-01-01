@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { discardBody } from "../core/http-body";
 import { excerpt } from "../core/text";
 import type { Network } from "./contract";
 import { bearer, form, graph, payload, ProviderError, query, remote, request, youtube } from "./http";
@@ -226,7 +227,8 @@ export async function hideComment(
     }),
     { method: "POST", headers: { ...bearer(token), "Content-Length": "0" } },
   );
-  if (response.ok) return void (await response.body?.cancel());
+  await discardBody(response);
+  if (response.ok) return;
   throw new ProviderError(
     response.status === 401
       ? "reconnect"

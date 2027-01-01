@@ -402,7 +402,8 @@ test("a Reel measured under its Page post moves to the video without losing or d
   await pool().query(
     `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,source)
     SELECT $1,$2,$3,remote,metric,current_date-age,value,'facebook' FROM
-     (VALUES ('page_1','views',2,10),('page_1','views',1,20),('page_1','reactions',1,3),('111','views',1,20)) v(remote,metric,age,value)`,
+     (VALUES ('page_1','views',2,10),('page_1','views',1,20),('page_1','reactions',1,3),('111','views',1,20),
+     ('second','views',2,10),('second','reactions',1,3)) v(remote,metric,age,value)`,
     [workspaceId, brandId, accountId],
   );
   await pool().query(
@@ -413,7 +414,11 @@ test("a Reel measured under its Page post moves to the video without losing or d
   await syncOne(async () => ({
     samples: [{ remoteId: "111", metric: "views", value: 35 }],
     published: [{ id: "111", publishedAt: new Date(Date.now() - 2 * 86400000).toISOString() }],
-    merged: [{ from: "page_1", to: "111" }],
+    merged: [
+      { from: "page_1", to: "111" },
+      { from: "second", to: "111" },
+      { from: "111", to: "111" },
+    ],
   }));
   const report = await execute(actor, "get_analytics_dashboard", { brandId, days: 7 });
   assert.deepEqual(
@@ -428,4 +433,63 @@ test("a Reel measured under its Page post moves to the video without losing or d
     rows.map((row) => row.value),
     [10, 20, 35],
   );
+});
+
+test("provider retention drains bounded batches and keeps proof of a published video awaiting a comment", async (t) => {
+  const target = await channel();
+  t.after(target.dispose);
+  const { workspaceId, brandId, accountId } = target;
+  const postId = await target.delivered("published", 31);
+  const unknown = await target.delivered("unknown", 33);
+  await pool().query(
+    `WITH expired AS (
+    UPDATE post_targets SET state='sending',started_at=now()-interval '31 days',checkpoint='old',
+      lease_id=gen_random_uuid(),lease_until=now()-interval '30 days',
+      remote_id=CASE WHEN post_id=$1 THEN remote_id END, published_at=CASE WHEN post_id=$1 THEN published_at END
+    WHERE post_id=ANY($2) RETURNING id,lease_id
+  ) INSERT INTO delivery_attempts(id,target_id,operation)
+  SELECT lease_id,id,'send' FROM expired`,
+    [postId, [postId, unknown]],
+  );
+  await pool().query(
+    `INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,source,collected_at)
+    SELECT $1,$2,$3,'expired-'||n,'views',current_date,1,'youtube',now()-interval '30 days'
+    FROM generate_series(1,5001) n`,
+    [workspaceId, brandId, accountId],
+  );
+  const remaining = async () =>
+    (await first(pool(), "SELECT count(*)::int AS n FROM metric_samples WHERE account_id=$1", [
+      accountId,
+    ]))!.n;
+  assert.equal(await expireProviderData(), true);
+  assert.equal(await remaining(), 1);
+  assert.equal(await expireProviderData(), false);
+  assert.equal(await remaining(), 0);
+  const result = async (id: string) =>
+    await first(
+      pool(),
+      `SELECT t.state, t.checkpoint,t.remote_id,t.remote_url,t.remote_erased_at IS NOT NULL erased, t.error_code,d.outcome,d.finished_at IS NOT NULL finished
+ FROM post_targets t JOIN delivery_attempts d ON d.target_id=t.id WHERE t.post_id=$1`,
+      [id],
+    );
+  assert.deepEqual(await result(postId), {
+    state: "published",
+    checkpoint: null,
+    remote_id: null,
+    remote_url: null,
+    erased: true,
+    error_code: "comment_unconfirmed",
+    outcome: "published",
+    finished: true,
+  });
+  assert.deepEqual(await result(unknown), {
+    state: "uncertain",
+    checkpoint: null,
+    remote_id: null,
+    remote_url: null,
+    erased: false,
+    error_code: "stale_remote_data",
+    outcome: "uncertain",
+    finished: true,
+  });
 });

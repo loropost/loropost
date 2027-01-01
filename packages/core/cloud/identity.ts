@@ -2,7 +2,7 @@ import { z } from "zod";
 import * as oauth from "oauth4webapi";
 import { pool, transaction, first, type Db } from "../../db/index";
 import type { Locale } from "../../contracts/cloud";
-import { cloud } from "../deployment";
+import { cloud, cloudDatabase, deploymentMatches, requiredMigration } from "../deployment";
 import { operatorPolicy, recordAcceptance } from "../policies";
 import {
   ensure,
@@ -92,7 +92,7 @@ async function authorize(email: string, method: Provider, subject: string, conte
   email = validAddress(email);
   return transaction(async (db) => {
     // A self-hosted database must never silently become a public installation.
-    ensure(!(await first(db, "SELECT 1 FROM installation")), "invalid_configuration", 503);
+    ensure(await deploymentMatches(db), "invalid_configuration", 503);
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 39))", [email]);
     let user = await first<{ id: string }>(
       db,
@@ -223,10 +223,12 @@ export async function beginLogin(raw: unknown, browserCookie?: string, address?:
     // or link preview consumes a token. The fragment never reaches HTTP logs.
     const known = await first(
       pool(),
-      "SELECT 1 FROM users u JOIN cloud_identities i ON i.user_id=u.id WHERE u.email=$1",
-      [email],
+      `SELECT EXISTS(SELECT FROM users u JOIN cloud_identities i ON i.user_id=u.id WHERE u.email=$1) AS registered
+       WHERE EXISTS(SELECT FROM migrations WHERE name=$2) AND ${cloudDatabase}`,
+      [email, requiredMigration],
     );
-    if (known || allowed(email))
+    ensure(known, "invalid_configuration", 503);
+    if (known.registered || allowed(email))
       await transaction(async (db) => {
         const es = payload.locale === "es";
         const url = origin() + "/#verify=" + key;
@@ -246,6 +248,7 @@ export async function beginLogin(raw: unknown, browserCookie?: string, address?:
       });
     return { browser, method: provider };
   }
+  ensure(await deploymentMatches(pool()), "invalid_configuration", 503);
   const { server, client, redirect } = providerConfig(provider);
   const verifier = oauth.generateRandomCodeVerifier(),
     oidcNonce = oauth.generateRandomNonce();

@@ -1,8 +1,9 @@
-import { Readable } from "node:stream";
+import { approvedNetworks } from "./cloud/networks";
+import { deliveryWindowMs } from "./runtime";
 import { pool, first } from "../db/index";
 import { cloud } from "./deployment";
-import { digest, ensure, limit, origin, seal, unseal } from "./security";
-import { readUrl, getObject } from "./storage";
+import { digest, ensure, limit, origin, seal, unseal, liveNetworks } from "./security";
+import { readUrl, objectRange, mediaStream } from "./storage";
 import type { Delivery, DeliveryMedia } from "../providers/delivery";
 
 const path = "/api/transfers/tiktok/";
@@ -23,6 +24,10 @@ export function pullPrefix() {
 }
 type Ticket = {
   target: string;
+  attempt: number;
+  grant: string | null;
+  authorizationVersion: number;
+  mode: Delivery["creatorMode"];
   media: string;
   object: string;
   revision: number;
@@ -45,8 +50,13 @@ export async function videoSource(task: Delivery, file: DeliveryMedia) {
     );
     return link.href;
   }
+  ensure(task.authorizationVersion !== undefined, "invalid_destination", 409);
   const ticket: Ticket = {
     target: task.id,
+    attempt: task.attempt,
+    grant: task.grantId,
+    authorizationVersion: task.authorizationVersion,
+    mode: task.creatorMode,
     media: file.id,
     object: digest(file.key),
     revision: task.revision,
@@ -83,14 +93,23 @@ export async function serveVideo(request: Request) {
     const url = new URL(request.url);
     const ticket = url.searchParams.get("ticket");
     ensure(
-      pullPrefix()?.origin === origin() &&
+      !request.signal.aborted &&
+        deliveryWindowMs() !== null &&
+        liveNetworks().includes("tiktok") &&
+        pullPrefix()?.origin === origin() &&
         ["GET", "HEAD"].includes(request.method) &&
         ticket &&
         ticket.length < 1400 &&
         url.searchParams.size === 1,
     );
     const data = unseal<Ticket>(ticket, context);
-    ensure(data.expires > Date.now() && data.expires <= Date.now() + lifetime * 1000);
+    ensure(
+      data.expires > Date.now() &&
+        data.expires <= Date.now() + lifetime * 1000 &&
+        data.grant &&
+        Number.isSafeInteger(data.authorizationVersion) &&
+        data.mode === (process.env.TIKTOK_MODE === "direct" ? "direct" : "inbox"),
+    );
     const asset = await first<{ size_bytes: string; object_key: string }>(
       pool(),
       `
@@ -103,9 +122,24 @@ export async function serveVideo(request: Request) {
   JOIN approvals ok ON ok.post_id=t.post_id AND ok.revision=t.revision AND ok.invalidated_at IS NULL
   JOIN access_grants g ON g.id=ok.grant_id AND g.withdrawn_at IS NULL AND (g.kind='session' OR g.revoked_at IS NULL)
   WHERE t.id=$1 AND t.workspace_id=$3 AND t.brand_id=$4 AND t.account_id=$5 AND t.revision=$6 AND t.state IN ('sending','processing')
+  AND t.attempt=$8 AND a.grant_id=$9 AND a.authorization_version=$12 AND ok.creator_mode=$10 AND ok.scheduled_at=p.scheduled_at
+  AND (NOT $7::boolean OR $11::boolean OR EXISTS(SELECT 1 FROM cloud_workspaces c WHERE c.workspace_id=w.id AND c.status IN ('internal','review')))
   AND workspace_available(w.id,$7) AND (t.retry_grant_id IS NULL OR EXISTS(
    SELECT 1 FROM access_grants r WHERE r.id=t.retry_grant_id AND r.withdrawn_at IS NULL AND (r.kind='session' OR r.revoked_at IS NULL)))`,
-      [data.target, data.media, data.workspace, data.brand, data.account, data.revision, cloud()],
+      [
+        data.target,
+        data.media,
+        data.workspace,
+        data.brand,
+        data.account,
+        data.revision,
+        cloud(),
+        data.attempt,
+        data.grant,
+        data.mode,
+        approvedNetworks().includes("tiktok"),
+        data.authorizationVersion,
+      ],
     );
     ensure(asset && digest(asset.object_key) === data.object);
     await limit("transfer:" + digest(ticket), 240, 60);
@@ -122,13 +156,13 @@ export async function serveVideo(request: Request) {
     headers.set("Content-Length", String(length));
     const options = { status: range ? 206 : 200, headers };
     if (request.method === "HEAD") return new Response(null, options);
-    const object = await getObject(asset.object_key, `bytes=${start}-${end}`);
-    ensure(object.Body && object.ContentLength === length);
-    const stream = object.Body as Readable;
-    const cancel = () => stream.destroy();
-    request.signal.addEventListener("abort", cancel, { once: true });
-    stream.once("close", () => request.signal.removeEventListener("abort", cancel));
-    return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, options);
+    request.signal.throwIfAborted();
+    const signal = AbortSignal.any([
+      request.signal,
+      AbortSignal.timeout(Math.max(1, data.expires - Date.now())),
+    ]);
+    const stream = await objectRange(asset.object_key, size, start, end, signal);
+    return new Response(mediaStream(stream, signal), options);
   } catch {
     return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
   }

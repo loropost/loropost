@@ -9,15 +9,20 @@ export const selfHosted = () => deploymentMode() === "self-hosted";
 
 // Never run a Cloud worker against a personal installation, or boot an
 // installation wizard against a database that has hosted Cloud customers.
+export const requiredMigration = "036_worker_coverage.sql";
+export const cloudDatabase = `EXISTS(SELECT FROM cloud_installation) AND NOT EXISTS(SELECT FROM installation)`;
 export async function deploymentMatches(db: Db) {
   if (!cloud() && !selfHosted()) return false;
+  // Migrations commit in order, in one transaction. Refuse to report
+  // healthy until the schema used by this Web and Worker build exists.
+  // The restricted Cloud worker never needs to inspect login identities.
+  const boundary = cloud()
+    ? cloudDatabase
+    : "NOT EXISTS(SELECT FROM cloud_installation) AND NOT EXISTS(SELECT FROM cloud_workspaces) AND NOT EXISTS(SELECT FROM cloud_identities)";
   const result = await first<{ compatible: boolean }>(
     db,
-    `SELECT CASE WHEN $1::boolean
- THEN NOT EXISTS(SELECT 1 FROM installation)
- ELSE NOT EXISTS(SELECT 1 FROM cloud_installation) AND NOT EXISTS(SELECT 1 FROM cloud_workspaces) AND NOT EXISTS(SELECT 1 FROM cloud_identities)
- END AS compatible`,
-    [cloud()],
+    `SELECT EXISTS(SELECT FROM migrations WHERE name=$1) AND ${boundary} AS compatible`,
+    [requiredMigration],
   );
   return !!result?.compatible;
 }

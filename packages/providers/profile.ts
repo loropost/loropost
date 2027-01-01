@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ResizeOptions } from "sharp";
 import type { Network } from "../contracts/index";
 import { remote } from "./http";
+import { discardBody, readBytes } from "../core/http-body";
 
 // These hosts serve images only. Keep them out of the OAuth/API allowlist.
 const domains: Record<Network, string[]> = {
@@ -143,29 +144,14 @@ async function fetchThumbnail(url: URL, timeout: number, shape = avatar): Promis
       timeout,
       [url.hostname],
     );
-    const reader = response.body?.getReader();
-    if (!reader) return;
     if (
       !response.ok ||
-      !/^image\/(?:png|jpeg|webp)(?:;|$)/i.test(response.headers.get("content-type") || "") ||
-      Number(response.headers.get("content-length")) > shape.source
+      !/^image\/(?:png|jpeg|webp)(?:;|$)/i.test(response.headers.get("content-type") || "")
     ) {
-      await reader.cancel();
+      await discardBody(response);
       return;
     }
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > shape.source) {
-        await reader.cancel();
-        return;
-      }
-      chunks.push(part.value);
-    }
-    const bytes = Buffer.concat(chunks);
+    const bytes = await readBytes(response, shape.source);
     if (!allowedFormat(bytes)) return;
     const { default: sharp } = await import("sharp");
     const result = await sharp(bytes, { limitInputPixels: 4_000_000, failOn: "error", pages: 1 })

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { discardBody } from "../core/http-body";
 import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { ensure } from "../core/security";
 import { videoSource } from "../core/tiktok-transfer";
@@ -51,7 +52,7 @@ const status = z.object({
   data: z.object({
     status: z.string(),
     publicaly_available_post_id: z.array(z.union([identifier, z.int().transform(String)])).optional(),
-    uploaded_bytes: z.number().optional(),
+    uploaded_bytes: z.int().nonnegative().optional(),
   }),
 });
 // The reference shows one upload host but does not say it is fixed. Accept any TikTok API host.
@@ -71,6 +72,7 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
   if (!task.creatorMode || (task.creatorMode === "direct") !== directMode())
     return { state: "action_required", reason: "consent_required" };
   let current = task.checkpoint;
+  if (current?.step === "tiktok_pull_started") return { state: "uncertain", reason: "receipt_missing" };
   const { chunkSize, count } = chunks(file.size);
   if (!current) {
     if (recover) return { state: "uncertain", reason: "receipt_missing" };
@@ -109,18 +111,34 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
               brand_content_toggle: !!data.branded,
               brand_organic_toggle: !!data.ownBrand,
               is_aigc: !!data.synthetic,
-              ...(data.coverTimeMs ? { video_cover_timestamp_ms: data.coverTimeMs } : {}),
+              ...(data.coverTimeMs !== undefined ? { video_cover_timestamp_ms: data.coverTimeMs } : {}),
             },
           }
         : {}),
     };
     await spendProviderSlot(task, token);
+    // Unlike a FILE_UPLOAD handshake, initiating PULL_FROM_URL may already
+    // publish. Persist the boundary before sending any bytes to the provider.
+    // Without a publish_id, even recovery cannot tell whether it succeeded.
+    if (videoUrl) await task.save({ step: "tiktok_pull_started" });
     await task.check();
-    const result = await request(
-      initialized,
-      tiktok(direct ? "post/publish/video/init" : "post/publish/inbox/video/init"),
-      payload(body, token),
-    );
+    let result: z.infer<typeof initialized>;
+    try {
+      result = await request(
+        initialized,
+        tiktok(direct ? "post/publish/video/init" : "post/publish/inbox/video/init"),
+        payload(body, token),
+      );
+    } catch (error) {
+      if (!videoUrl) throw error;
+      if (error instanceof ProviderError) {
+        if (error.kind === "provider_rejected" || error.kind === "rate_limited")
+          return { state: "failed", reason: error.kind };
+        if (error.kind === "permission_denied" || error.kind === "reconnect")
+          return { state: "action_required", reason: error.kind };
+      }
+      return { state: "uncertain", reason: "receipt_missing" };
+    }
     if (videoUrl) {
       current = { step: "tiktok_status", id: result.data.publish_id };
       await task.save(current);
@@ -160,18 +178,17 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
       result.uploaded_bytes >= file.size
     )
       return waiting(current);
-    if (result.uploaded_bytes % chunkSize !== 0)
+    if (result.uploaded_bytes % chunkSize !== 0 || result.uploaded_bytes >= count * chunkSize)
       return { state: "uncertain", reason: "receipt_missing" };
     current = { ...current, offset: result.uploaded_bytes };
     if (recover) return waiting(current, 5);
   }
   for (let index = (current.offset || 0) / chunkSize; index < count; index++) {
-    await task.check();
     const begin = index * chunkSize,
       end = index === count - 1 ? file.size - 1 : begin + chunkSize - 1;
-    const stream = await streamRange(file.key, begin, end);
+    const session = uploadUrl(current.session!);
+    const stream = await streamRange(task, file, begin, end);
     try {
-      const session = uploadUrl(current.session!);
       const response = await remote(
         session,
         {
@@ -186,7 +203,7 @@ export async function publishTikTok(task: Delivery, token: string, recover = fal
         120000,
         [session.hostname],
       );
-      await response.body?.cancel();
+      await discardBody(response);
       if (response.status !== (index === count - 1 ? 201 : 206)) return waiting(current, 20);
     } catch (error) {
       if (error instanceof ProviderError) return waiting(current, 20);

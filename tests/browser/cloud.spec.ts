@@ -122,6 +122,8 @@ test("Cloud account, plans and recovery offer work in both languages and fit a p
     await expect(page.getByRole("dialog")).toContainText("3-day trial");
     await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("heading", { name: "80% off your first month" })).toBeVisible();
+    await page.getByRole("button", { name: "Keep the 3 days" }).click();
+    await page.getByRole("button", { name: "View first-month discount" }).click();
     await page.getByRole("button", { name: "Use discount" }).click();
     await page.getByRole("button", { name: "Español" }).click();
     await page.setViewportSize({ width: 375, height: 790 });
@@ -141,6 +143,41 @@ test("Cloud account, plans and recovery offer work in both languages and fit a p
         })
       ).status(),
     ).toBe(402);
+    // Prepare a local reservation only. Closing it must never contact Stripe.
+    const reserved = await app.db
+      .query(`INSERT INTO cloud_checkouts(id,workspace_id,owner_id,price,offer,expires_at)
+      SELECT gen_random_uuid(),c.workspace_id,m.user_id,'price_cam','recovery',now()+interval '1 hour' FROM cloud_workspaces c JOIN memberships m USING(workspace_id)
+      WHERE m.role='owner' AND c.status='pending' RETURNING id`);
+    expect(reserved.rowCount).toBe(1);
+    await page.goto("/?cloud=cancelled");
+    await expect(page.getByRole("button", { name: "Retomar el pago" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cerrar el pago pendiente" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    const check = await page.request.post(root + "/api/cloud/billing/status", {
+      headers: await cloudHeaders(page),
+      data: { checkoutId: reserved.rows[0].id },
+    });
+    expect(await check.json()).toEqual({ enabled: false, pending: true });
+    // No remote response is available. The UI must not promise a cancellation
+    // or a new checkout before Stripe can prove that it is safe.
+    await app.db.query(
+      "UPDATE cloud_checkouts SET requested_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' WHERE id=$1",
+      [reserved.rows[0].id],
+    );
+    await page.goto("/?cloud=billing");
+    await expect(page.getByText("Si sigue pendiente", { exact: false })).toBeVisible();
+    await expect(page.getByText(reserved.rows[0].id)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cerrar el pago pendiente" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retomar el pago" })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await app.db.query(
+      "UPDATE cloud_checkouts SET requested_at=NULL,expires_at=now()+interval '1 hour' WHERE id=$1",
+      [reserved.rows[0].id],
+    );
+    await page.goto("/?cloud=billing");
+    await page.getByRole("button", { name: "Cerrar el pago pendiente" }).click();
+    await expect(page.getByRole("heading", { name: "80 % de descuento el primer mes" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retomar el pago" })).toHaveCount(0);
     await page.getByRole("button", { name: "Equipo", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Personas con acceso" })).toBeVisible();
     await app.db.query(
@@ -229,6 +266,7 @@ test("Cloud blocks stale tabs after workspace changes, including checkout and fu
       { action: "dismiss", plan: "creator", cadence: "month" },
       previous,
     );
+    await stale("/api/cloud/billing/status", { checkoutId: before }, previous);
     await stale("/api/cloud/team", { action: "rename", name: "Wrong workspace" }, { Origin: root });
     await stale("/api/v1/list_brands", {}, previous);
     expect((await app.db.query("SELECT id FROM cloud_checkouts")).rowCount).toBe(0);

@@ -24,6 +24,7 @@ export type SyncAccount = {
   brandId: string;
   remoteId: string;
   grantId: string;
+  authorizationVersion?: number;
   state: string;
   // Read the whole recent history once a day, and only the newest page on other passes.
   deep?: boolean;
@@ -75,15 +76,31 @@ const targetFormat = `CASE WHEN EXISTS(SELECT 1 FROM post_media pm JOIN media_as
 
 async function mergePosts(db: Db, account: SyncAccount, merged: { from: string; to: string }[]) {
   if (!merged.length) return;
-  const values = [account.id, JSON.stringify(merged)];
-  const pairs = `jsonb_to_recordset($2) AS x("from" text,"to" text)`;
-  await db.query(
-    `DELETE FROM metric_samples o USING ${pairs}, metric_samples n WHERE o.account_id=$1 AND o.remote_id=x."from"
-      AND n.account_id=$1 AND n.remote_id=x."to" AND n.metric=o.metric AND n.period=o.period`,
-    values,
+  const aliases = new Map<string, string | null>();
+  const targets = new Set<string>();
+  for (const { from, to } of merged) {
+    if (!from || !to || from === to) continue;
+    aliases.set(from, aliases.has(from) && aliases.get(from) !== to ? null : to);
+    targets.add(to);
+  }
+  const pairsToMove = Array.from(aliases, ([from, to]) => ({ from, to })).filter(
+    ({ from, to }) => to && !targets.has(from),
   );
+  if (!pairsToMove.length) return;
+  const values = [account.id, JSON.stringify(pairsToMove)];
+  const pairs = `jsonb_to_recordset($2) AS x("from" text,"to" text)`;
+  // Preserve the canonical series. Several historical page-post aliases
+  // can have the same metric and day for one Reel. Move the newest sample
+  // for any missing point without overwriting an existing video reading.
   await db.query(
-    `UPDATE metric_samples m SET remote_id=x."to",format='video' FROM ${pairs} WHERE m.account_id=$1 AND m.remote_id=x."from"`,
+    `WITH moved AS (
+      DELETE FROM metric_samples m USING ${pairs} WHERE m.account_id=$1 AND m.remote_id=x."from"
+      RETURNING m.*,x."to" AS canonical
+    )
+    INSERT INTO metric_samples(workspace_id,brand_id,account_id,remote_id,metric,period,value,unit,source,collected_at,remote_title,format,timezone)
+    SELECT workspace_id,brand_id,account_id,canonical,metric,period,value,unit,source,collected_at,remote_title,'video',timezone
+    FROM moved ORDER BY collected_at DESC,remote_id
+    ON CONFLICT(account_id,remote_id,metric,period) DO NOTHING`,
     values,
   );
   await db.query(
@@ -186,6 +203,36 @@ async function confirmYouTube(db: Db, account: SyncAccount, report: Collection) 
   );
 }
 
+// Validate the lease on both success and failure. A disabled workspace
+// must not acquire fresh profile data or a spurious reconnect requirement.
+async function currentSync(db: Db, account: SyncAccount & { syncLease: string }) {
+  const available = account.simulated ? demoEnabled() : liveNetworks().includes(account.network);
+  const scope = await first(
+    db,
+    `SELECT a.state='active' AND a.grant_id IS NOT DISTINCT FROM $2
+    AND a.sync_lease_until>clock_timestamp() AND a.authorization_version=$4 AND $5::boolean
+    AND workspace_available(a.workspace_id,${cloud()})
+    AND ($6::boolean OR EXISTS(SELECT 1 FROM cloud_workspaces c WHERE c.workspace_id=a.workspace_id AND c.status IN ('internal','review'))) AS allowed
+    FROM social_accounts a WHERE a.id=$1 AND a.sync_lease_id=$3 FOR UPDATE OF a`,
+    [
+      account.id,
+      account.grantId,
+      account.syncLease,
+      account.authorizationVersion,
+      available,
+      !cloud() || account.simulated || approvedNetworks().includes(account.network),
+    ],
+  );
+  if (scope?.allowed) return true;
+  if (scope)
+    await db.query(
+      `UPDATE social_accounts SET sync_lease_id=NULL,sync_lease_until=NULL,
+       next_sync_at=CASE WHEN state='active' THEN coalesce(next_sync_at,now()) ELSE next_sync_at END WHERE id=$1 AND sync_lease_id=$2`,
+      [account.id, account.syncLease],
+    );
+  return false;
+}
+
 export async function syncOne(collect?: Collect) {
   const account = await first<SyncAccount & { syncLease: string }>(
     pool(),
@@ -196,7 +243,7 @@ export async function syncOne(collect?: Collect) {
  AND ((b.simulated AND $1) OR (NOT b.simulated AND a.network=ANY($2)))
  ORDER BY coalesce(a.next_sync_at,a.sync_lease_until),a.id FOR UPDATE OF a SKIP LOCKED LIMIT 1)
  UPDATE social_accounts a SET next_sync_at=NULL,sync_lease_id=gen_random_uuid(),sync_lease_until=clock_timestamp()+interval '10 minutes'
- FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId",a.sync_lease_id AS "syncLease",
+ FROM claim WHERE a.id=claim.id RETURNING a.id,a.state,a.network,a.name,claim.simulated,a.workspace_id AS "workspaceId",a.brand_id AS "brandId",a.remote_id AS "remoteId",a.grant_id AS "grantId",a.authorization_version AS "authorizationVersion",a.sync_lease_id AS "syncLease",
  (a.posts_checked_at IS NULL OR a.posts_checked_at<now()-interval '20 hours') AS deep`,
     [demoEnabled(), collect ? liveNetworks() : [], approvedNetworks()],
   );
@@ -208,14 +255,7 @@ export async function syncOne(collect?: Collect) {
       : await collect!(account, posts);
     const { samples, warning } = report;
     await transaction(async (db) => {
-      if (
-        !(await first(
-          db,
-          "SELECT 1 FROM social_accounts WHERE id=$1 AND state='active' AND grant_id IS NOT DISTINCT FROM $2 AND sync_lease_id=$3 AND sync_lease_until>clock_timestamp() FOR UPDATE",
-          [account.id, account.grantId, account.syncLease],
-        ))
-      )
-        return;
+      if (!(await currentSync(db, account))) return;
       if (!account.simulated) {
         // The lease above prevents late profile responses undoing a disconnect.
         if (report.profileName || report.profileImage !== undefined) {
@@ -264,13 +304,16 @@ export async function syncOne(collect?: Collect) {
       reason === "rate_limited" && Number.isFinite(delay) && delay > 0
         ? Math.max(30, Math.min(delay, 86400))
         : 3600;
-    await pool().query(
-      `UPDATE social_accounts SET sync_error=$2,next_sync_at=now()+$5*interval '1 second',
+    await transaction(async (db) => {
+      if (!(await currentSync(db, account))) return;
+      await db.query(
+        `UPDATE social_accounts SET sync_error=$2,next_sync_at=now()+$5*interval '1 second',
       state=CASE WHEN $2='reconnect' THEN 'reconnect' ELSE state END,
       sync_lease_id=NULL,sync_lease_until=NULL WHERE id=$1 AND state='active' AND grant_id IS NOT DISTINCT FROM $3
       AND sync_lease_id=$4 AND sync_lease_until>clock_timestamp()`,
-      [account.id, reason, account.grantId, account.syncLease, retry],
-    );
+        [account.id, reason, account.grantId, account.syncLease, retry],
+      );
+    });
   }
   return true;
 }

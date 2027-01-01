@@ -131,7 +131,8 @@ function RetryTikTok({
   );
 }
 export function Detail({ id, close }: { id: string; close: () => void }) {
-  const { brand, edit, inspect, t, language, refresh, notify, navigate } = useStudio();
+  const { brand, edit, inspect, t, language, refresh, notify, navigate, cloudRole } = useStudio();
+  const canEdit = cloudRole !== "viewer";
   const query = { brandId: brand.id, postId: id };
   const { data: post, error, refetch } = useQuery<Post>("get_post_results", query);
   const waitingFor = useRef("");
@@ -191,9 +192,16 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
     });
   }
   const base = { ...query, revision: post?.revision };
-  const editable = post?.targets.every((target) =>
-    ["draft", "queued", "cancelled"].includes(target.state),
-  );
+  const editable =
+    canEdit &&
+    post?.targets.every(
+      (target) =>
+        ["draft", "queued", "cancelled"].includes(target.state) ||
+        (target.state === "action_required" &&
+          !target.attempt &&
+          !target.remoteId &&
+          ["approval_revoked", "too_late"].includes(target.errorCode ?? "")),
+    );
   return (
     <Modal title={t("postDetail")} close={close}>
       <div className="modal-body flow">
@@ -291,7 +299,7 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                 )}
               </div>
             )}
-            {(moving || post.targets.some((target) => target.state === "failed")) && (
+            {canEdit && (moving || post.targets.some((target) => target.state === "failed")) && (
               <UploadNotice contents={[post.content]} />
             )}
             <div className="choice-stack">
@@ -449,7 +457,8 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                         ))}
                       </details>
                     )}
-                    {target.state === "failed" &&
+                    {canEdit &&
+                      target.state === "failed" &&
                       (target.network === "tiktok" && !brand.simulated ? (
                         <RetryTikTok
                           target={target}
@@ -476,16 +485,18 @@ export function Detail({ id, close }: { id: string; close: () => void }) {
                           {t("retryFailed")}
                         </button>
                       ))}
-                    {["uncertain", "action_required"].includes(target.state) && (
-                      <button className="secondary" onClick={() => setResolve(target)}>
-                        {t("resolve")}
-                      </button>
-                    )}
+                    {canEdit &&
+                      !target.remoteId &&
+                      ["uncertain", "action_required"].includes(target.state) && (
+                        <button className="secondary" onClick={() => setResolve(target)}>
+                          {t("resolve")}
+                        </button>
+                      )}
                   </div>
                 );
               })}
             </div>
-            {moving ? (
+            {!canEdit ? null : moving ? (
               <>
                 <TimePicker timing={timing} change={setTiming} />
                 <div className="actions">

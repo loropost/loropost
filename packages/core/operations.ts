@@ -1,5 +1,5 @@
 import { endOtherBrowsers, revokeMachineGrant } from "./grants";
-import { disconnect, accessToken } from "../providers/tokens";
+import { disconnect, revokeQueued, accessToken } from "../providers/tokens";
 import { creatorInfo } from "../providers/tiktok";
 import { directMode } from "../providers/accounts";
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,9 @@ import {
   AppError,
   type Actor,
   requireScope,
+  checkAccounts,
   lockGrant,
+  lockIssuance,
   grant,
   ensure,
   audit,
@@ -45,7 +47,7 @@ import {
   testWebhook,
   updateWebhook,
 } from "./alerts";
-import { Deferred, listComments, replyToComment, setCommentHidden } from "./comments";
+import { listComments, replyToComment, setCommentHidden } from "./comments";
 import { deleteFeed, listFeeds, pauseFeed, saveFeed } from "./feeds";
 import {
   deleteLabel,
@@ -63,12 +65,22 @@ import {
   saveRecurrence,
 } from "./planning";
 
-type Context = { db: Db; actor: Actor; brand: Brand };
+import { checkedTransaction, Deferred, type ReadOutside } from "./checked-transaction";
+import { reserveProviderSlots, type Destination } from "./cloud/provider-capacity";
+type Context = {
+  db: Db;
+  actor: Actor;
+  brand: Brand;
+  bookings: Destination[];
+  outside: ReadOutside;
+  delays?: Map<string, number>;
+};
 type Handlers = { [K in Operation]: (context: Context, input: Input<K>) => Promise<unknown> };
 async function account(db: Db, actor: Actor, brandId: string, id: string) {
+  checkAccounts(actor, [id]);
   const row = await first(
     db,
-    "SELECT * FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE",
+    "SELECT id,state,network,sync_error,next_sync_at,grant_id,remote_id,authorization_version FROM social_accounts WHERE workspace_id=$1 AND brand_id=$2 AND id=$3 FOR UPDATE",
     [actor.workspaceId, brandId, id],
   );
   ensure(row);
@@ -76,7 +88,7 @@ async function account(db: Db, actor: Actor, brandId: string, id: string) {
 }
 import { enforceInventory, machineLimit } from "./cloud/quotas";
 import { cloud } from "./deployment";
-import { workspaceNetworks } from "./cloud/networks";
+import { workspaceNetworks, workspacePublishing } from "./cloud/networks";
 import { reviewCreators } from "./creator-review";
 const handlers: Handlers = {
   async list_brands({ db, actor }) {
@@ -96,18 +108,20 @@ const handlers: Handlers = {
     return { items: await accountList(db, actor, brand.id) };
   },
   async get_capabilities({ db, actor, brand }, input) {
-    const accounts = await db.query<PermissionSource & { id: string }>(
-      `SELECT a.id,a.network,a.state,a.remote_id AS "remoteId",g.scopes,g.scopes_verified AS verified
+    const accounts = await db.query<PermissionSource & { id: string; coverage: string | null }>(
+      `SELECT a.id,a.network,a.state,c.status AS coverage,a.remote_id AS "remoteId",g.scopes,g.scopes_verified AS verified
        FROM social_accounts a LEFT JOIN oauth_grants g ON g.id=a.grant_id AND g.revoked_at IS NULL
+       LEFT JOIN cloud_workspaces c ON c.workspace_id=a.workspace_id
        WHERE a.workspace_id=$1 AND a.brand_id=$2 AND ($3::uuid[] IS NULL OR a.id=ANY($3)) AND ($4::uuid IS NULL OR a.id=$4)
        ORDER BY a.created_at,a.id`,
       [actor.workspaceId, brand.id, actor.accountIds, input.accountId],
     );
+    const allowed = workspacePublishing(accounts.rows[0]?.coverage);
     return {
       items: accounts.rows.map((a) => ({
         accountId: a.id,
         state: a.state,
-        ...capabilities(a.network, brand.simulated),
+        ...capabilities(a.network, brand.simulated, allowed),
         ...accountPermissions(a, brand.simulated),
       })),
     };
@@ -127,8 +141,8 @@ const handlers: Handlers = {
   async create_upload({ db, actor }, input) {
     return beginUpload(db, actor, input);
   },
-  async complete_upload({ db, actor }, input) {
-    return completeUpload(db, actor, input);
+  async complete_upload({ db, actor, outside }, input) {
+    return completeUpload(db, actor, input, outside);
   },
   async list_media({ db, actor }, input) {
     return listMedia(db, actor, input);
@@ -159,8 +173,13 @@ const handlers: Handlers = {
   async preview_post(context, input) {
     const result = await preview(context, input);
     if (cloud() && context.actor.kind === "session" && result.creatorMode === "direct" && result.valid)
-      return new Deferred(() =>
-        reviewCreators(context.actor, input.brandId, result, !!input.retryAccountId),
+      return reviewCreators(
+        context.db,
+        context.outside,
+        context.actor,
+        input.brandId,
+        result,
+        !!input.retryAccountId,
       );
     return result;
   },
@@ -258,10 +277,12 @@ const handlers: Handlers = {
   async pause_account({ db, actor, brand }, input) {
     const row = await account(db, actor, brand.id, input.accountId);
     ensure(["active", "paused"].includes(row.state), "reconnect", 409);
+    const state = input.paused ? "paused" : "active";
+    if (row.state === state) return { id: row.id, state };
     return first(
       db,
       "UPDATE social_accounts SET state=$2,sync_lease_id=NULL,sync_lease_until=NULL,next_sync_at=coalesce(next_sync_at,now()) WHERE id=$1 RETURNING id,state",
-      [row.id, input.paused ? "paused" : "active"],
+      [row.id, state],
     );
   },
   async sync_account({ db, actor, brand }, input) {
@@ -279,10 +300,18 @@ const handlers: Handlers = {
     return { id: row.id, status: "queued" };
   },
   async disconnect_account({ db, actor, brand }, input) {
-    const row = await account(db, actor, brand.id, input.accountId);
-    return disconnect(db, row.id);
+    const { immediate, ...result } = await disconnect(db, input.accountId, false, {
+      workspaceId: actor.workspaceId,
+      brandId: brand.id,
+    });
+    if (!immediate) return result;
+    return new Deferred(async () => {
+      // A failure leaves the committed result and durable retry in place.
+      const outcome = await revokeQueued(immediate).catch(() => "pending");
+      return outcome === "revoked" ? { ...result, revocationPending: false } : result;
+    }, result);
   },
-  async get_creator_info({ db, actor, brand }, input) {
+  async get_creator_info({ db, actor, brand, outside }, input) {
     const row = await account(db, actor, brand.id, input.accountId);
     ensure(
       !brand.simulated && row.network === "tiktok" && row.state === "active",
@@ -290,16 +319,20 @@ const handlers: Handlers = {
       409,
     );
     if (!directMode()) return { mode: "inbox" };
-    return new Deferred(async () =>
-      creatorInfo(
-        await accessToken({
-          grantId: row.grant_id,
-          brandId: brand.id,
-          workspaceId: actor.workspaceId,
-          accountId: row.id,
-          network: "tiktok",
-        }),
-      ),
+    return outside(
+      JSON.stringify([row.id, row.remote_id, row.grant_id, row.authorization_version]),
+      async () =>
+        creatorInfo(
+          await accessToken({
+            grantId: row.grant_id,
+            remoteId: row.remote_id,
+            authorizationVersion: row.authorization_version,
+            brandId: brand.id,
+            workspaceId: actor.workspaceId,
+            accountId: row.id,
+            network: "tiktok",
+          }),
+        ),
     );
   },
   async list_access({ db, actor }, { limit, offset }) {
@@ -389,7 +422,9 @@ const handlers: Handlers = {
   },
   async get_audit({ db, actor }, input) {
     const rows = await db.query(
-      `SELECT e.id,e.action,e.subject_id AS "subjectId",e.outcome,e.created_at AS "createdAt",g.label FROM audit_events e LEFT JOIN access_grants g ON g.id=e.grant_id WHERE e.workspace_id=$1
+      `SELECT e.id,e.action,
+      CASE WHEN e.action NOT IN ('workspace_switch','workspace_create','workspace_accept') THEN e.subject_id END AS "subjectId",
+      e.outcome,e.created_at AS "createdAt",g.label FROM audit_events e LEFT JOIN access_grants g ON g.id=e.grant_id AND g.workspace_id=e.workspace_id WHERE e.workspace_id=$1
       AND ($4::text IS NULL OR ($4='success')=(e.outcome='success'))
       AND ($5::text IS NULL OR g.kind=$5 OR ($5='session' AND e.action='sign_in_failed'))
       ORDER BY e.created_at DESC,e.id DESC LIMIT $2 OFFSET $3`,
@@ -430,24 +465,29 @@ async function settle(
   work: Deferred,
   actor: Actor,
   operation: Operation,
-  data: { requestId?: string; accountId?: string },
+  data: { requestId?: string; accountId?: string; postId?: string },
 ) {
   const key = [actor.grantId, data.requestId];
   const response = await work.run().catch(async (error) => {
-    if (data.requestId && !(error instanceof AppError && error.code === "reply_unconfirmed"))
+    if (
+      data.requestId &&
+      !work.persist &&
+      !(error instanceof AppError && error.code === "reply_unconfirmed")
+    )
       await pool().query(
         "DELETE FROM request_keys WHERE grant_id=$1 AND request_key=$2 AND result IS NULL",
         key,
       );
     throw error;
   });
-  if (data.requestId)
+  if (data.requestId && response !== work.committed)
     await transaction(async (db) => {
+      await work.persist?.(db);
       await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
         ...key,
         response,
       ]);
-      await audit(db, actor, operation, data.accountId);
+      if (!work.committed) await audit(db, actor, operation, data.postId || data.accountId);
     });
   return response;
 }
@@ -475,11 +515,13 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
       mediaId?: string;
       grantId?: string;
     };
-    const result = await transaction(async (db) => {
+    const delays = operation === "add_to_queue" ? new Map<string, number>() : undefined;
+    const result = await checkedTransaction(async (db, outside) => {
       // Serialize competing browser sign-outs before taking a shared lock on the caller.
       // Password changes, logins and factor changes lock the same user first.
       if (operation === "end_session" || operation === "end_other_sessions")
         await db.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [actor.userId]);
+      if (operation === "create_access") await lockIssuance(db, actor.workspaceId);
       const brand = await lockGrant(db, actor, data.brandId);
       if (cloud() && actor.kind !== "session") await machineLimit(db, actor.workspaceId);
       const key = data.requestId;
@@ -498,19 +540,36 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
           ensure(existing?.digest === fingerprint, "idempotency_conflict", 409);
           // Without a result, the reply is still being sent or its outcome was lost.
           ensure(operation !== "reply_to_comment" || existing.result, "reply_unconfirmed", 502);
-          // Hiding a comment again is harmless, so an interrupted request can continue.
-          if (operation !== "hide_comment" || existing.result) return existing.result;
+          if (operation === "create_upload")
+            return uploadUrl(db, actor, data.brandId!, existing.result.mediaId);
+          // Hiding is idempotent. A native cancellation checks the booking and acquires a
+          // unique target lease again before making any change.
+          if (!["hide_comment", "cancel_schedule"].includes(operation) || existing.result)
+            return existing.result;
         }
       }
       // Serialize the final availability check and reservation within this brand.
       // Older scheduling clients also participate, even when they allow overlaps.
-      if (["schedule_post", "reschedule_post", "bulk_schedule", "add_to_queue"].includes(operation))
+      if (
+        [
+          "schedule_post",
+          "reschedule_post",
+          "bulk_schedule",
+          "add_to_queue",
+          "save_queue",
+          "delete_queue",
+        ].includes(operation)
+      )
         await lockCalendar(db, brand!.id);
-      const response = await handlers[operation]({ db, actor, brand: brand! }, input);
-      if (response instanceof Deferred) return response;
+      const bookings: Destination[] = [];
+      const response = await handlers[operation](
+        { db, actor, brand: brand!, bookings, outside, delays },
+        input,
+      );
+      if (bookings.length) await reserveProviderSlots(db, bookings, outside);
+      if (response instanceof Deferred && !response.committed) return response;
       if (operation === "create_brand") {
-        await enforceInventory(db, actor.workspaceId, "brands");
-        await enforceInventory(db, actor.workspaceId, "accounts");
+        await enforceInventory(db, actor.workspaceId, "brands", "accounts");
       }
       if (operation === "add_simulated_account")
         await enforceInventory(db, actor.workspaceId, "accounts");
@@ -518,7 +577,7 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
         await db.query("UPDATE request_keys SET result=$3 WHERE grant_id=$1 AND request_key=$2", [
           actor.grantId,
           key,
-          response,
+          response instanceof Deferred ? response.committed : response,
         ]);
       if (
         key ||
@@ -535,11 +594,12 @@ export async function execute<K extends Operation>(actor: Actor, operation: K, r
             : operation,
           data.postId || data.accountId || data.mediaId || data.grantId || data.brandId,
         );
+      // Sign locally under the grant lock, after persisting only the media ID.
+      if (operation === "create_upload")
+        return uploadUrl(db, actor, data.brandId!, (response as { mediaId: string }).mediaId);
       return response;
     });
     if (result instanceof Deferred) return await settle(result, actor, operation, data);
-    // Signed URLs and freshly issued credentials must not be stored in the replay table.
-    if (operation === "create_upload") return uploadUrl(pool(), actor, data.brandId!, result.mediaId);
     return result;
   } catch (error) {
     const mapped = publicError(error);

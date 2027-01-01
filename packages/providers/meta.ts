@@ -55,7 +55,8 @@ export async function instagram(task: Delivery, token: string, recover = false):
       else {
         params.caption = data.text;
         if (video && cover) params.cover_url = await publishedUrl(cover.key);
-        else if (video && data.coverTimeMs) params.thumb_offset = String(data.coverTimeMs);
+        else if (video && data.coverTimeMs !== undefined)
+          params.thumb_offset = String(data.coverTimeMs);
         if (data.synthetic) params.is_ai_generated = "true";
       }
       await task.check();
@@ -101,8 +102,8 @@ export async function instagram(task: Delivery, token: string, recover = false):
   if (status === "PUBLISHED" || current.step === "publishing") return missing;
   if (status !== "FINISHED" || recover) return waiting(current, recover ? 2 : 60);
   await spendProviderSlot(task, token);
-  await task.check();
   await task.save({ ...current, step: "publishing" });
+  await task.check();
   const receipt = await request(
     created,
     graph("instagram", account + "/media_publish"),
@@ -125,6 +126,7 @@ async function readFacebookPost(checkpoint: Checkpoint, token: string): Promise<
     query(graph("facebook", remoteId), { fields: "id,is_published,permalink_url" }),
     { headers: bearer(token) },
   );
+  if (post.id !== remoteId) return missing;
   if (!post.is_published) return waiting(checkpoint, 30);
   return {
     state: "published",
@@ -144,7 +146,7 @@ const statusSchema = z.object({
   permalink_url: z.string().optional(),
 });
 // The reel is already public. A rejected image must not turn it into a failed delivery.
-async function setReelCover(videoId: string, cover: DeliveryMedia, token: string) {
+async function setReelCover(task: Delivery, videoId: string, cover: DeliveryMedia, token: string) {
   try {
     const body = new FormData();
     body.set("is_preferred", "true");
@@ -153,6 +155,7 @@ async function setReelCover(videoId: string, cover: DeliveryMedia, token: string
       new Blob([await readAll(cover.key, cover.size)], { type: cover.mime }),
       cover.mime === "image/png" ? "cover.png" : "cover.jpg",
     );
+    await task.check("read");
     await request(z.unknown(), graph("facebook", videoId + "/thumbnails"), {
       method: "POST",
       headers: bearer(token),
@@ -180,7 +183,7 @@ export async function facebook(task: Delivery, token: string, recover = false): 
       return { state: "failed", reason: "provider_rejected" };
     if (phase?.status === "complete" && phase.publish_status === "published") {
       if (cover && recover) return waiting(current, 2);
-      const covered = !cover || (await setReelCover(id, cover, token));
+      const covered = !cover || (await setReelCover(task, id, cover, token));
       return {
         state: "published",
         remoteId: id,
@@ -196,8 +199,8 @@ export async function facebook(task: Delivery, token: string, recover = false): 
     const fields: Record<string, string> = file
       ? { caption: data.text, url: await publishedUrl(file.key), published: "true" }
       : { message: data.text, published: "true" };
-    await task.check();
     await task.save({ step: "publishing" });
+    await task.check();
     const result = await request(
       z.object({ id: identifier, post_id: identifier.optional() }),
       graph("facebook", account + (file ? "/photos" : "/feed")),
@@ -224,8 +227,8 @@ export async function facebook(task: Delivery, token: string, recover = false): 
     method: "POST",
     headers: { Authorization: "OAuth " + token, file_url: videoUrl },
   });
-  await task.check();
   await task.save({ step: "reel_publishing", id });
+  await task.check();
   await request(
     done,
     endpoint,

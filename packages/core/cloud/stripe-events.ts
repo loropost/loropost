@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { z } from "zod";
-import { first, transaction, type Db } from "../../db/index";
+import { serializeStripe } from "./stripe-lease";
+import { first, pool, transaction, type Db } from "../../db/index";
 import { AppError, ensure, required, digest, origin } from "../security";
 import { enqueue, mailEnabled } from "./mail";
 import { catalog, liveBilling, offerIdentity, type Offer } from "./billing";
@@ -50,12 +51,21 @@ async function rememberOffer(db: Db, key: string, subscription: string) {
   );
   return !!row;
 }
-async function update(db: Db, stripe: Stripe, linked: Linked, subscriptionId: string, intent?: Intent) {
-  // Always read current Stripe state under the workspace lock. A delayed
-  // subscription.updated cannot resurrect a canceled or past-due account.
-  const sub = await stripe.subscriptions.retrieve(subscriptionId, {
-    expand: ["default_payment_method", "latest_invoice"],
-  });
+class RepeatedTrial extends Error {
+  constructor(
+    readonly intent: Intent,
+    readonly email: string,
+  ) {
+    super("duplicate_trial");
+  }
+}
+async function update(
+  db: Db,
+  sub: Stripe.Subscription,
+  linked: Linked,
+  subscriptionId: string,
+  intent?: Intent,
+) {
   const customer = idOf(sub.customer);
   ensure(
     customer &&
@@ -69,7 +79,11 @@ async function update(db: Db, stripe: Stripe, linked: Linked, subscriptionId: st
   );
   const item = sub.items.data[0];
   const product = catalog().find((p) => p.price === item?.price.id);
-  ensure(product && sub.items.data.length === 1 && item.quantity === 1, "unknown_price", 409);
+  ensure(
+    product && !sub.items.has_more && sub.items.data.length === 1 && item.quantity === 1,
+    "unknown_price",
+    409,
+  );
   if (intent) {
     ensure(
       intent.id === sub.metadata.loropost_checkout && intent.price === product.price,
@@ -82,16 +96,8 @@ async function update(db: Db, stripe: Stripe, linked: Linked, subscriptionId: st
     const fingerprint = typeof method === "object" && method?.card?.fingerprint;
     const cardAvailable =
       !fingerprint || (await rememberOffer(db, digest("card:" + fingerprint), sub.id));
-    if (intent.offer === "trial" && (!emailAvailable || !cardAvailable) && sub.status === "trialing") {
-      // End a repeated free trial before it can renew or grant paid access.
-      await stripe.subscriptions.cancel(sub.id, { prorate: false, invoice_now: false });
-      await db.query("UPDATE cloud_checkouts SET completed_at=now() WHERE id=$1", [intent.id]);
-      await db.query(
-        "INSERT INTO audit_events(workspace_id,action,outcome) VALUES($1,'duplicate_trial','denied')",
-        [linked.workspace_id],
-      );
-      return;
-    }
+    if (intent.offer === "trial" && (!emailAvailable || !cardAvailable) && sub.status === "trialing")
+      throw new RepeatedTrial(intent, linked.email);
     await db.query("UPDATE cloud_checkouts SET completed_at=now() WHERE id=$1", [intent.id]);
   }
   let status = "past_due";
@@ -133,6 +139,11 @@ async function update(db: Db, stripe: Stripe, linked: Linked, subscriptionId: st
   );
   if (status !== "trialing" || sub.cancel_at_period_end || sub.cancel_at)
     await db.query("DELETE FROM cloud_mail WHERE dedupe=$1 AND sent_at IS NULL", ["trial:" + sub.id]);
+  if (status !== "past_due" && linked.status === "past_due")
+    await db.query(
+      "DELETE FROM cloud_mail WHERE workspace_id=$1 AND purpose='payment' AND sent_at IS NULL",
+      [linked.workspace_id],
+    );
   if (status === "past_due" && linked.status !== status && mailEnabled()) {
     const es = linked.locale === "es",
       url = origin() + "/?cloud=billing";
@@ -155,7 +166,7 @@ async function update(db: Db, stripe: Stripe, linked: Linked, subscriptionId: st
       "subscription_" + status,
     ]);
 }
-async function completed(db: Db, stripe: Stripe, session: Stripe.Checkout.Session) {
+async function completed(db: Db, sub: Stripe.Subscription, session: Stripe.Checkout.Session) {
   const key = session.metadata?.loropost_checkout;
   if (!z.uuid().safeParse(key).success) return;
   const intent = await first<Intent>(
@@ -184,6 +195,15 @@ async function completed(db: Db, stripe: Stripe, session: Stripe.Checkout.Sessio
     "invalid_checkout",
     409,
   );
+  // Recheck the intent after locking the workspace. An expiry, cancellation
+  // or concurrent completion may have committed between the two reads.
+  const current = await first(
+    db,
+    `SELECT id FROM cloud_checkouts WHERE id=$1 AND abandoned_at IS NULL
+    AND completed_at IS NULL AND (session_id IS NULL OR session_id=$2) FOR UPDATE`,
+    [intent.id, session.id],
+  );
+  ensure(current, "invalid_checkout", 409);
   if (!intent.session_id) {
     // A valid signed event can arrive before the API response or after a
     // transport timeout. The subscription metadata is verified in update().
@@ -195,60 +215,138 @@ async function completed(db: Db, stripe: Stripe, session: Stripe.Checkout.Sessio
   }
   if (linked.subscription_id === subscription) return;
   ensure(["pending", "ended"].includes(linked.status), "already_subscribed", 409);
-  await update(db, stripe, { ...linked, customer_id: customer }, subscription, intent);
+  await update(db, sub, { ...linked, customer_id: customer }, subscription, intent);
 }
+async function record(db: Db, id: string) {
+  return (await db.query("INSERT INTO cloud_events(id) VALUES($1) ON CONFLICT DO NOTHING", [id]))
+    .rowCount;
+}
+async function expire(db: Db, session: Stripe.Checkout.Session) {
+  const id = session.metadata?.loropost_checkout;
+  if (!z.uuid().safeParse(id).success) return;
+  ensure(
+    session.status === "expired" &&
+      session.client_reference_id === id &&
+      session.livemode === liveBilling() &&
+      session.mode === "subscription" &&
+      session.managed_payments?.enabled,
+    "invalid_checkout",
+    409,
+  );
+  await db.query(
+    `UPDATE cloud_checkouts SET abandoned_at=coalesce(abandoned_at,least(expires_at,now())),session_id=$1
+      WHERE id=$2 AND workspace_id=$3 AND (session_id IS NULL OR session_id=$1)
+      AND completed_at IS NULL AND requested_at IS NOT NULL`,
+    [session.id, id, session.metadata?.loropost_workspace],
+  );
+}
+type Change = { id: string; customer: string; checkout?: Stripe.Checkout.Session };
+function changeFrom(event: Stripe.Event): Change | undefined {
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
+      const session = event.data.object;
+      if (!z.uuid().safeParse(session.metadata?.loropost_checkout).success) return;
+      const id = idOf(session.subscription),
+        customer = idOf(session.customer);
+      ensure(
+        id &&
+          customer &&
+          session.status === "complete" &&
+          session.mode === "subscription" &&
+          session.managed_payments?.enabled &&
+          session.livemode === liveBilling(),
+        "invalid_checkout",
+        409,
+      );
+      return { id, customer, checkout: session };
+    }
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted":
+    case "customer.subscription.paused":
+    case "customer.subscription.resumed":
+    case "invoice.payment_failed":
+    case "invoice.paid": {
+      const data = event.data.object;
+      const id =
+        data.object === "subscription"
+          ? data.id
+          : idOf(data.parent?.subscription_details?.subscription);
+      const customer = idOf(data.customer);
+      if (id && customer) return { id, customer };
+    }
+  }
+}
+
 export async function receiveEvent(stripe: Stripe, event: Stripe.Event) {
-  ensure(event.livemode === liveBilling(), "invalid_event", 400);
-  return transaction(async (db) => {
-    const received = await db.query("INSERT INTO cloud_events(id) VALUES($1) ON CONFLICT DO NOTHING", [
-      event.id,
-    ]);
-    if (!received.rowCount) return;
-    switch (event.type) {
-      case "checkout.session.completed":
-      case "checkout.session.async_payment_succeeded":
-        return completed(db, stripe, event.data.object);
-      case "checkout.session.expired": {
-        const session = event.data.object;
-        const id = session.metadata?.loropost_checkout;
-        if (!z.uuid().safeParse(id).success) return;
-        ensure(
-          session.status === "expired" &&
-            session.client_reference_id === id &&
-            session.livemode === liveBilling() &&
-            session.mode === "subscription" &&
-            session.managed_payments?.enabled,
-          "invalid_checkout",
-          409,
-        );
-        await db.query(
-          `UPDATE cloud_checkouts SET abandoned_at=coalesce(abandoned_at,now()),session_id=$1
-       WHERE id=$2 AND workspace_id=$3 AND (session_id IS NULL OR session_id=$1) AND completed_at IS NULL AND requested_at IS NOT NULL`,
-          [session.id, id, session.metadata?.loropost_workspace],
-        );
-        return;
-      }
-      case "customer.subscription.updated":
-      case "customer.subscription.deleted":
-      case "customer.subscription.paused":
-      case "customer.subscription.resumed":
-      case "invoice.payment_failed":
-      case "invoice.paid": {
-        const data = event.data.object;
-        const sub =
-          data.object === "subscription"
-            ? data.id
-            : idOf(data.parent?.subscription_details?.subscription);
-        const customer = idOf(data.customer);
-        if (!sub || !customer) return;
+  ensure(event.livemode === liveBilling() && !event.account && event.id, "invalid_event", 400);
+  const change = changeFrom(event);
+  if (!change) {
+    await transaction(async (db) => {
+      if ((await record(db, event.id)) && event.type === "checkout.session.expired")
+        await expire(db, event.data.object);
+    });
+    return;
+  }
+  const { id, customer, checkout } = change;
+  await serializeStripe("subscription", id, async (fence) => {
+    // An event that precedes its Checkout can be acknowledged only while we
+    // own this subscription. Checkout must subsequently read fresh state.
+    const pending = await first(
+      pool(),
+      checkout
+        ? `SELECT EXISTS(SELECT 1 FROM cloud_checkouts q JOIN cloud_workspaces c USING(workspace_id)
+       WHERE q.id=$1 AND q.requested_at IS NOT NULL AND c.closing_at IS NULL
+       AND q.completed_at IS NULL AND q.abandoned_at IS NULL) AS relevant
+       WHERE NOT EXISTS(SELECT 1 FROM cloud_events WHERE id=$2)`
+        : `SELECT EXISTS(SELECT 1 FROM cloud_workspaces WHERE subscription_id=$1 AND customer_id=$3 AND closing_at IS NULL) AS relevant
+       WHERE NOT EXISTS(SELECT 1 FROM cloud_events WHERE id=$2)`,
+      checkout ? [checkout.metadata!.loropost_checkout, event.id] : [id, event.id, customer],
+    );
+    if (!pending) return;
+    const sub = pending.relevant
+      ? await stripe.subscriptions.retrieve(id, {
+          expand: ["default_payment_method", "latest_invoice"],
+        })
+      : undefined;
+    try {
+      await transaction(async (db) => {
+        await fence(db);
+        if (!(await record(db, event.id)) || !sub) return;
+        if (checkout) return completed(db, sub, checkout);
         const linked = await first<Linked>(
           db,
-          columns + " WHERE c.subscription_id=$1 AND c.customer_id=$2 FOR UPDATE OF c",
-          [sub, customer],
+          columns +
+            " WHERE c.subscription_id=$1 AND c.customer_id=$2 AND c.closing_at IS NULL FOR UPDATE OF c",
+          [id, customer],
         );
-        if (linked) await update(db, stripe, linked, sub);
-        return;
-      }
+        if (linked) await update(db, sub, linked, id);
+      });
+    } catch (error) {
+      if (!(error instanceof RepeatedTrial)) throw error;
+      // Do not hold the workspace, offer rows or a connection during remote
+      // cancellation. A lost response leaves the event eligible for retry.
+      const canceled = await stripe.subscriptions.cancel(id, { prorate: false, invoice_now: false });
+      ensure(
+        canceled.id === id &&
+          canceled.status === "canceled" &&
+          canceled.livemode === liveBilling() &&
+          idOf(canceled.customer) === customer &&
+          canceled.metadata?.loropost_checkout === error.intent.id &&
+          canceled.metadata?.loropost_workspace === error.intent.workspace_id,
+        "billing_unavailable",
+        502,
+      );
+      await transaction(async (db) => {
+        await fence(db);
+        if (!(await record(db, event.id))) return;
+        await rememberOffer(db, offerIdentity(error.email), id);
+        await db.query("UPDATE cloud_checkouts SET completed_at=now() WHERE id=$1", [error.intent.id]);
+        await db.query(
+          "INSERT INTO audit_events(workspace_id,action,outcome) VALUES($1,'duplicate_trial','denied')",
+          [error.intent.workspace_id],
+        );
+      });
     }
   });
 }

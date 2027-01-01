@@ -640,3 +640,71 @@ test("post links and covers never leave the network they belong to", () => {
   assert(!photoUrl("youtube", "https://i.ytimg.com/vi/abc/mqdefault.jpg"));
   assert(!photoUrl("youtube", "https://attacker.invalid/a.jpg", true));
 });
+
+test("repeated or incomplete listing cursors cannot authorize local erasure", async () => {
+  const page = (id: string, cursor?: string) => ({
+    data: [{ id, media_type: "VIDEO", timestamp: new Date().toISOString() }],
+    paging: {
+      next: "https://graph.instagram.com/next",
+      ...(cursor ? { cursors: { after: cursor } } : {}),
+    },
+  });
+  const fixtures = [
+    [page("1", "same"), page("2", "same")],
+    [page("1", "a"), page("2", "b"), page("3", "a")],
+    [page("1")],
+    [{ ...page("1"), paging: "broken" }],
+  ];
+  for (const pages of fixtures) {
+    const calls = mock([{ followers_count: 1 }, ...pages]);
+    const report = await collectNetwork(listed("instagram"), token, []);
+    assert.equal(report.listedFrom, undefined);
+    assert.equal(report.warning, "partial_metrics");
+    assert.equal(report.published?.length, pages.length);
+    assert.equal(calls.length, pages.length + 1);
+  }
+  mock([{ followers_count: 1 }, { data: [...page("1").data, { id: "2", media_type: "VIDEO" }] }]);
+  const missing = await collectNetwork(listed("instagram"), token, []);
+  assert.equal(missing.published?.length, 1);
+  assert.equal(missing.listedFrom, undefined);
+  const user = { data: { user: { open_id: "account", follower_count: 1 } } };
+  const videos = [{ id: "video", create_time: Math.floor(Date.now() / 1000) - 60 }];
+  for (const metadata of [{ has_more: true }, { has_more: true, cursor: 0 }, {}]) {
+    mock([user, { data: { videos, ...metadata } }]);
+    const report = await collectNetwork(listed("tiktok"), token, []);
+    assert.equal(report.listedFrom, undefined);
+    assert.equal(report.warning, "partial_metrics");
+    assert.equal(report.published?.length, 1);
+  }
+  mock([user, { data: { videos, has_more: false } }]);
+  assert.equal((await collectNetwork(listed("tiktok"), token, [])).listedFrom, beginning);
+});
+
+test("a missing or incomplete Reels feed never turns a Facebook page into a full inventory", async () => {
+  const time = new Date(Date.now() - 100000).toISOString();
+  const post = { id: "post", created_time: time };
+  const feed = { data: [post] };
+  const reel = { id: "111", created_time: time };
+  const reels = { data: [reel], paging: { next: "unused", cursors: { after: "next" } } };
+  const profile = { followers_count: 1 };
+  mock([profile, feed, new Response("{}", { status: 500 })]);
+  const missing = await collectNetwork(listed("facebook"), token, []);
+  assert.equal(missing.listedFrom, undefined);
+  assert.equal(missing.published?.length, 1);
+  mock([profile, feed, reels]);
+  assert.equal((await collectNetwork(listed("facebook", false), token, [])).listedFrom, undefined);
+  const calls = mock([profile, feed, reels, { data: [{ ...reel, id: "222" }] }]);
+  const full = await collectNetwork(listed("facebook"), token, []);
+  assert.equal(full.listedFrom, beginning);
+  assert.equal(full.published?.length, 3);
+  assert.equal(calls[3].url.searchParams.get("after"), "next");
+  mock([profile, { data: [{ ...reel, permalink_url: "/reel/111/" }] }, { data: [reel] }]);
+  assert.deepEqual((await collectNetwork(listed("facebook"), token, [])).merged, []);
+  const repeated = { ...post, message: "Sale" };
+  mock([
+    profile,
+    { data: [repeated, { ...repeated, id: "another" }] },
+    { data: [{ ...reel, description: "Sale" }] },
+  ]);
+  assert.deepEqual((await collectNetwork(listed("facebook"), token, [])).merged, []);
+});

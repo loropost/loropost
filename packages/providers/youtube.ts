@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { discardBody } from "../core/http-body";
 import { spendProviderSlot } from "../core/cloud/provider-capacity";
 import { files, streamRange } from "./assets";
 import type { Checkpoint, Receipt } from "./contract";
@@ -16,7 +17,6 @@ import {
 } from "./http";
 import { ensure, unseal } from "../core/security";
 import { accessToken } from "./tokens";
-import type { Db } from "../db/index";
 const uploadRoot = "https://www.googleapis.com/upload/youtube/v3/";
 const videoStatus = z.object({
   id: identifier,
@@ -49,11 +49,14 @@ export function recoveredOffset(range: string | null, size: number) {
 }
 async function inspectResponse(response: Response, size: number): Promise<Checkpoint> {
   if (response.status === 308) {
+    await discardBody(response);
     const offset = recoveredOffset(response.headers.get("range"), size);
-    await response.body?.cancel();
     return { step: "uploading", offset };
   }
-  if (response.status === 404 || response.status === 410) throw new ProviderError("upload_expired");
+  if (response.status === 404 || response.status === 410) {
+    await discardBody(response);
+    throw new ProviderError("upload_expired");
+  }
   const video = z.object({ id: identifier }).safeParse(await parse(response));
   if (!video.success) throw new ProviderError("invalid_response");
   return { step: "video", remoteId: video.data.id };
@@ -99,8 +102,8 @@ async function begin(task: Delivery, token: string): Promise<Checkpoint> {
     },
   );
   if (!result.ok) await parse(result);
+  await discardBody(result);
   const url = uploadSession(result.headers.get("location") || "");
-  await result.body?.cancel();
   const checkpoint = { step: "uploading", session: url, offset: 0 };
   await task.save(checkpoint);
   return checkpoint;
@@ -128,9 +131,8 @@ async function upload(
     if (recover) return { ...current, offset };
   }
   while (offset < item.size) {
-    await task.check();
     const end = Math.min(offset + chunkSize, item.size) - 1;
-    const stream = await streamRange(item.key, offset, end);
+    const stream = await streamRange(task, item, offset, end);
     const response = await remote(
       session,
       {
@@ -165,17 +167,17 @@ async function lookup(id: string, token: string) {
   return result.items.find((item) => item.id === id);
 }
 // Repeating this call replaces the same image, so a lost reply is safe to try again.
-async function setThumbnail(videoId: string, cover: DeliveryMedia, token: string) {
+async function setThumbnail(task: Delivery, videoId: string, cover: DeliveryMedia, token: string) {
   try {
     const response = await remote(
       query(uploadRoot + "thumbnails/set", { videoId, uploadType: "media" }),
       {
-        ...(await streamRange(cover.key, 0, cover.size - 1)),
+        ...(await streamRange(task, cover, 0, cover.size - 1, "read")),
         method: "POST",
         headers: { ...bearer(token), "Content-Type": cover.mime, "Content-Length": String(cover.size) },
       },
     );
-    await response.body?.cancel();
+    await discardBody(response);
     return response.ok;
   } catch {
     // The video is already uploaded. A storage or network fault can only cost its cover.
@@ -215,14 +217,15 @@ export async function publishYoutube(task: Delivery, token: string, recover = fa
     // The upload is complete. Only the original approval matters from here on.
     await task.check("read");
     const tries = (checkpoint.tries ?? 0) + 1;
-    const accepted = await setThumbnail(id, cover, token);
+    const accepted = await setThumbnail(task, id, cover, token);
     if (!accepted && tries < 3)
       return { state: "processing", checkpoint: { ...checkpoint, tries }, waitSeconds: 30 };
     checkpoint = { ...checkpoint, tries: undefined, cover: accepted ? "set" : "failed" };
     await task.save(checkpoint);
   }
   if (task.nativeAt && status.privacyStatus === "private") {
-    if (!status.publishAt || Math.abs(Date.parse(status.publishAt) - task.nativeAt.getTime()) > 1000)
+    const scheduled = status.publishAt ? Date.parse(status.publishAt) : Number.NaN;
+    if (!Number.isFinite(scheduled) || Math.abs(scheduled - task.nativeAt.getTime()) >= 1000)
       return { state: "action_required", reason: "schedule_mismatch" };
     if (Date.now() > task.nativeAt.getTime() + 600000)
       return { state: "action_required", reason: "visibility_mismatch" };
@@ -246,8 +249,8 @@ export async function publishYoutube(task: Delivery, token: string, recover = fa
   };
 }
 export async function cancelNative(
-  db: Db,
   row: {
+    authorization_version: number;
     id: string;
     workspace_id: string;
     brand_id: string;
@@ -257,27 +260,21 @@ export async function cancelNative(
     native_at: Date;
     checkpoint: string;
   },
+  check: () => Promise<void>,
 ) {
   const checkpoint = unseal<Checkpoint>(row.checkpoint, "delivery:" + row.id);
   ensure(row.native_at.getTime() > Date.now() + 30000, "remote_schedule_changed", 409);
   ensure(checkpoint.step === "youtube_native" && checkpoint.remoteId, "delivery_started", 409);
-  const token = await accessToken(
-    {
-      grantId: row.grant_id,
-      workspaceId: row.workspace_id,
-      brandId: row.brand_id,
-      accountId: row.account_id,
-      network: "youtube",
-    },
-    undefined,
-    db,
-  );
-  // Cancellation requires the privilege to verify and update the status on this exact channel.
-  const permission = await db.query(
-    "SELECT 1 FROM oauth_grants WHERE id=$1 AND revoked_at IS NULL AND scopes_verified AND $2=ANY(scopes)",
-    [row.grant_id, "https://www.googleapis.com/auth/youtube.force-ssl"],
-  );
-  ensure(permission.rowCount, "publish_permission", 403);
+  const token = await accessToken({
+    grantId: row.grant_id,
+    workspaceId: row.workspace_id,
+    brandId: row.brand_id,
+    accountId: row.account_id,
+    network: "youtube",
+    remoteId: row.remote_id,
+    authorizationVersion: row.authorization_version,
+  });
+  await check();
   const video = await lookup(checkpoint.remoteId, token);
   ensure(
     video &&
@@ -289,6 +286,9 @@ export async function cancelNative(
     "remote_schedule_changed",
     409,
   );
+  // Do not change a booking after a concurrent disconnect or reauthorization.
+  await check();
+  ensure(row.native_at.getTime() > Date.now() + 30000, "remote_schedule_changed", 409);
   // A previous cancellation may have succeeded before its response or database commit was lost.
   if (!video.status.publishAt) return;
   const status = {
