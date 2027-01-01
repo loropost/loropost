@@ -18,7 +18,7 @@ import {
 import { registrationOpen } from "./public";
 import { validAddress, canonicalAddress } from "./email";
 import { mailEnabled, enqueue } from "./mail";
-import { operator, reviewUntil, makeWorkspace, openWorkspace } from "./workspaces";
+import { operator, pilot, reviewUntil, makeWorkspace, openWorkspace } from "./workspaces";
 
 export type Provider = "email" | "google" | "apple";
 type Context = {
@@ -58,7 +58,8 @@ export function signInOptions() {
       !!process.env.APPLE_CLIENT_SECRET,
   };
 }
-const allowed = (email: string) => registrationOpen() || operator(email) || !!reviewUntil(email);
+const allowed = (email: string) =>
+  registrationOpen() || operator(email) || pilot(email) || !!reviewUntil(email);
 function checkPolicy(value: string) {
   ensure(value && value === operatorPolicy().fingerprint, "policy_consent_required", 422);
 }

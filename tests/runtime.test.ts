@@ -402,3 +402,36 @@ test("worker cadence honors long intervals, retries failures and drains ready ba
   );
   assert.equal(calls, 1);
 });
+
+test("pilot enrollment is an exact address exception only for a closed, unpaid and paused Cloud", async (t) => {
+  const env = isolated(t);
+  const { pilot, operator } = await import("../packages/core/cloud/workspaces");
+  const email = "pilot@example.org";
+  Object.assign(env, {
+    DEPLOYMENT_MODE: "cloud",
+    CLOUD_REGISTRATION: "closed",
+    DISABLE_DELIVERIES: "true",
+    CLOUD_BILLING_MODE: "off",
+    CLOUD_PILOTS: "  Pilot@example.org ",
+  });
+  assert(pilot(email));
+  assert(!operator(email));
+  assert(!pilot("pilot+other@example.org"));
+  assert(!pilot("outsider@example.org"));
+  for (const [key, value] of [
+    ["DEPLOYMENT_MODE", "self-hosted"],
+    ["CLOUD_REGISTRATION", "open"],
+    ["DISABLE_DELIVERIES", "false"],
+    ["CLOUD_BILLING_MODE", "live"],
+    ["CLOUD_BILLING_MODE", "test"],
+  ]) {
+    const original = env[key];
+    env[key] = value;
+    assert(!pilot(email));
+    delete env[key];
+    assert(!pilot(email));
+    env[key] = original;
+  }
+  env.CLOUD_PILOTS = "*@,invalid";
+  assert(configurationIssues("web").includes("CLOUD_PILOTS"));
+});

@@ -17,7 +17,8 @@ import { cookieName } from "../../apps/web/server/http";
 
 localOnly();
 const primary = randomUUID() + "@example.org",
-  other = randomUUID() + "@example.org";
+  other = randomUUID() + "@example.org",
+  tester = randomUUID() + "@example.org";
 Object.assign(process.env, {
   DEPLOYMENT_MODE: "cloud",
   CLOUD_REGISTRATION: "closed",
@@ -34,7 +35,7 @@ Object.assign(process.env, {
 });
 after(async () => {
   const ids = (
-    await pool().query("SELECT id FROM users WHERE email=ANY($1)", [[primary, other]])
+    await pool().query("SELECT id FROM users WHERE email=ANY($1)", [[primary, other, tester]])
   ).rows.map((u) => u.id);
   const workspaces = (
     await pool().query("SELECT workspace_id FROM memberships WHERE user_id=ANY($1) AND role='owner'", [
@@ -182,4 +183,77 @@ test("a closed registration never bootstraps the service, magic links require co
     team(reader, { action: "switch", id: owner.workspaceId }),
     /workspace_unavailable/,
   );
+});
+
+test("a named pilot gets a separate paused Agency workspace without operator or billing access", async (t) => {
+  const previous = process.env;
+  t.after(() => {
+    process.env = previous;
+  });
+  process.env = {
+    ...previous,
+    CLOUD_PILOTS: tester.toUpperCase(),
+    DISABLE_DELIVERIES: "true",
+    CLOUD_BILLING_MODE: "off",
+    CLOUD_PUBLIC_PROVIDERS: "",
+  };
+  const actor = await login(tester);
+  const overview = await accountOverview(actor);
+  assert.equal(overview.operator, false);
+  assert.equal(overview.current.status, "internal");
+  assert.equal(overview.current.plan, "agency");
+  assert.equal(overview.current.role, "owner");
+  assert.equal(overview.current.hasCustomer, false);
+  assert.equal(overview.current.contractId, null);
+  assert.equal(overview.spaces.length, 1);
+  assert.equal(overview.members.length, 1);
+  const { operations } = await import("../../packages/core/cloud/operations");
+  await assert.rejects(operations(actor, { action: "status" }), /forbidden/);
+  const networks = ["instagram", "facebook", "youtube", "tiktok", "linkedin"];
+  process.env.LIVE_PROVIDERS = networks.join(",");
+  assert.deepEqual((await execute(actor, "list_brands", {})).liveNetworks, networks);
+  const { approvedNetworks, publishingNetworks } = await import("../../packages/core/cloud/networks");
+  assert.deepEqual(approvedNetworks(), []);
+  assert(!publishingNetworks().includes("linkedin"));
+  const { id: brandId } = await execute(actor, "create_brand", {
+    name: "Pilot",
+    requestId: randomUUID(),
+    timezone: "UTC",
+    simulated: true,
+  });
+  const account = await execute(actor, "add_simulated_account", {
+    brandId,
+    network: "instagram",
+    behavior: "success",
+    name: "Test",
+    requestId: randomUUID(),
+  });
+  const draft = await execute(actor, "create_draft", {
+    brandId,
+    requestId: randomUUID(),
+    content: { text: "test", targets: [{ accountId: account.id }] },
+  });
+  const now = new Date(Date.now() + 180000);
+  await execute(actor, "schedule_post", {
+    brandId,
+    postId: draft.postId,
+    revision: 1,
+    timezone: "UTC",
+    at: now.toISOString(),
+    requestId: randomUUID(),
+  });
+  assert.equal(
+    (await first(pool(), "SELECT paused FROM workspaces WHERE id=$1", [actor.workspaceId]))?.paused,
+    true,
+  );
+  assert.equal(await drain(1, { workspaceId: actor.workspaceId, now }), 0);
+  process.env.DISABLE_DELIVERIES = "false";
+  assert.equal(await drain(1, { workspaceId: actor.workspaceId, now }), 0);
+  assert.equal(
+    (await first(pool(), "SELECT state FROM post_targets WHERE post_id=$1", [draft.postId]))?.state,
+    "queued",
+  );
+  const { token } = await team(actor, { action: "create", name: "Additional workspace", locale: "en" });
+  const next = await accountOverview(await authenticate(token, "web"));
+  assert.equal(next.current.status, "pending");
 });

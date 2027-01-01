@@ -171,9 +171,10 @@ export function configurationIssues(service: Service = "all", options: { launch?
       if (service !== "web" && process.env.APP_URL?.startsWith("https://"))
         requireValue("RESEND_API_KEY");
     }
-    optional("CLOUD_REVIEWERS", (value) =>
-      value.split(",").every((address) => z.email().safeParse(address.trim()).success),
-    );
+    for (const list of ["CLOUD_REVIEWERS", "CLOUD_PILOTS"])
+      optional(list, (value) =>
+        value.split(",").every((address) => z.email().safeParse(address.trim()).success),
+      );
     if (process.env.CLOUD_REVIEWERS)
       check("CLOUD_REVIEW_UNTIL", () =>
         Number.isFinite(Date.parse(process.env.CLOUD_REVIEW_UNTIL ?? "")),

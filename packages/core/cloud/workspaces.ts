@@ -38,6 +38,14 @@ export function addresses(name: string) {
     .filter(Boolean);
 }
 export const operator = (email: string) => cloud() && addresses("CLOUD_OPERATORS").includes(email);
+// First enrollment for an internal tester, without global operator access.
+// Never bypass an active checkout or widen access on a live installation.
+export const pilot = (email: string) =>
+  cloud() &&
+  process.env.CLOUD_REGISTRATION === "closed" &&
+  process.env.CLOUD_BILLING_MODE === "off" &&
+  process.env.DISABLE_DELIVERIES === "true" &&
+  addresses("CLOUD_PILOTS").includes(email);
 export const reviewUntil = (email: string) => {
   const expires = new Date(process.env.CLOUD_REVIEW_UNTIL ?? "");
   if (addresses("CLOUD_REVIEWERS").includes(email) && expires.getTime() > Date.now()) return expires;
@@ -55,11 +63,15 @@ export async function makeWorkspace(
   locale: Locale,
   initial?: { email: string },
 ) {
-  const internal = initial && operator(initial.email);
-  const until = initial && reviewUntil(initial.email);
-  const row = await first<{ id: string }>(db, "INSERT INTO workspaces(name) VALUES($1) RETURNING id", [
-    name,
-  ]);
+  const paused = !!initial && pilot(initial.email);
+  const internal = paused || (initial && operator(initial.email));
+  const until = !internal && initial ? reviewUntil(initial.email) : undefined;
+  // A later restart with the global stop removed must not drain a test calendar.
+  const row = await first<{ id: string }>(
+    db,
+    "INSERT INTO workspaces(name,paused) VALUES($1,$2) RETURNING id",
+    [name, paused],
+  );
   await db.query("INSERT INTO memberships(workspace_id,user_id,role) VALUES($1,$2,'owner')", [
     row!.id,
     userId,
