@@ -196,8 +196,8 @@ export function guideContent(
       return {
         label: text("Facebook Page", "Página de Facebook"),
         intro: text(
-          "Choose a Page you manage and give LoroPost permission to publish to it.",
-          "Elige una página que administras y concede a LoroPost permiso para publicar en ella.",
+          "Choose one or more Pages you manage and allow LoroPost to publish to them.",
+          "Elige una o varias páginas que administras y concede a LoroPost permiso para publicar en ellas.",
         ),
         account: text("A Page you can publish to", "Una página en la que puedas publicar"),
         accountHint: text(
@@ -259,8 +259,8 @@ export function guideContent(
           "Busca el ID de aplicación y el secreto en Configuración de la aplicación → Básica. Copia el ID de páginas de Facebook Login for Business → Configuraciones. Si ya usas el inicio de sesión clásico de Facebook, puedes omitir el ID de configuración.",
         ),
         authorize: text(
-          "Sign in with the Facebook profile that manages the Page. Choose specific current Pages, allow only the ones you want and check the Page and destination brand when you return.",
-          "Entra con el perfil de Facebook que gestiona la página. Elige páginas actuales concretas, autoriza solo las que quieras y comprueba la página y la marca de destino al volver.",
+          "Sign in with the profile that manages the Pages. In Meta, keep access to the Pages you already use. Back in LoroPost, check the Pages you want to connect to this brand and confirm once.",
+          "Entra con el perfil que administra las páginas. En Meta, mantén el acceso a las que ya usas. Al volver a LoroPost, marca las que quieras conectar a esta marca y confirma una sola vez.",
         ),
         trouble: text(
           "Page missing? Check your Page tasks, app role and business portfolio. Under Connections, choose “Missing a Facebook Page?” and use the ID from Page transparency. Keep existing Pages selected when editing access. If login fails, check the exact redirect URI and configuration ID.",

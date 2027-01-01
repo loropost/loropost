@@ -269,8 +269,10 @@ const managedPage = pageProfile.extend({
   access_token: z.string().min(1),
   tasks: z.array(z.string()),
 });
+const pageSize = 100;
+const pageBatches = 5;
 const pageList = z.object({
-  data: z.array(managedPage),
+  data: z.array(managedPage).max(pageSize),
   paging: z
     .object({
       next: z.string().optional(),
@@ -318,12 +320,12 @@ async function facebookChoices(
   const seen = new Set<string>();
   let after = "";
   // Only reuse a bounded cursor. Never follow Meta's next URL, which may contain a token.
-  for (let batch = 0; batch < 5; batch++) {
+  for (let batch = 0; batch < pageBatches; batch++) {
     const list = await request(
       pageList,
       query(graph("facebook", "me/accounts"), {
         fields: "id,name,username,picture.type(large),access_token,tasks",
-        limit: "100",
+        limit: String(pageSize),
         ...(after && { after }),
       }),
       session,
@@ -514,7 +516,7 @@ async function prepareChoices(provider: Network, remote: RemoteCandidate[]) {
   await Promise.all(Array.from({ length: Math.min(4, choices.length) }, prepare));
   return choices;
 }
-import { enforceInventory } from "../core/cloud/quotas";
+import { checkAccountCapacity } from "../core/cloud/quotas";
 export async function callback(actor: Actor, provider: Network, params: URLSearchParams) {
   const state = z.string().min(20).max(256).parse(params.get("state"));
   const pending = await transaction(async (db) => {
@@ -546,122 +548,199 @@ export async function callback(actor: Actor, provider: Network, params: URLSearc
   await storeFlow(actor, "selection", key, { ...pending, verifier: undefined, candidates });
   return key;
 }
-type AccountChoices = {
+type PageConnection = "active" | "paused" | "reconnect" | "other_brand";
+export type AccountChoices = {
   network: Network;
-  items: Pick<Candidate, "id" | "name" | "handle" | "avatar">[];
+  items: (Pick<Candidate, "id" | "name" | "handle" | "avatar"> & { connection?: PageConnection })[];
 };
 type ConnectedAccount = { accountId: string; paused?: boolean };
-export function selectConnection<C extends boolean>(
+async function pageConnections(db: Db, workspaceId: string, brandId: string, candidates: Candidate[]) {
+  // Show only the status of Pages already shared in this particular login.
+  const { rows } = await db.query<{ remote_id: string; connection: PageConnection }>(
+    `SELECT remote_id,CASE WHEN brand_id=$2 THEN state ELSE 'other_brand' END AS connection
+     FROM social_accounts WHERE workspace_id=$1 AND network='facebook'
+       AND state<>'disconnected' AND remote_id=ANY($3::text[])`,
+    [workspaceId, brandId, candidates.map((item) => item.id)],
+  );
+  return new Map(rows.map((row) => [row.remote_id, row.connection]));
+}
+export function selectConnection<C extends boolean, I>(
   actor: Actor,
-  input: unknown,
+  input: I,
   confirm: C,
-): Promise<C extends true ? ConnectedAccount : AccountChoices>;
+): Promise<
+  C extends true
+    ? I extends { identities: unknown }
+      ? { accounts: ConnectedAccount[] }
+      : ConnectedAccount
+    : AccountChoices
+>;
 export async function selectConnection(actor: Actor, input: unknown, confirm: boolean) {
-  const { pending, brandId, identity, acceptedPolicy } = z
+  const { pending, brandId, identity, identities, acceptedPolicy } = z
     .strictObject({
       pending: z.string().min(20).max(128),
       brandId: z.uuid(),
       identity: identifier.optional(),
+      identities: z
+        .array(identifier)
+        .min(1)
+        .max(pageBatches * pageSize)
+        .optional(),
       acceptedPolicy: acceptedVersion,
     })
     .parse(input);
+  ensure(
+    confirm ? (identity === undefined) !== (identities === undefined) : !identity && !identities,
+    "invalid_input",
+    400,
+  );
+  if (identities) ensure(new Set(identities).size === identities.length, "invalid_input", 400);
   return transaction(async (db) => {
     const brand = await lockGrant(db, actor, brandId);
     ensure(brand);
     const context = await loadFlow(db, actor, pending, "selection", false);
     ensure(context.brandId === brandId && context.candidates, "invalid_state", 400);
     ensure(!brand.simulated, "invalid_brand", 400);
-    if (!confirm)
+    const provider = context.network;
+    if (!confirm) {
+      const connected =
+        provider === "facebook"
+          ? await pageConnections(db, actor.workspaceId, brandId, context.candidates)
+          : undefined;
       return {
-        network: context.network,
+        network: provider,
         items: context.candidates.map(({ id, name, handle, avatar }) => ({
           id,
           name,
           ...(handle && { handle }),
           ...(avatar && { avatar }),
+          ...(connected?.has(id) && { connection: connected.get(id) }),
         })),
       };
-    const chosen = context.candidates.find((item) => item.id === identity);
-    ensure(chosen);
-    const provider = context.network;
+    }
+    ensure(!identities || provider === "facebook", "invalid_input", 400);
+    const available = new Map(context.candidates.map((item) => [item.id, item]));
+    const ids = identities ?? [identity!];
+    const chosen = ids.map((id) => {
+      const candidate = available.get(id);
+      ensure(candidate, "invalid_input", 400);
+      return candidate;
+    });
     if (provider === "youtube") await youtubeConsent(db, actor, acceptedPolicy);
-    // Two fresh callbacks can choose the same profile simultaneously, even
-    // under different brands. Disconnect also locks the account before the
-    // grant and invalidates outstanding selections. Consume this selection
-    // only after acquiring those locks.
-    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 57))", [
-      JSON.stringify([actor.workspaceId, provider, chosen.id]),
-    ]);
-    const current = await first(
-      db,
-      "SELECT brand_id FROM social_accounts WHERE workspace_id=$1 AND network=$2 AND remote_id=$3 FOR UPDATE",
-      [actor.workspaceId, provider, chosen.id],
+    // Order overlapping selections independently of checkbox order, even for
+    // new Pages with no row yet. Match the account lock order in webhooks.
+    await db.query(
+      `SELECT pg_advisory_xact_lock(lock_id) FROM (
+        SELECT hashtextextended(key, 57) AS lock_id FROM unnest($1::text[]) AS keys(key) ORDER BY lock_id
+      ) ordered`,
+      [ids.map((id) => JSON.stringify([actor.workspaceId, provider, id]))],
     );
-    ensure(!current || current.brand_id === brandId, "account_already_connected", 409);
+    const current = await db.query<{ brand_id: string; state: string }>(
+      `SELECT brand_id,state FROM social_accounts WHERE workspace_id=$1 AND network=$2
+        AND remote_id=ANY($3::text[]) ORDER BY id FOR UPDATE`,
+      [actor.workspaceId, provider, ids],
+    );
+    ensure(
+      current.rows.every((row) => row.brand_id === brandId),
+      "account_already_connected",
+      409,
+    );
     // A late callback or a fresh selection during a remote revocation
     // must not reconnect credentials that the worker is about to revoke.
     const blocked = await first(
       db,
       `SELECT p.grant_id IS NOT NULL AS pending
       FROM oauth_grants g LEFT JOIN pending_revocations p ON p.grant_id=g.id
-      WHERE g.revocation_key=$1 AND (p.grant_id IS NOT NULL OR $2::timestamptz IS NULL OR g.revoked_at>=$2)
+      WHERE g.revocation_key=ANY($1::text[]) AND (p.grant_id IS NOT NULL OR $2::timestamptz IS NULL OR g.revoked_at>=$2)
       ORDER BY pending DESC LIMIT 1`,
-      [connectionKey(actor.workspaceId, provider, chosen.id), context.startedAt],
+      [ids.map((id) => connectionKey(actor.workspaceId, provider, id)), context.startedAt],
     );
     ensure(!blocked?.pending, "revocation_pending", 409);
     ensure(!blocked, "invalid_state", 400);
+    // Disconnect locks accounts, then grants and invalidates outstanding
+    // selections. Recheck expiry only after waiting for those locks.
+    const existing = await db.query<{ id: string; identity: string }>(
+      `SELECT id,identity FROM oauth_grants WHERE workspace_id=$1 AND brand_id=$2
+       AND provider=$3 AND identity=ANY($4::text[]) ORDER BY id FOR UPDATE`,
+      [actor.workspaceId, brandId, provider, ids],
+    );
+    const renewals = current.rows.filter((row) => row.state !== "disconnected").length;
+    await checkAccountCapacity(db, actor.workspaceId, ids.length - renewals);
     const consumed = await db.query(
       "DELETE FROM auth_flows WHERE digest=$1 AND workspace_id=$2 AND user_id=$3 AND purpose='selection' AND expires_at>clock_timestamp()",
       [digest(pending), actor.workspaceId, actor.userId],
     );
     ensure(consumed.rowCount, "invalid_state", 400);
-    const existing = await first(
+    const grantIds = new Map(existing.rows.map((row) => [row.identity, row.id]));
+    const accounts = await saveConnections(db, actor, brandId, provider, chosen, grantIds);
+    await audit(
       db,
-      "SELECT id FROM oauth_grants WHERE workspace_id=$1 AND brand_id=$2 AND provider=$3 AND identity=$4 FOR UPDATE",
-      [actor.workspaceId, brandId, provider, chosen.id],
+      actor,
+      "connect_" + provider,
+      accounts.map((item) => item.accountId),
     );
-    const grantId = existing?.id || randomUUID();
-    const auth = chosen.auth;
-    await db.query(
-      `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified,renew_by,subject_fingerprint)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET subject_fingerprint=excluded.subject_fingerprint,credentials=excluded.credentials,renew_by=excluded.renew_by,scopes=excluded.scopes,expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
-      [
-        grantId,
-        actor.workspaceId,
-        brandId,
-        provider,
-        chosen.id,
-        seal(auth, "grant:" + grantId),
-        auth.scopes,
-        auth.expires ? new Date(auth.expires) : null,
-        !!auth.scopesVerified,
-        renewalDeadline(provider, auth),
-        auth.subject ? digest(auth.subject) : null,
-      ],
-    );
-    const row = await first<{ id: string; state: string }>(
-      db,
-      `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at,profile_handle,profile_image,profile_image_at)
- VALUES($1,$2,$3,$4,$5,$6,now(),$7,$8,CASE WHEN $8::bytea IS NOT NULL THEN now() END)
- ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET authorization_version=social_accounts.authorization_version+1,grant_id=excluded.grant_id,name=excluded.name,
- state=CASE WHEN social_accounts.state='paused' THEN 'paused' ELSE 'active' END,
- next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL,
- profile_handle=excluded.profile_handle,profile_image=excluded.profile_image,profile_image_at=excluded.profile_image_at
- WHERE social_accounts.brand_id=excluded.brand_id RETURNING id,state`,
-      [
-        actor.workspaceId,
-        brandId,
-        grantId,
-        provider,
-        chosen.id,
-        excerpt(chosen.name, 128),
-        chosen.handle ?? null,
-        chosen.avatar ? Buffer.from(chosen.avatar, "base64") : null,
-      ],
-    );
-    ensure(row, "account_already_connected", 409);
-    await enforceInventory(db, actor.workspaceId, "accounts");
-    await audit(db, actor, "connect_" + provider, row.id);
-    return row.state === "paused" ? { accountId: row.id, paused: true } : { accountId: row.id };
+    return identities ? { accounts } : accounts[0];
+  });
+}
+
+// Keep a separate encrypted grant for each identity, including renewals.
+// Two set-based writes keep the number of DB round trips independent of Page count.
+async function saveConnections(
+  db: Db,
+  actor: Actor,
+  brandId: string,
+  provider: Network,
+  chosen: Candidate[],
+  grantIds: Map<string, string>,
+): Promise<ConnectedAccount[]> {
+  const grants = chosen.map(({ id, auth }) => {
+    const grantId = grantIds.get(id) ?? randomUUID();
+    return {
+      id: grantId,
+      identity: id,
+      credentials: seal(auth, "grant:" + grantId),
+      scopes: auth.scopes,
+      expires_at: auth.expires ? new Date(auth.expires) : null,
+      verified: !!auth.scopesVerified,
+      renew_by: renewalDeadline(provider, auth),
+      subject: auth.subject ? digest(auth.subject) : null,
+    };
+  });
+  await db.query(
+    `INSERT INTO oauth_grants(id,workspace_id,brand_id,provider,identity,credentials,scopes,expires_at,scopes_verified,renew_by,subject_fingerprint)
+     SELECT id,$1,$2,$3,identity,credentials,scopes,expires_at,verified,renew_by,subject
+     FROM jsonb_to_recordset($4::jsonb) AS g(id uuid,identity text,credentials text,scopes text[],
+       expires_at timestamptz,verified boolean,renew_by timestamptz,subject text)
+     ON CONFLICT(id) DO UPDATE SET subject_fingerprint=excluded.subject_fingerprint,
+       credentials=excluded.credentials,renew_by=excluded.renew_by,scopes=excluded.scopes,
+       expires_at=excluded.expires_at,scopes_verified=excluded.scopes_verified,refreshed_at=now(),revoked_at=NULL`,
+    [actor.workspaceId, brandId, provider, JSON.stringify(grants)],
+  );
+  const profiles = chosen.map(({ id, name, handle, avatar }, i) => ({
+    remote_id: id,
+    grant_id: grants[i].id,
+    name: excerpt(name, 128),
+    handle,
+    avatar,
+  }));
+  const { rows } = await db.query<{ id: string; state: string; remote_id: string }>(
+    `INSERT INTO social_accounts(workspace_id,brand_id,grant_id,network,remote_id,name,profile_checked_at,profile_handle,profile_image,profile_image_at)
+     SELECT $1,$2,grant_id,$3,remote_id,name,now(),handle,decode(avatar,'base64'),CASE WHEN avatar IS NOT NULL THEN now() END
+     FROM jsonb_to_recordset($4::jsonb) AS a(grant_id uuid,remote_id text,name text,handle text,avatar text)
+     ON CONFLICT(workspace_id,network,remote_id) DO UPDATE SET
+       authorization_version=social_accounts.authorization_version+1,grant_id=excluded.grant_id,name=excluded.name,
+       state=CASE WHEN social_accounts.state='paused' THEN 'paused' ELSE 'active' END,
+       next_sync_at=now(),sync_error=NULL,profile_checked_at=now(),sync_lease_id=NULL,sync_lease_until=NULL,
+       profile_handle=excluded.profile_handle,profile_image=excluded.profile_image,profile_image_at=excluded.profile_image_at
+     WHERE social_accounts.brand_id=excluded.brand_id RETURNING id,state,remote_id`,
+    [actor.workspaceId, brandId, provider, JSON.stringify(profiles)],
+  );
+  ensure(rows.length === chosen.length, "account_already_connected", 409);
+  const saved = new Map(rows.map((row) => [row.remote_id, row]));
+  return chosen.map(({ id }) => {
+    const account = saved.get(id)!;
+    return account.state === "paused"
+      ? { accountId: account.id, paused: true }
+      : { accountId: account.id };
   });
 }

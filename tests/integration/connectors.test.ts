@@ -1,8 +1,9 @@
-import { test, after } from "node:test";
+import { test, after, type TestContext } from "node:test";
 import pg from "pg";
 import assert from "node:assert/strict";
 import { randomUUID, createHmac } from "node:crypto";
 import { fixture } from "./fixture";
+import { plans } from "../../packages/contracts/cloud";
 import { first, pool, closeDb, transaction } from "../../packages/db/index";
 import { execute } from "../../packages/core/operations";
 import { nonce, seal, unseal } from "../../packages/core/security";
@@ -379,6 +380,10 @@ test("OAuth state is single use, encrypted refreshes serialize and disconnect re
   assert.equal(calls, 3);
   const choices = await selectConnection(actor, { pending, brandId }, false);
   assert.equal(choices.network, "instagram");
+  await assert.rejects(
+    selectConnection(actor, { pending, brandId, identities: ["account"] }, true),
+    /invalid_input/,
+  );
   const avatar = choices.items?.[0].avatar;
   assert.ok(avatar);
   assert.deepEqual(choices, {
@@ -910,4 +915,216 @@ test("Facebook Login for Business uses its own configuration and saves only the 
     (await first(pool(), "SELECT state FROM social_accounts WHERE id=$1", [accountId]))?.state,
     "disconnected",
   );
+});
+
+async function facebookPicker(t: TestContext) {
+  const old = process.env,
+    originalFetch = globalThis.fetch;
+  t.after(() => {
+    process.env = old;
+    globalThis.fetch = originalFetch;
+  });
+  process.env = { ...old, DEPLOYMENT_MODE: "cloud" };
+  const space = await fixture(true);
+  t.after(space.dispose);
+  const { actor, workspaceId, brandId } = space;
+  await pool().query("UPDATE brands SET simulated=false WHERE id=$1", [brandId]);
+  Object.assign(process.env, {
+    LIVE_PROVIDERS: "facebook",
+    FACEBOOK_CLIENT_ID: "123456789",
+    FACEBOOK_CLIENT_SECRET: nonce(),
+    FACEBOOK_CONFIG_ID: "393939393",
+  });
+  const pages = ["North", "East", "South", "West"].map((name, i) => ({
+    id: String(100001 + i),
+    name,
+    access_token: nonce(),
+    tasks: ["CREATE_CONTENT"],
+  }));
+  const [a, b, c, d] = pages.map((x) => x.id);
+  let calls = 0;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    calls++;
+    assert.equal(url.hostname, "graph.facebook.com");
+    if (url.pathname.endsWith("/oauth/access_token")) return Response.json({ access_token: nonce() });
+    if (url.pathname.endsWith("/me")) return Response.json({ id: "owner" });
+    if (url.pathname.endsWith("/me/permissions"))
+      return Response.json({
+        data: ["pages_show_list", "pages_manage_posts", "pages_read_engagement"].map((permission) => ({
+          permission,
+          status: "granted",
+        })),
+      });
+    assert(url.pathname.endsWith("/me/accounts"));
+    // Two batches, one duplicated Page and one Page without the required task.
+    return Response.json(
+      url.searchParams.get("after") === "next"
+        ? { data: pages.slice(1) }
+        : {
+            data: [pages[0], pages[1], { ...pages[2], id: "999999", tasks: ["ANALYZE"] }],
+            paging: { next: "https://other.invalid/private", cursors: { after: "next" } },
+          },
+    );
+  };
+  const flow = async (target = brandId) => {
+    const { url } = await startConnection(actor, { brandId: target, network: "facebook" });
+    const pending = await callback(
+      actor,
+      "facebook",
+      new URLSearchParams({ state: new URL(url).searchParams.get("state")!, code: nonce() }),
+    );
+    const input = { brandId: target, pending };
+    return {
+      input,
+      choices: () => selectConnection(actor, input, false),
+      confirm: (...identities: string[]) => selectConnection(actor, { ...input, identities }, true),
+    };
+  };
+  const saved = async () =>
+    (
+      await pool().query(
+        `SELECT a.id,a.brand_id,a.remote_id,a.state,a.authorization_version,g.credentials,g.id AS grant_id,g.scopes,
+       (SELECT count(*)::int FROM audit_events WHERE subject_id=a.id AND action='connect_facebook') AS events
+      FROM social_accounts a JOIN oauth_grants g ON g.id=a.grant_id
+      WHERE a.workspace_id=$1 AND a.network='facebook' ORDER BY a.remote_id`,
+        [workspaceId],
+      )
+    ).rows;
+  return { ...space, flow, saved, pages, a, b, c, d, calls: () => calls };
+}
+
+test("Facebook confirms only checked Pages in one flow and renews paused Pages explicitly", async (t) => {
+  const { actor, flow, saved, pages, a, b, c, d, calls } = await facebookPicker(t);
+  const firstLogin = await flow();
+  const before = calls();
+  assert.deepEqual(
+    (await firstLogin.choices()).items,
+    pages.map(({ id, name }) => ({ id, name })),
+  );
+  await assert.rejects(firstLogin.confirm());
+  await assert.rejects(firstLogin.confirm(a, a), /invalid_input/);
+  await assert.rejects(firstLogin.confirm(a, "999999"), /invalid_input/);
+  await assert.rejects(firstLogin.confirm(...Array.from({ length: 501 }, (_, i) => String(i))));
+  await assert.rejects(
+    selectConnection(actor, { ...firstLogin.input, identity: a, identities: [b] }, true),
+    /invalid_input/,
+  );
+  assert.deepEqual(await saved(), []);
+  const result = await firstLogin.confirm(c, a);
+  assert.equal(calls(), before);
+  await assert.rejects(firstLogin.confirm(b), /invalid_state/);
+  const rows = await saved();
+  assert.deepEqual(
+    rows.map((row) => row.remote_id),
+    [a, c],
+  );
+  assert.deepEqual(result.accounts, [{ accountId: rows[1].id }, { accountId: rows[0].id }]);
+  for (const row of rows) {
+    assert.equal(row.events, 1);
+    assert.equal(row.authorization_version, 0);
+    const page = pages.find((item) => item.id === row.remote_id)!;
+    const auth = unseal<Credentials>(row.credentials, "grant:" + row.grant_id);
+    assert.equal(auth.token, page.access_token);
+    assert.deepEqual(auth.scopes, row.scopes);
+    assert(!row.credentials.includes(page.access_token));
+  }
+  await pool().query("UPDATE social_accounts SET state='paused' WHERE id=$1", [rows[1].id]);
+  const secondLogin = await flow();
+  assert.deepEqual(
+    (await secondLogin.choices()).items.map((item) => item.connection),
+    ["active", undefined, "paused", undefined],
+  );
+  const renewed = await secondLogin.confirm(d, c);
+  assert.deepEqual(renewed.accounts[1], { accountId: rows[1].id, paused: true });
+  const updated = await saved();
+  assert.deepEqual(updated[0], rows[0]);
+  assert.equal(updated[1].events, 2);
+  assert.equal(updated[1].grant_id, rows[1].grant_id);
+  assert.equal(updated[1].authorization_version, 1);
+  assert.equal(updated[1].state, "paused");
+  assert.equal(updated[2].remote_id, d);
+});
+
+test("Facebook never partially connects a batch across brands, replay, or disconnect", async (t) => {
+  const { flow, saved, actor, brandId, workspaceId, a, b, c, d } = await facebookPicker(t);
+  const other = randomUUID();
+  await pool().query(
+    "INSERT INTO brands(id,workspace_id,name,timezone,simulated) VALUES($1,$2,'Elsewhere','UTC',false)",
+    [other, workspaceId],
+  );
+  const firstLogin = await flow();
+  await assert.rejects(
+    selectConnection(actor, { ...firstLogin.input, brandId: other, identities: [a, b] }, true),
+    /invalid_state/,
+  );
+  const replay = await Promise.allSettled([firstLogin.confirm(b, a), firstLogin.confirm(a, b)]);
+  assert.equal(replay.filter((r) => r.status === "fulfilled").length, 1);
+  assert(replay.some((r) => r.status === "rejected" && r.reason.message === "invalid_state"));
+  const original = await saved();
+  assert.equal(original.length, 2);
+  assert(original.every((row) => row.events === 1 && row.brand_id === brandId));
+  const different = await flow(other);
+  const choices = await different.choices();
+  assert.equal(choices.items[0].connection, "other_brand");
+  assert(!JSON.stringify(choices).includes(brandId));
+  await assert.rejects(different.confirm(c, b), /account_already_connected/);
+  assert.deepEqual(await saved(), original);
+  await different.confirm(c);
+  const late = await flow();
+  await transaction((db) => disconnect(db, original[0].id));
+  await assert.rejects(late.confirm(d, a), /invalid_state/);
+  assert.deepEqual(
+    (await saved()).map((row) => row.remote_id),
+    [b, c],
+  );
+});
+
+test("Facebook serializes overlapping logins in opposite orders without duplicate grants", async (t) => {
+  const { flow, saved, a, b, c, d } = await facebookPicker(t);
+  const [left, right] = await Promise.all([flow(), flow()]);
+  const [x, y] = await Promise.all([left.confirm(a, b, c), right.confirm(d, c, b)]);
+  assert.equal(x.accounts[1].accountId, y.accounts[2].accountId);
+  assert.equal(x.accounts[2].accountId, y.accounts[1].accountId);
+  const rows = await saved();
+  assert.equal(new Set(rows.map((r) => r.grant_id)).size, 4);
+  assert.deepEqual(
+    rows.map((r) => r.events),
+    [1, 2, 2, 1],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.authorization_version),
+    [0, 1, 1, 0],
+  );
+});
+
+test("Facebook checks the whole workspace quota once and leaves failed selections retryable", async (t) => {
+  const { flow, saved, workspaceId, brandId, a, b, c, d } = await facebookPicker(t);
+  await pool().query(
+    `INSERT INTO social_accounts(workspace_id,brand_id,network,remote_id,name)
+     SELECT $1,$2,'instagram',i::text,'Existing' FROM generate_series(1,$3::int) i`,
+    [workspaceId, brandId, plans.creator.accounts - 2],
+  );
+  const left = await flow(),
+    right = await flow();
+  const grants = async () =>
+    (await pool().query("SELECT id FROM oauth_grants WHERE workspace_id=$1", [workspaceId])).rowCount;
+  await assert.rejects(left.confirm(a, b, c), { code: "accounts_quota", fields: { available: 2 } });
+  assert.deepEqual(await saved(), []);
+  assert.equal(await grants(), 0);
+  const outcomes = await Promise.allSettled([left.confirm(a, b), right.confirm(c, d)]);
+  assert.equal(outcomes.filter((r) => r.status === "fulfilled").length, 1);
+  assert(outcomes.some((r) => r.status === "rejected" && r.reason.message === "accounts_quota"));
+  const rows = await saved();
+  assert.equal(rows.length, 2);
+  assert.equal(await grants(), 2);
+  const retry = outcomes[0].status === "rejected" ? left : right;
+  await assert.rejects(retry.confirm(rows[0].remote_id, outcomes[0].status === "rejected" ? a : c), {
+    code: "accounts_quota",
+    fields: { available: 0 },
+  });
+  assert.deepEqual(await saved(), rows);
+  const updated = await retry.confirm(rows[0].remote_id);
+  assert.equal(updated.accounts[0].accountId, rows[0].id);
+  assert.equal((await saved())[0].events, 2);
 });

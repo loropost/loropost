@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { postcards } from "../../packages/core/postcards";
+import { digest, seal, unseal } from "../../packages/core/security";
 import { cloudHeaders, root, secret, standalone } from "./standalone";
 
 const guides = "/api/connect/guides";
@@ -458,6 +459,100 @@ test("Cloud ignores client overrides, has no server guides and keeps the normal 
   }
 });
 
+test("Cloud saves multiple Facebook Pages through one HTTP confirmation after a quota retry", async ({
+  page,
+}) => {
+  const app = await standalone(true, false, { mode: "cloud", localFacebook: true });
+  try {
+    // Keep the worker away from the simulated credentials. Only the provider
+    // exchange is a fixture. The browser, session, API and database are real.
+    await app.stopWorker();
+    await app.signInCloud(page);
+    const headers = await cloudHeaders(page);
+    const brand = await page.request.post(root + "/api/v1/create_brand", {
+      headers,
+      data: { name: "Atlas Studio", requestId: randomUUID(), timezone: "UTC", simulated: false },
+    });
+    expect(brand.status()).toBe(200);
+    const { id: brandId } = await brand.json();
+    const start = await page.request.post(root + "/api/connect/start", {
+      headers,
+      data: { brandId, network: "facebook" },
+    });
+    expect(start.status()).toBe(200);
+    const state = new URL((await start.json()).url).searchParams.get("state")!;
+    const pending = secret();
+    const provider = (
+      await app.db.query("SELECT data FROM auth_flows WHERE digest=$1 AND purpose='provider'", [
+        digest(state),
+      ])
+    ).rows[0];
+    const candidates = Array.from({ length: 250 }, (_, i) => ({
+      id: "210987654321" + String(i).padStart(4, "0"),
+      name: "Cafe " + String(i).padStart(3, "0"),
+      auth: {
+        token: secret(),
+        subject: "demo",
+        scopes: ["pages_show_list", "pages_manage_posts", "pages_read_engagement"],
+        scopesVerified: true,
+      },
+    }));
+    const savedKeys = process.env.TOKEN_KEYS;
+    let sealed: string;
+    try {
+      process.env.TOKEN_KEYS = app.env.TOKEN_KEYS;
+      const login = unseal<object>(provider.data.sealed, "flow:" + digest(state));
+      sealed = seal(
+        { ...login, startedAt: new Date().toISOString(), candidates },
+        "flow:" + digest(pending),
+      );
+    } finally {
+      if (savedKeys === undefined) delete process.env.TOKEN_KEYS;
+      else process.env.TOKEN_KEYS = savedKeys;
+    }
+    await app.db.query(
+      "UPDATE auth_flows SET digest=$1,purpose='selection',data=$2 WHERE digest=$3 AND purpose='provider'",
+      [digest(pending), { sealed }, digest(state)],
+    );
+    const confirmations: string[][] = [];
+    page.on("request", (r) => {
+      if (r.url() === root + "/api/connect/confirm") confirmations.push(r.postDataJSON().identities);
+    });
+    await page.goto("/?pending=" + pending + "#connections");
+    const dialog = page.getByRole("dialog", { name: "Choose Facebook Pages" });
+    await dialog.getByRole("button", { name: "Select all new" }).click();
+    await dialog.getByRole("button", { name: "Connect 250 Pages" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("No changes were saved");
+    await expect(dialog.getByRole("alert")).toContainText(/add up to \d+ more Pages/);
+    expect((await app.db.query("SELECT id FROM oauth_grants")).rowCount).toBe(0);
+    await dialog.getByRole("button", { name: "Deselect all new" }).click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    for (const index of [0, 249]) {
+      await dialog.getByRole("searchbox").fill(candidates[index].id);
+      await dialog.getByRole("checkbox", { name: new RegExp(candidates[index].name) }).check();
+    }
+    await dialog.getByRole("button", { name: "Review (2)" }).click();
+    await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(2);
+    await dialog.getByRole("button", { name: "Connect 2 Pages" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByRole("region", { name: "Facebook", exact: true }).locator(".connection-row"),
+    ).toHaveCount(2);
+    expect(confirmations).toEqual([
+      candidates.map((x) => x.id),
+      [candidates[0].id, candidates[249].id],
+    ]);
+    expect(
+      (await app.db.query("SELECT id FROM oauth_grants WHERE brand_id=$1", [brandId])).rowCount,
+    ).toBe(2);
+    expect(
+      (await app.db.query("SELECT digest FROM auth_flows WHERE digest=$1", [digest(pending)])).rowCount,
+    ).toBe(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test("profile previews distinguish channels and group private thumbnails by platform", async ({
   page,
 }) => {
@@ -478,16 +573,30 @@ test("profile previews distinguish channels and group private thumbnails by plat
       handle: "@palmatlas",
       avatar: photos[0].toString("base64"),
     };
-    const confirmation: string[] = [];
+    const confirmation: (string | string[])[] = [];
+    let quotaError = false;
     const pending = secret();
     const route = "/?pending=" + pending + "#connections";
     let response: {
       network: string;
-      items: { name: string; id: string; handle?: string; avatar?: string }[];
+      items: { name: string; id: string; handle?: string; avatar?: string; connection?: string }[];
     } = { network: "youtube", items: [sample] };
     await page.route("**/api/connect/choices", async (route) => route.fulfill({ json: response }));
     await page.route("**/api/connect/confirm", async (route) => {
       const body = route.request().postDataJSON();
+      if (body.identities) {
+        expect(body).toEqual({ pending, brandId, identities: body.identities });
+        confirmation.push(body.identities);
+        if (quotaError) return route.fulfill({ status: 409, json: { error: "accounts_quota" } });
+        return route.fulfill({
+          json: {
+            accounts: body.identities.map((id: string) => ({
+              accountId: randomUUID(),
+              ...(id === "page_1" && { paused: true }),
+            })),
+          },
+        });
+      }
       expect(body).toEqual({ pending, brandId, identity: body.identity });
       confirmation.push(body.identity);
       await route.fulfill({ json: { accountId: randomUUID() } });
@@ -577,20 +686,53 @@ test("profile previews distinguish channels and group private thumbnails by plat
         id: "page_" + i,
         name: "Ocean Avenue " + i,
         avatar: photos[i]?.toString("base64"),
+        connection: [undefined, "paused", undefined, "other_brand", "active"][i],
       })),
     };
     await page.goto(route);
-    const connect = dialog.getByRole("button", { name: "Conectar cuenta" });
+    await expect(dialog).toHaveAccessibleName("Elige páginas de Facebook");
+    const connect = dialog.getByRole("button", { name: /^Conectar .*página/ });
+    const box = (n: number) => dialog.getByRole("checkbox", { name: new RegExp("Ocean Avenue " + n) });
+    const search = dialog.getByRole("searchbox");
     await expect(connect).toBeDisabled();
-    await dialog.getByRole("radio").first().check();
+    await expect(dialog.getByRole("checkbox")).toHaveCount(7);
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await expect(box(3)).toBeDisabled();
+    await dialog.getByRole("button", { name: "Marcar todas las nuevas" }).click();
+    await expect(connect).toHaveText("Conectar 4 páginas");
+    for (const i of [1, 3, 4]) await expect(box(i)).not.toBeChecked();
+    await dialog.getByRole("button", { name: "Desmarcar las nuevas" }).click();
+    await expect(connect).toBeDisabled();
+    await box(0).check();
     await expect(connect).toBeEnabled();
+    await expect(connect).toHaveText("Conectar 1 página");
     await capture(page, "profile-pages");
-    await dialog.getByRole("searchbox").fill("Avenue 2");
+    await search.fill("Avenue 2");
+    await dialog.getByRole("button", { name: "Marcar nuevas visibles" }).click();
+    await expect(connect).toHaveText("Conectar 2 páginas");
+    await search.fill("missing");
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Revisar (2)" }).click();
+    await expect(dialog.getByRole("checkbox")).toHaveCount(2);
+    await expect(box(0)).toBeChecked();
+    await expect(box(2)).toBeChecked();
+    await dialog.getByRole("button", { name: "Borrar selección" }).click();
     await expect(connect).toBeDisabled();
-    await dialog.getByRole("radio").check();
+    await box(1).check();
+    await expect(dialog.getByText(/Se renovará el acceso/)).toBeVisible();
+    await box(0).check();
+    await box(2).check();
+    quotaError = true;
+    await connect.click();
+    await expect(dialog.getByRole("alert")).toContainText("No se ha guardado ningún cambio");
+    await expect(box(1)).toBeChecked();
+    await box(0).uncheck();
+    quotaError = false;
     await connect.click();
     await expect(dialog).toHaveCount(0);
-    expect(confirmation).toEqual(["channel_A", "page_2"]);
+    await expect(page.getByText(/Se han conectado 2 páginas.*pausa/)).toBeVisible();
+    const expected = ["channel_A", ["page_1", "page_0", "page_2"], ["page_1", "page_2"]];
+    expect(confirmation).toEqual(expected);
     const lookup = "¿Falta una página de Facebook?";
     await expect(page.getByText(lookup)).toBeVisible();
     const starts: unknown[] = [];
@@ -605,8 +747,9 @@ test("profile previews distinguish channels and group private thumbnails by plat
     });
     await page.setViewportSize({ width: 320, height: 680 });
     await page.goto(route);
-    await dialog.getByRole("radio").first().check();
+    await box(0).check();
     await dialog.getByText(lookup).click();
+    await expect(dialog.getByText(/descarta esta selección/)).toBeVisible();
     await expect(connect).toBeDisabled();
     const input = dialog.getByRole("textbox", { name: "ID de la página de Facebook" });
     await input.fill("https://example.invalid");
@@ -617,8 +760,11 @@ test("profile previews distinguish channels and group private thumbnails by plat
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await find.click();
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Facebook", exact: true })).toContainText(
+      "OceanAvenue",
+    );
     expect(starts).toEqual([{ brandId, network: "facebook", facebookPageId: "2109876543212345" }]);
-    expect(confirmation).toEqual(["channel_A", "page_2"]);
+    expect(confirmation).toEqual(expected);
     await app.db.query(
       "UPDATE social_accounts SET profile_image_at=now()-interval '30 days' WHERE id=$1",
       [url.searchParams.get("accountId")],
@@ -710,6 +856,7 @@ test("Instagram helps personal profiles switch, preserves the brand and waits fo
     await tour.getByRole("button", { name: "Connect Instagram" }).click();
     await modal.getByRole("button", { name: /^Professional/ }).click();
     await page.waitForURL("**/?return=1#connections");
+    await expect(connect).toBeVisible();
     expect(starts).toEqual([{ brandId: id, network: "instagram" }]);
     await app.db.query(
       `WITH added AS (
@@ -752,6 +899,10 @@ test("Instagram helps personal profiles switch, preserves the brand and waits fo
     expect(starts).toHaveLength(1);
     await dialog.getByRole("button", { name: "Ya es profesional · Conectar" }).click();
     await page.waitForURL("**/?return=2#connections");
+    await expect(add).toBeVisible();
+    await expect(page.getByRole("region", { name: "Instagram", exact: true })).toContainText(
+      "Palm Atlas",
+    );
     expect(starts).toEqual(Array(2).fill({ brandId: id, network: "instagram" }));
     expect((await app.db.query("SELECT 1 FROM social_accounts WHERE state='active'")).rowCount).toBe(1);
     expect(failures).toEqual([]);

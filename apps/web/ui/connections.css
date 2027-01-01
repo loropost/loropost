@@ -195,8 +195,49 @@ dialog:has(.profile-picker) h2 {
 }
 .profile-picker {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   padding: 12px 24px 24px;
+}
+.profile-picker:has(.picker-tools) {
+  gap: 12px;
+}
+.picker-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -4px 4px -8px;
+}
+.picker-tools button {
+  text-align: start;
+  min-height: 36px;
+  padding: 2px 0;
+  white-space: normal;
+}
+.picker-tools button:last-child {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.picker-note {
+  margin: 0 4px;
+  line-height: 1.45;
+}
+.picker-option .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.picker-option .picker-status {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 12px;
+}
+.picker-option:has(input:disabled),
+.picker-option input:disabled {
+  cursor: default;
+}
+.picker-option:has(input:disabled) {
+  background: var(--soft);
 }
 .picker-highlight {
   text-align: center;
@@ -296,6 +337,8 @@ dialog:has(.profile-picker) h2 {
 .picker-destination > span:last-child {
   display: grid;
   gap: 1px;
+  overflow-wrap: anywhere;
+  min-width: 0;
   line-height: 1.4;
 }
 .picker-destination > svg {
@@ -318,6 +361,7 @@ dialog:has(.profile-picker) h2 {
 }
 .picker-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   max-height: 38dvh;
   overflow-y: auto;
@@ -369,6 +413,12 @@ dialog:has(.profile-picker) h2 {
   background: var(--green);
   border-color: var(--green);
   color: var(--on-green);
+}
+.picker-option input[type="checkbox"] ~ .picker-radio {
+  border-radius: 6px;
+}
+.picker-option:has(input:disabled) .picker-radio {
+  opacity: 0.45;
 }
 @media (max-width: 420px) {
   .profile-picker {

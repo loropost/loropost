@@ -9,7 +9,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ st
     const { step } = await context.params;
     if (step === "guides") ensure(selfHosted());
     const actor = await access(request, "web"),
-      input = await json(request, 4096);
+      // Only confirmation can contain up to 500 Page identifiers (200 ASCII bytes each).
+      input = await json(request, step === "confirm" ? 100 * 1024 : 4096);
     if (step === "guides") return reply(await providerSetup(actor, input));
     if (step === "start") return reply(await startConnection(actor, input));
     ensure(step === "choices" || step === "confirm");

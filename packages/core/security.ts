@@ -235,9 +235,17 @@ export async function audit(
   db: Db,
   actor: Actor,
   action: string,
-  subjectId?: string,
+  subjectId?: string | string[],
   outcome = "success",
 ) {
+  if (Array.isArray(subjectId)) {
+    await db.query(
+      `INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome)
+       SELECT $1,$2,$3,id,$5 FROM unnest($4::uuid[]) AS subjects(id)`,
+      [actor.workspaceId, actor.grantId, action, subjectId, outcome],
+    );
+    return;
+  }
   await db.query(
     "INSERT INTO audit_events(workspace_id,grant_id,action,subject_id,outcome) VALUES ($1,$2,$3,$4,$5)",
     [actor.workspaceId, actor.grantId, action, subjectId || null, outcome],

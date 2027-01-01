@@ -47,6 +47,15 @@ async function countResources<R extends Resource>(db: Db, id: string, keys: R[])
 }
 export const inventory = (db: Db, id: string) =>
   countResources(db, id, ["brands", "accounts", "members", "storage"]);
+// The caller holds identity and account locks. Serialize with the same
+// workspace lock as other inventory writers until the inserts commit.
+export async function checkAccountCapacity(db: Db, id: string, additions: number) {
+  if (!cloud()) return;
+  const limits = await capacity(db, id);
+  const usage = await countResources(db, id, ["accounts"]);
+  const available = limits.accounts - usage.accounts;
+  ensure(additions <= available, "accounts_quota", 409, { available: Math.max(0, available) });
+}
 export async function enforceInventory(db: Db, id: string, resource: Resource, ...also: Resource[]) {
   if (!cloud()) return;
   const limits = await capacity(db, id);

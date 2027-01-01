@@ -1,11 +1,12 @@
 "use client";
 import { useId, useState } from "react";
 import { ArrowRight, Check, Link2 } from "lucide-react";
-import type { Account, Network } from "@loro/contracts/index";
+import type { Account } from "@loro/contracts/index";
+import type { AccountChoices } from "@loro/providers/accounts";
 import { Modal, NetworkIcon, Spinner, networkLabels, useStudio } from "./common";
 
-type Candidate = { id: string; name: string; handle?: string; avatar?: string };
-export type Selection = { network: Network; items: Candidate[]; pending: string; brandId: string };
+type Candidate = AccountChoices["items"][number];
+export type Selection = AccountChoices & { pending: string; brandId: string };
 
 function Portrait({ name, src }: { name: string; src?: string }) {
   const [failed, setFailed] = useState<string>();
@@ -50,10 +51,12 @@ export function FacebookPageLookup({
   busy,
   lookup,
   onToggle,
+  hasSelection = false,
 }: {
   busy: boolean;
   lookup: (id: string) => void;
   onToggle?: (open: boolean) => void;
+  hasSelection?: boolean;
 }) {
   const { t } = useStudio();
   const hint = useId();
@@ -68,7 +71,10 @@ export function FacebookPageLookup({
           if (!busy && typeof value === "string" && /^[1-9]\d{4,24}$/.test(value)) lookup(value);
         }}
       >
-        <p id={hint}>{t("facebookIdHelp")}</p>
+        <p id={hint}>
+          {t("facebookIdHelp")}
+          {hasSelection && <strong> {t("facebookNewLogin")}</strong>}
+        </p>
         <label>
           {t("facebookPageId")}
           <input
@@ -99,30 +105,52 @@ export function ProfilePicker({
   confirm,
   lookup,
   error,
+  clearError,
 }: {
   selection: Selection;
   busy: boolean;
   close: () => void;
-  confirm: (id: string) => void;
+  confirm: (id: string | string[]) => void;
   lookup: (id: string) => void;
   error: string;
+  clearError: () => void;
 }) {
   const { t, brand } = useStudio();
   const { network, items } = selection;
   const single = items.length === 1;
-  const [selected, setSelected] = useState(single ? items[0].id : "");
+  const multiple = network === "facebook" && !single;
+  const [selected, setSelected] = useState(
+    () => new Set(single && items[0].connection !== "other_brand" ? [items[0].id] : []),
+  );
+  const [review, setReview] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [filter, setFilter] = useState("");
   const platform = networkLabels[network];
+  const query = filter.trim().toLocaleLowerCase();
   const visible = items.filter((item) =>
-    [item.name, item.handle, item.id].some((value) =>
-      value?.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
-    ),
+    review
+      ? selected.has(item.id)
+      : [item.name, item.handle, item.id].some((value) => value?.toLocaleLowerCase().includes(query)),
   );
-  const chosen = visible.find((item) => item.id === selected);
-  const title = single
-    ? t("confirmConnection")
-    : t(network === "facebook" ? "selectPage" : "selectAccount");
+  const newPages = visible.filter((item) => !item.connection);
+  const allNewSelected = newPages.every((item) => selected.has(item.id));
+  const renewing = items.some((item) => item.connection && selected.has(item.id));
+  function choose(pages: Candidate[], checked: boolean) {
+    if (error) clearError();
+    const next = new Set(multiple ? selected : []);
+    for (const page of pages) {
+      if (checked) next.add(page.id);
+      else next.delete(page.id);
+    }
+    if (!next.size) setReview(false);
+    setSelected(next);
+  }
+  const title = single ? t("confirmConnection") : t(multiple ? "selectPages" : "selectAccount");
+  const action = multiple
+    ? t(
+        selected.size === 1 ? "connectOnePage" : selected.size ? "connectPageCount" : "connectPages",
+      ).replace("{n}", String(selected.size))
+    : t(network === "youtube" ? "connectChannel" : "connectAccount");
   return (
     <Modal
       title={title}
@@ -139,6 +167,15 @@ export function ProfilePicker({
             </div>
             <h3 dir="auto">{items[0].name}</h3>
             {items[0].handle && <p dir="auto">{items[0].handle}</p>}
+            {items[0].connection && (
+              <p>
+                {t(
+                  items[0].connection === "other_brand"
+                    ? "account_already_connected"
+                    : items[0].connection,
+                )}
+              </p>
+            )}
             <details className="picker-reference">
               <summary>{t("showAccountId")}</summary>
               <code dir="ltr">{items[0].id}</code>
@@ -146,7 +183,7 @@ export function ProfilePicker({
           </div>
         ) : (
           <>
-            {items.length > 5 && (
+            {items.length > 5 && !review && (
               <input
                 type="search"
                 aria-label={t("searchAccounts")}
@@ -155,35 +192,95 @@ export function ProfilePicker({
                 disabled={busy}
                 onChange={(event) => {
                   setFilter(event.target.value);
-                  setSelected("");
+                  if (!multiple) setSelected(new Set());
                 }}
               />
             )}
-            <div className="picker-list" role="radiogroup" aria-label={title}>
+            {multiple && (
+              <div className="picker-tools">
+                {review ? (
+                  <button
+                    type="button"
+                    className="text-btn"
+                    disabled={busy}
+                    onClick={() => choose(visible, false)}
+                  >
+                    {t("clearPageSelection")}
+                  </button>
+                ) : (
+                  newPages.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-btn"
+                      disabled={busy}
+                      onClick={() => choose(newPages, !allNewSelected)}
+                    >
+                      {t(
+                        allNewSelected
+                          ? query
+                            ? "unselectNewMatches"
+                            : "unselectNewPages"
+                          : query
+                            ? "selectNewMatches"
+                            : "selectNewPages",
+                      )}
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  className="text-btn"
+                  disabled={busy || !selected.size}
+                  onClick={() => {
+                    setReview(!review);
+                    setFilter("");
+                  }}
+                  aria-live="polite"
+                >
+                  {review
+                    ? t("showAllPages")
+                    : t("reviewPageCount").replace("{n}", String(selected.size))}
+                </button>
+              </div>
+            )}
+            <div className="picker-list" role={multiple ? "group" : "radiogroup"} aria-label={title}>
               {!visible.length && <p>{t("noMatches")}</p>}
               {visible.map((item) => (
                 <label key={item.id} className="picker-option">
                   <input
-                    type="radio"
-                    name="identity"
+                    type={multiple ? "checkbox" : "radio"}
+                    name={multiple ? "identities" : "identity"}
                     value={item.id}
-                    checked={selected === item.id}
-                    disabled={busy}
-                    onChange={() => setSelected(item.id)}
+                    checked={selected.has(item.id)}
+                    disabled={busy || item.connection === "other_brand"}
+                    onChange={(event) => choose([item], event.target.checked)}
                   />
                   <Portrait name={item.name} src={inlinePhoto(item)} />
                   <span className="grow">
                     <b dir="auto">{item.name}</b>
                     <small dir="auto">{item.handle || item.id}</small>
+                    {item.connection && (
+                      <small className="picker-status">
+                        {t(item.connection === "other_brand" ? "pageElsewhere" : item.connection)}
+                      </small>
+                    )}
                   </span>
-                  <span className="picker-radio">{selected === item.id && <Check size={14} />}</span>
+                  <span className="picker-radio" aria-hidden="true">
+                    {selected.has(item.id) && <Check size={14} />}
+                  </span>
                 </label>
               ))}
             </div>
           </>
         )}
+        {renewing && <small className="picker-note">{t("renewSelectedPages")}</small>}
         {network === "facebook" && (
-          <FacebookPageLookup busy={busy} lookup={lookup} onToggle={setLookingUp} />
+          <FacebookPageLookup
+            busy={busy}
+            lookup={lookup}
+            onToggle={setLookingUp}
+            hasSelection={multiple && selected.size > 0}
+          />
         )}
         <div className="picker-destination">
           <span>
@@ -208,11 +305,14 @@ export function ProfilePicker({
           <button
             type="button"
             className="primary"
-            disabled={!chosen || busy || lookingUp}
-            onClick={() => chosen && confirm(chosen.id)}
+            disabled={!selected.size || busy || lookingUp}
+            onClick={() => {
+              const ids = [...selected];
+              if (ids.length) confirm(multiple ? ids : ids[0]);
+            }}
           >
             {busy ? <Spinner /> : <Link2 size={18} />}
-            {t(network === "youtube" ? "connectChannel" : "connectAccount")}
+            {action}
           </button>
         </div>
       </div>

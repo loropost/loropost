@@ -202,8 +202,15 @@ export function Connections() {
         setSelection({ network, items, pending, brandId });
         setSelectionError("");
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(t("connectFailed"));
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setError(
+            t(
+              error instanceof ApiError && error.code === "invalid_state"
+                ? "connection_expired"
+                : "connectFailed",
+            ),
+          );
       });
     return () => controller.abort();
   }, [brandId]);
@@ -212,19 +219,58 @@ export function Connections() {
     history.replaceState({}, "", "/#connections");
     refresh();
   };
-  const confirmSelection = (identity: string, acceptedPolicy?: string): Promise<void> =>
+  function connectionError(error: unknown, batch: boolean) {
+    if (!(error instanceof ApiError)) return t("connectFailed");
+    const { code, fields } = error;
+    if (code === "invalid_state") return t("connection_expired");
+    if (code === "accounts_quota" && batch) {
+      const available = (fields as { available?: number } | undefined)?.available;
+      if (available === 0) return t("noPageSlots");
+      if (available && Number.isSafeInteger(available) && available > 0) {
+        return t(available === 1 ? "onePageSlot" : "pageSlots").replace("{n}", String(available));
+      }
+      return t("pageLimit");
+    }
+    return t(
+      [
+        "account_already_connected",
+        "revocation_pending",
+        "accounts_quota",
+        "network_error",
+        "session_changed",
+        "concurrent_update",
+      ].includes(code)
+        ? code
+        : "connectFailed",
+    );
+  }
+  const confirmSelection = (identity: string | string[], acceptedPolicy?: string): Promise<void> =>
     run(async () => {
       if (!selection || selection.brandId !== brandId) return;
       setReview(undefined);
       setSelectionError("");
       try {
-        const result = await send<{ paused?: boolean }>("/api/connect/confirm", {
-          brandId,
-          pending: selection.pending,
-          identity,
-          acceptedPolicy,
-        });
-        notify(t(result.paused ? "reconnectedPaused" : "connected"));
+        const result = await send<{ paused?: boolean; accounts?: { paused?: boolean }[] }>(
+          "/api/connect/confirm",
+          {
+            brandId,
+            pending: selection.pending,
+            ...(Array.isArray(identity) ? { identities: identity } : { identity }),
+            acceptedPolicy,
+          },
+        );
+        if (result.accounts && result.accounts.length > 1) {
+          const paused = result.accounts.filter((item) => item.paused).length;
+          notify(
+            t("pagesConnected").replace("{n}", String(result.accounts.length)) +
+              (paused
+                ? " " +
+                  t(paused === 1 ? "onePagePaused" : "pagesStillPaused").replace("{n}", String(paused))
+                : ""),
+          );
+        } else {
+          notify(t(result.paused || result.accounts?.[0]?.paused ? "reconnectedPaused" : "connected"));
+        }
         finish();
       } catch (error) {
         if (
@@ -232,15 +278,7 @@ export function Connections() {
           needsReview(error, (version) => void confirmSelection(identity, version))
         )
           return;
-        setSelectionError(
-          t(
-            error instanceof Error && error.message === "account_already_connected"
-              ? "account_already_connected"
-              : error instanceof Error && error.message === "revocation_pending"
-                ? "revocation_pending"
-                : "connectFailed",
-          ),
-        );
+        setSelectionError(connectionError(error, Array.isArray(identity)));
       }
     });
   const action = (item: Account, operation: "sync_account" | "pause_account" | "disconnect_account") =>
@@ -547,6 +585,7 @@ export function Connections() {
           confirm={confirmSelection}
           lookup={lookup}
           error={selectionError}
+          clearError={() => setSelectionError("")}
         />
       )}
       {review && review.brandId === brandId && (
